@@ -19,6 +19,7 @@ import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.RotateLeft
 import androidx.compose.material.icons.filled.RotateRight
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material3.Button
@@ -55,6 +56,12 @@ import com.example.paperpilot.engine.PdfEngineCore
 import com.example.ui.theme.PaperIndigo
 import com.example.ui.theme.StatusCrimson
 
+private data class OrganizePageSlot(
+    val uid: Int,
+    val origPageIdx: Int,
+    val rotationDeg: Int = 0
+)
+
 /** Tool 4: Organize Pages — Reorder, Rotate, Duplicate, Delete, Insert Blank, Reverse & Crop */
 @Composable
 fun OrganizePagesTool(
@@ -65,16 +72,17 @@ fun OrganizePagesTool(
     var selectedDoc by remember(documents, defaultPath) {
         mutableStateOf(documents.firstOrNull { it.filePath == defaultPath } ?: documents.firstOrNull())
     }
-    val pageOrder = remember { mutableStateListOf<Int>() }
-    val rotations = remember { mutableStateMapOf<Int, Int>() }
+    val pageSlots = remember { mutableStateListOf<OrganizePageSlot>() }
+    var nextUid by remember { mutableIntStateOf(0) }
     var cropPct by remember { mutableFloatStateOf(0f) }
     var insertBlankAtEnd by remember { mutableStateOf(false) }
 
     LaunchedEffect(selectedDoc?.filePath, selectedDoc?.pageCount) {
-        pageOrder.clear()
-        rotations.clear()
+        pageSlots.clear()
         val count = selectedDoc?.pageCount ?: 0
-        for (i in 0 until count) pageOrder.add(i)
+        for (i in 0 until count) {
+            pageSlots.add(OrganizePageSlot(uid = nextUid++, origPageIdx = i, rotationDeg = 0))
+        }
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -83,8 +91,8 @@ fun OrganizePagesTool(
         if (selectedDoc != null) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(
-                    onClick = { pageOrder.reverse() },
-                    enabled = pageOrder.size > 1,
+                    onClick = { pageSlots.reverse() },
+                    enabled = pageSlots.size > 1,
                     modifier = Modifier.testTag("reverse_pages_button")
                 ) {
                     Icon(Icons.Filled.SwapVert, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -93,9 +101,12 @@ fun OrganizePagesTool(
                 }
                 OutlinedButton(onClick = {
                     val count = selectedDoc?.pageCount ?: 0
-                    pageOrder.clear()
-                    rotations.clear()
-                    for (i in 0 until count) pageOrder.add(i)
+                    pageSlots.clear()
+                    cropPct = 0f
+                    insertBlankAtEnd = false
+                    for (i in 0 until count) {
+                        pageSlots.add(OrganizePageSlot(uid = nextUid++, origPageIdx = i, rotationDeg = 0))
+                    }
                 }) { Text("Reset") }
             }
 
@@ -105,9 +116,9 @@ fun OrganizePagesTool(
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
             ) {
                 Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Page Sequence (${pageOrder.size} pages)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    pageOrder.forEachIndexed { listIdx, origPageIdx ->
-                        val deg = rotations[origPageIdx] ?: 0
+                    Text("Page Sequence (${pageSlots.size} pages)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    pageSlots.forEachIndexed { listIdx, slot ->
+                        val deg = slot.rotationDeg
                         Surface(
                             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
                             shape = RoundedCornerShape(10.dp)
@@ -117,37 +128,46 @@ fun OrganizePagesTool(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    "#${listIdx + 1}  (Orig p.${origPageIdx + 1}) ${if (deg != 0) "• ${deg}°" else ""}",
+                                    "#${listIdx + 1}  (Orig p.${slot.origPageIdx + 1}) ${if (deg != 0) "• ${deg}°" else ""}",
                                     style = MaterialTheme.typography.bodyMedium,
                                     modifier = Modifier.weight(1f)
                                 )
                                 IconButton(
                                     onClick = {
                                         if (listIdx > 0) {
-                                            val item = pageOrder.removeAt(listIdx)
-                                            pageOrder.add(listIdx - 1, item)
+                                            val item = pageSlots.removeAt(listIdx)
+                                            pageSlots.add(listIdx - 1, item)
                                         }
                                     },
                                     enabled = listIdx > 0
                                 ) { Icon(Icons.Filled.ArrowUpward, contentDescription = "Move Up") }
                                 IconButton(
                                     onClick = {
-                                        if (listIdx < pageOrder.lastIndex) {
-                                            val item = pageOrder.removeAt(listIdx)
-                                            pageOrder.add(listIdx + 1, item)
+                                        if (listIdx < pageSlots.lastIndex) {
+                                            val item = pageSlots.removeAt(listIdx)
+                                            pageSlots.add(listIdx + 1, item)
                                         }
                                     },
-                                    enabled = listIdx < pageOrder.lastIndex
+                                    enabled = listIdx < pageSlots.lastIndex
                                 ) { Icon(Icons.Filled.ArrowDownward, contentDescription = "Move Down") }
-                                IconButton(onClick = { rotations[origPageIdx] = (deg + 90) % 360 }) {
-                                    Icon(Icons.Filled.RotateRight, contentDescription = "Rotate 90°")
+                                IconButton(onClick = {
+                                    pageSlots[listIdx] = slot.copy(rotationDeg = (deg + 270) % 360)
+                                }) {
+                                    Icon(Icons.Filled.RotateLeft, contentDescription = "Rotate 90° Counter-Clockwise")
                                 }
-                                IconButton(onClick = { pageOrder.add(listIdx + 1, origPageIdx) }) {
+                                IconButton(onClick = {
+                                    pageSlots[listIdx] = slot.copy(rotationDeg = (deg + 90) % 360)
+                                }) {
+                                    Icon(Icons.Filled.RotateRight, contentDescription = "Rotate 90° Clockwise")
+                                }
+                                IconButton(onClick = {
+                                    pageSlots.add(listIdx + 1, slot.copy(uid = nextUid++))
+                                }) {
                                     Icon(Icons.Filled.ContentCopy, contentDescription = "Duplicate Page")
                                 }
                                 IconButton(
-                                    onClick = { if (pageOrder.size > 1) pageOrder.removeAt(listIdx) },
-                                    enabled = pageOrder.size > 1
+                                    onClick = { if (pageSlots.size > 1) pageSlots.removeAt(listIdx) },
+                                    enabled = pageSlots.size > 1
                                 ) { Icon(Icons.Filled.Delete, contentDescription = "Delete Page") }
                             }
                         }
@@ -166,9 +186,13 @@ fun OrganizePagesTool(
             Button(
                 onClick = {
                     val doc = selectedDoc ?: return@Button
-                    onOrganize(doc.filePath, pageOrder.toList(), rotations.toMap(), cropPct, if (insertBlankAtEnd) pageOrder.lastIndex else null)
+                    val order = pageSlots.map { it.origPageIdx }
+                    val rotationsByOutputIndex = pageSlots.mapIndexedNotNull { outIdx, slot ->
+                        if (slot.rotationDeg != 0) outIdx to slot.rotationDeg else null
+                    }.toMap()
+                    onOrganize(doc.filePath, order, rotationsByOutputIndex, cropPct * 100f, if (insertBlankAtEnd) pageSlots.lastIndex else null)
                 },
-                enabled = pageOrder.isNotEmpty(),
+                enabled = pageSlots.isNotEmpty(),
                 modifier = Modifier.fillMaxWidth().testTag("apply_organize_pages_button"),
                 shape = RoundedCornerShape(14.dp)
             ) { Text("Save Organized PDF") }
@@ -187,6 +211,20 @@ fun MergePdfTool(
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Select 2 or more PDFs in the exact sequence to combine:", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+
+        if (documents.size < 2) {
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    "Import or create at least 2 PDF files in your workspace to merge them together.",
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(12.dp)
+                )
+            }
+        }
 
         documents.forEach { doc ->
             val idx = selectedOrder.indexOf(doc.filePath)

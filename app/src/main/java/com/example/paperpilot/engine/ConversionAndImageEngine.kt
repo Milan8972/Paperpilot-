@@ -203,6 +203,25 @@ object ConversionAndImageEngine {
             )
         }
 
+    suspend fun pdfToText(context: Context, source: File): ProcessingOutcome =
+        PdfEngineCore.runSafePdfPipeline(context, "PDF to Plain Text (.txt)", source) {
+            val extracted = PDDocument.load(source).use { doc ->
+                PDFTextStripper().getText(doc).trim()
+            }
+            val outFile = PdfEngineCore.uniqueOutputFile(PdfEngineCore.exportsDir(context), source.nameWithoutExtension, "txt")
+            outFile.writeText(extracted.ifBlank { "(No selectable text found. Run OCR on scanned pages first.)" })
+            ProcessingOutcome(
+                success = true,
+                operationName = "PDF to Plain Text (.txt)",
+                outputFile = outFile,
+                inputBytes = source.length(),
+                outputBytes = outFile.length(),
+                message = "Exported plain text (${outFile.name}, ${extracted.length} chars).",
+                limitations = if (extracted.isBlank()) listOf("Source PDF contained no selectable text layer. Run OCR first for scanned documents.") else emptyList(),
+                verified = true
+            )
+        }
+
     // --- OOXML CONVERSIONS (PDF <-> DOCX / XLSX / PPTX) ---
 
     suspend fun pdfToDocx(context: Context, source: File): ProcessingOutcome =

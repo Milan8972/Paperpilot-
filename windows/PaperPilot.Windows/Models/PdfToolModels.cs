@@ -6,7 +6,7 @@ public enum PdfToolCategory
     OrganizeAndDesign,
     ConvertAndOcr,
     FormsAndSecurity,
-    AiCloudAndBatch
+    AiFilesAndBatch
 }
 
 public sealed record PdfToolDefinition(

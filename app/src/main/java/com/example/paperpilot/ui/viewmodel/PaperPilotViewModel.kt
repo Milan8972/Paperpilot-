@@ -1,9 +1,18 @@
 package com.example.paperpilot.ui.viewmodel
 
 import android.app.Application
+import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.Bundle
+import android.os.CancellationSignal
+import android.os.ParcelFileDescriptor
+import android.print.PageRange
+import android.print.PrintAttributes
+import android.print.PrintDocumentAdapter
+import android.print.PrintDocumentInfo
+import android.print.PrintManager
 import android.speech.tts.TextToSpeech
 import android.util.Log
 import androidx.core.content.FileProvider
@@ -34,7 +43,6 @@ import com.example.paperpilot.domain.model.RedactionAuditReport
 import com.example.paperpilot.domain.model.ScanColorFilter
 import com.example.paperpilot.domain.model.ScanMode
 import com.example.paperpilot.domain.model.SearchMatch
-import com.example.paperpilot.domain.model.SubscriptionTier
 import com.example.paperpilot.engine.ConversionAndImageEngine
 import com.example.paperpilot.engine.OcrAndScanEngine
 import com.example.paperpilot.engine.PdfCompressRepairCompareEngine
@@ -131,6 +139,9 @@ class PaperPilotViewModel(application: Application) : AndroidViewModel(applicati
     private val _workspace = MutableStateFlow(WorkspaceUiState())
     val workspace: StateFlow<WorkspaceUiState> = _workspace.asStateFlow()
 
+    private val _localFolders = MutableStateFlow<List<String>>(emptyList())
+    val localFolders: StateFlow<List<String>> = _localFolders.asStateFlow()
+
     private val _aiState = MutableStateFlow<AiUiState>(AiUiState.Idle)
     val aiState: StateFlow<AiUiState> = _aiState.asStateFlow()
 
@@ -146,6 +157,7 @@ class PaperPilotViewModel(application: Application) : AndroidViewModel(applicati
     private val undoStack = ArrayDeque<String>()
     private val redoStack = ArrayDeque<String>()
     private var activeJob: Job? = null
+    private var renderJob: Job? = null
     private var tts: TextToSpeech? = null
     private var ttsReady = false
 
@@ -168,13 +180,13 @@ class PaperPilotViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch {
             val seeded = TemplateAndBatchEngine.seedInitialWorkspaceDocumentsIfEmpty(appContext)
             seeded.forEach { file -> indexFileInRoom(file) }
-            // Also index any existing files in documentsDir
-            PdfEngineCore.documentsDir(appContext)
-                .listFiles { f -> f.extension.equals("pdf", true) }
-                ?.forEach { file -> indexFileInRoom(file) }
+            val root = PdfEngineCore.documentsDir(appContext)
+            refreshLocalFolders()
+            root.walkTopDown()
+                .filter { it.isFile && it.extension.equals("pdf", true) }
+                .forEach { file -> indexFileInRoom(file) }
             // Open first document into initial tab silently so Workspace is immediately useful
-            val first = PdfEngineCore.documentsDir(appContext)
-                .listFiles { f -> f.extension.equals("pdf", true) }
+            val first = root.listFiles { f -> f.isFile && f.extension.equals("pdf", true) }
                 ?.sortedByDescending { it.lastModified() }
                 ?.firstOrNull()
             if (first != null && _workspace.value.activeDocPath == null) {
@@ -183,21 +195,31 @@ class PaperPilotViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
+    fun refreshLocalFolders() {
+        val root = PdfEngineCore.documentsDir(appContext)
+        val folders = root.listFiles { f -> f.isDirectory }
+            ?.map { it.name }
+            ?.sorted()
+            ?: emptyList()
+        _localFolders.value = folders
+    }
+
     suspend fun indexFileInRoom(file: File, ocrProcessed: Boolean = false) {
         if (!file.exists()) return
-        val pages = PdfReaderRenderer.getPageCount(appContext, file)
-        val encrypted = runCatching {
-            PdfReaderRenderer.inspectProperties(appContext, file).getOrNull()?.isEncrypted ?: false
-        }.getOrDefault(false)
+        val existing = docDao.getByPath(file.absolutePath)
+        val encrypted = PdfReaderRenderer.isPasswordProtected(appContext, file)
+        val pages = if (encrypted) 0 else PdfReaderRenderer.getPageCount(appContext, file)
         docDao.upsertDocument(
             LocalDocumentEntity(
                 filePath = file.absolutePath,
                 displayName = file.name,
                 fileSizeBytes = file.length(),
-                pageCount = pages.coerceAtLeast(1),
+                pageCount = if (encrypted) (existing?.pageCount ?: 1) else pages.coerceAtLeast(1),
+                starred = existing?.starred ?: false,
                 encrypted = encrypted,
-                ocrProcessed = ocrProcessed,
-                lastOpenedAt = System.currentTimeMillis()
+                ocrProcessed = ocrProcessed || (existing?.ocrProcessed ?: false),
+                lastPageIndex = existing?.lastPageIndex ?: 0,
+                lastOpenedAt = existing?.lastOpenedAt ?: System.currentTimeMillis()
             )
         )
     }
@@ -221,19 +243,16 @@ class PaperPilotViewModel(application: Application) : AndroidViewModel(applicati
         renderActivePage()
     }
 
-    fun setPlanTier(tier: SubscriptionTier) {
-        viewModelScope.launch { prefsRepo.setPlanTier(tier) }
+    fun setAppLanguage(language: String) {
+        viewModelScope.launch { prefsRepo.setAppLanguage(language) }
+    }
+
+    fun setDefaultSaveLocation(location: String) {
+        viewModelScope.launch { prefsRepo.setDefaultSaveLocation(location) }
     }
 
     fun completeOnboarding() {
         viewModelScope.launch { prefsRepo.setOnboardingCompleted() }
-    }
-
-    fun unlockRewardBonus() {
-        viewModelScope.launch {
-            prefsRepo.setRewardTemplatesUnlocked(true)
-            _workspace.update { it.copy(statusBanner = "Bonus pro template pack unlocked locally.") }
-        }
     }
 
     fun clearTempCache() {
@@ -263,13 +282,19 @@ class PaperPilotViewModel(application: Application) : AndroidViewModel(applicati
             _workspace.update { it.copy(isProcessing = false, processingProgress = 0f) }
             result.fold(
                 onSuccess = { file ->
-                    if (file.extension.equals("pdf", true)) {
-                        indexFileInRoom(file)
-                        if (openImmediately) openDocument(file.absolutePath)
-                        _workspace.update { it.copy(statusBanner = "Imported '${file.name}' into local workspace.") }
-                    } else {
-                        // Automatically convert Office files if imported
-                        convertOfficeFile(file)
+                    when (file.extension.lowercase()) {
+                        "pdf" -> {
+                            indexFileInRoom(file)
+                            if (openImmediately) openDocument(file.absolutePath)
+                            _workspace.update { it.copy(statusBanner = "Imported '${file.name}' into local workspace.") }
+                        }
+                        "txt", "html", "htm" -> {
+                            val raw = runCatching { file.readText() }.getOrDefault("")
+                            convertTextOrHtmlToPdf(file.nameWithoutExtension, raw, isHtml = file.extension.lowercase() != "txt")
+                        }
+                        else -> {
+                            convertOfficeFile(file)
+                        }
                     }
                 },
                 onFailure = { err ->
@@ -291,11 +316,74 @@ class PaperPilotViewModel(application: Application) : AndroidViewModel(applicati
             val newFile = File(oldFile.parentFile, "$clean.pdf")
             if (oldFile.exists() && !newFile.exists() && oldFile.renameTo(newFile)) {
                 docDao.renameDocument(doc.filePath, newFile.absolutePath, newFile.name)
+                bookmarkDao.updateDocumentPath(doc.filePath, newFile.absolutePath)
                 _workspace.update { state ->
                     val updatedTabs = state.openTabPaths.map { if (it == doc.filePath) newFile.absolutePath else it }
                     val active = if (state.activeDocPath == doc.filePath) newFile.absolutePath else state.activeDocPath
                     state.copy(openTabPaths = updatedTabs, activeDocPath = active, statusBanner = "Renamed to ${newFile.name}")
                 }
+            } else if (newFile.exists()) {
+                _workspace.update { it.copy(statusBanner = "A file named '${newFile.name}' already exists.") }
+            }
+        }
+    }
+
+    fun copyDocument(doc: LocalDocumentEntity) {
+        viewModelScope.launch {
+            val source = File(doc.filePath)
+            if (!source.exists()) return@launch
+            val parent = source.parentFile ?: PdfEngineCore.documentsDir(appContext)
+            val base = source.nameWithoutExtension
+            var counter = 1
+            var target = File(parent, "${base}_Copy.pdf")
+            while (target.exists()) {
+                counter++
+                target = File(parent, "${base}_Copy_$counter.pdf")
+            }
+            runCatching {
+                source.copyTo(target, overwrite = false)
+                indexFileInRoom(target)
+                _workspace.update { it.copy(statusBanner = "Copied locally to '${target.name}'") }
+            }.onFailure { err ->
+                _workspace.update { it.copy(statusBanner = err.localizedMessage ?: "Failed to copy document.") }
+            }
+        }
+    }
+
+    fun createLocalFolder(folderName: String) {
+        val clean = folderName.trim().replace(Regex("[^a-zA-Z0-9_\\- ]"), "_")
+        if (clean.isEmpty()) return
+        val dir = File(PdfEngineCore.documentsDir(appContext), clean)
+        if (!dir.exists() && dir.mkdirs()) {
+            refreshLocalFolders()
+            _workspace.update { it.copy(statusBanner = "Created local folder '$clean'.") }
+        } else if (dir.exists()) {
+            _workspace.update { it.copy(statusBanner = "Folder '$clean' already exists.") }
+        }
+    }
+
+    fun moveDocumentToFolder(doc: LocalDocumentEntity, targetFolderName: String?) {
+        viewModelScope.launch {
+            val source = File(doc.filePath)
+            if (!source.exists()) return@launch
+            val root = PdfEngineCore.documentsDir(appContext)
+            val targetDir = if (targetFolderName.isNullOrBlank()) root else File(root, targetFolderName).apply { mkdirs() }
+            val dest = File(targetDir, source.name)
+            if (dest.absolutePath == source.absolutePath) return@launch
+            if (!dest.exists() && source.renameTo(dest)) {
+                docDao.renameDocument(doc.filePath, dest.absolutePath, dest.name)
+                bookmarkDao.updateDocumentPath(doc.filePath, dest.absolutePath)
+                _workspace.update { state ->
+                    val updatedTabs = state.openTabPaths.map { if (it == doc.filePath) dest.absolutePath else it }
+                    val active = if (state.activeDocPath == doc.filePath) dest.absolutePath else state.activeDocPath
+                    state.copy(
+                        openTabPaths = updatedTabs,
+                        activeDocPath = active,
+                        statusBanner = "Moved '${dest.name}' to ${targetFolderName ?: "Workspace Root"}"
+                    )
+                }
+            } else if (dest.exists()) {
+                _workspace.update { it.copy(statusBanner = "A file named '${dest.name}' already exists in that folder.") }
             }
         }
     }
@@ -304,6 +392,7 @@ class PaperPilotViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch {
             File(doc.filePath).delete()
             docDao.deleteByPath(doc.filePath)
+            bookmarkDao.deleteByFilePath(doc.filePath)
             _workspace.update { state ->
                 val tabs = state.openTabPaths.filterNot { it == doc.filePath }
                 val active = if (state.activeDocPath == doc.filePath) tabs.firstOrNull() else state.activeDocPath
@@ -330,11 +419,22 @@ class PaperPilotViewModel(application: Application) : AndroidViewModel(applicati
     fun createShareIntent(filePath: String): Intent? {
         val file = File(filePath)
         if (!file.exists()) return null
-        val uri = FileProvider.getUriForFile(appContext, "${appContext.packageName}.fileprovider", file)
+        val authority = "${appContext.packageName}.fileprovider"
+        val uri = runCatching {
+            FileProvider.getUriForFile(appContext, authority, file)
+        }.getOrElse {
+            val sharedDir = File(appContext.cacheDir, "shared").apply { mkdirs() }
+            val copy = File(sharedDir, file.name)
+            runCatching { file.copyTo(copy, overwrite = true) }.getOrNull() ?: return null
+            runCatching { FileProvider.getUriForFile(appContext, authority, copy) }.getOrNull() ?: return null
+        }
         val mime = when (file.extension.lowercase()) {
             "pdf" -> "application/pdf"
             "png" -> "image/png"
             "jpg", "jpeg" -> "image/jpeg"
+            "webp" -> "image/webp"
+            "bmp" -> "image/bmp"
+            "txt" -> "text/plain"
             "docx" -> "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
             "xlsx" -> "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
             "pptx" -> "application/vnd.openxmlformats-officedocument.presentationml.presentation"
@@ -347,9 +447,68 @@ class PaperPilotViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    // --- MULTI-TAB READER & WORKSPACE (MODULE 01) ---
+    fun printPdfDocument(hostContext: Context, filePath: String) {
+        val file = File(filePath)
+        if (!file.exists()) {
+            _workspace.update { it.copy(statusBanner = "PDF file not found for printing.") }
+            return
+        }
+        val printManager = hostContext.getSystemService(Context.PRINT_SERVICE) as? PrintManager
+        if (printManager == null) {
+            _workspace.update { it.copy(statusBanner = "Android Print Service is unavailable on this device.") }
+            return
+        }
+        val adapter = object : PrintDocumentAdapter() {
+            override fun onLayout(
+                oldAttributes: PrintAttributes?,
+                newAttributes: PrintAttributes,
+                cancellationSignal: CancellationSignal?,
+                callback: LayoutResultCallback,
+                extras: Bundle?
+            ) {
+                if (cancellationSignal?.isCanceled == true) {
+                    callback.onLayoutCancelled()
+                    return
+                }
+                val info = PrintDocumentInfo.Builder(file.name)
+                    .setContentType(PrintDocumentInfo.CONTENT_TYPE_DOCUMENT)
+                    .setPageCount(PrintDocumentInfo.PAGE_COUNT_UNKNOWN)
+                    .build()
+                callback.onLayoutFinished(info, true)
+            }
 
-    fun openDocument(filePath: String, pushUndoPrevious: Boolean = false, initialPageIndex: Int = 0) {
+            override fun onWrite(
+                pages: Array<out PageRange>,
+                destination: ParcelFileDescriptor,
+                cancellationSignal: CancellationSignal?,
+                callback: WriteResultCallback
+            ) {
+                try {
+                    file.inputStream().use { input ->
+                        java.io.FileOutputStream(destination.fileDescriptor).use { output ->
+                            input.copyTo(output)
+                        }
+                    }
+                    if (cancellationSignal?.isCanceled == true) {
+                        callback.onWriteCancelled()
+                    } else {
+                        callback.onWriteFinished(arrayOf(PageRange.ALL_PAGES))
+                    }
+                } catch (e: Exception) {
+                    callback.onWriteFailed(e.localizedMessage)
+                }
+            }
+        }
+        runCatching {
+            printManager.print("PaperPilot_${file.nameWithoutExtension}", adapter, null)
+        }.onFailure { err ->
+            _workspace.update { it.copy(statusBanner = err.localizedMessage ?: "Failed to start print job.") }
+        }
+    }
+
+    // --- MULTI-TAB READER & WORKSPACE (TOOL 01) ---
+
+    fun openDocument(filePath: String, pushUndoPrevious: Boolean = false, initialPageIndex: Int? = null) {
         val file = File(filePath)
         if (!file.exists()) return
         val current = _workspace.value.activeDocPath
@@ -358,11 +517,13 @@ class PaperPilotViewModel(application: Application) : AndroidViewModel(applicati
             redoStack.clear()
         }
         viewModelScope.launch {
+            val savedLastPage = docDao.getByPath(filePath)?.lastPageIndex ?: 0
             docDao.touchLastOpened(filePath)
             val count = PdfReaderRenderer.getPageCount(appContext, file)
             val props = PdfReaderRenderer.inspectProperties(appContext, file).getOrNull()
             val fields = PdfSecurityAndFormsEngine.readFormFields(appContext, file).getOrDefault(emptyList())
-            val safePage = initialPageIndex.coerceIn(0, (count - 1).coerceAtLeast(0))
+            val requestedPage = initialPageIndex ?: savedLastPage
+            val safePage = requestedPage.coerceIn(0, (count - 1).coerceAtLeast(0))
             _workspace.update { state ->
                 val tabs = if (filePath in state.openTabPaths) state.openTabPaths else (state.openTabPaths + filePath).takeLast(6)
                 state.copy(
@@ -405,7 +566,12 @@ class PaperPilotViewModel(application: Application) : AndroidViewModel(applicati
 
     fun goToPage(index: Int) {
         val maxIdx = (_workspace.value.totalPages - 1).coerceAtLeast(0)
-        _workspace.update { it.copy(currentPageIndex = index.coerceIn(0, maxIdx)) }
+        val clamped = index.coerceIn(0, maxIdx)
+        val activePath = _workspace.value.activeDocPath
+        _workspace.update { it.copy(currentPageIndex = clamped) }
+        if (activePath != null) {
+            viewModelScope.launch { docDao.updateLastReadPage(activePath, clamped) }
+        }
         renderActivePage()
     }
 
@@ -414,12 +580,13 @@ class PaperPilotViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun renderActivePage() {
+        renderJob?.cancel()
         val state = _workspace.value
         val path = state.activeDocPath ?: run {
             _workspace.update { it.copy(renderedPage = null, secondSpreadPage = null) }
             return
         }
-        viewModelScope.launch {
+        renderJob = viewModelScope.launch {
             _workspace.update { it.copy(isRenderingPage = true, pageRenderError = null) }
             val file = File(path)
             val width = (1080 * state.zoomScale.coerceAtMost(1.8f)).toInt()
@@ -636,33 +803,40 @@ class PaperPilotViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    fun addFormFieldToActivePage(name: String, type: FormFieldType, xFrac: Float, yFrac: Float) {
-        val path = _workspace.value.activeDocPath ?: return
-        val pageIdx = _workspace.value.currentPageIndex
-        launchPdfWork("Adding ${type.label}...", pushUndo = true) {
-            PdfSecurityAndFormsEngine.addInteractiveFormField(appContext, File(path), pageIdx, name, type, xFrac, yFrac)
-        }
-    }
-
-    fun fillAndSignActiveDocument(
-        values: Map<String, String>,
-        signatureBitmap: Bitmap?,
-        signerName: String,
-        initials: String,
-        includeDate: Boolean
+    fun addFormFieldToActivePage(
+        name: String,
+        type: FormFieldType,
+        xFrac: Float,
+        yFrac: Float,
+        required: Boolean = false,
+        defaultValue: String = "",
+        dropdownOptions: List<String> = listOf("Option A", "Option B", "Option C")
     ) {
         val path = _workspace.value.activeDocPath ?: return
         val pageIdx = _workspace.value.currentPageIndex
-        launchPdfWork("Saving signed document...", pushUndo = true) {
-            PdfSecurityAndFormsEngine.fillFormAndSign(
+        launchPdfWork("Adding ${type.label}...", pushUndo = true) {
+            PdfSecurityAndFormsEngine.addInteractiveFormField(
                 context = appContext,
                 source = File(path),
-                fieldValues = values,
-                signatureBitmap = signatureBitmap,
-                signerName = signerName,
-                initials = initials,
-                includeDate = includeDate,
-                signPageIndex = pageIdx
+                pageIndex = pageIdx,
+                fieldName = name,
+                fieldType = type,
+                xFraction = xFrac,
+                yFractionFromTop = yFrac,
+                required = required,
+                defaultValue = defaultValue,
+                dropdownOptions = dropdownOptions
+            )
+        }
+    }
+
+    fun fillFormFieldsActiveDocument(values: Map<String, String>) {
+        val path = _workspace.value.activeDocPath ?: return
+        launchPdfWork("Saving form values...", pushUndo = true) {
+            PdfSecurityAndFormsEngine.fillFormFields(
+                context = appContext,
+                source = File(path),
+                fieldValues = values
             )
         }
     }
@@ -798,6 +972,7 @@ class PaperPilotViewModel(application: Application) : AndroidViewModel(applicati
                 "DOCX" -> ConversionAndImageEngine.pdfToDocx(appContext, src)
                 "XLSX" -> ConversionAndImageEngine.pdfToXlsx(appContext, src)
                 "PPTX" -> ConversionAndImageEngine.pdfToPptx(appContext, src)
+                "TXT" -> ConversionAndImageEngine.pdfToText(appContext, src)
                 "PNG" -> ConversionAndImageEngine.pdfToImages(appContext, src, Bitmap.CompressFormat.PNG, 95, progress)
                 "JPG" -> ConversionAndImageEngine.pdfToImages(appContext, src, Bitmap.CompressFormat.JPEG, 88, progress)
                 "PDF/A" -> ConversionAndImageEngine.pdfToPdfA(appContext, src)
@@ -831,7 +1006,11 @@ class PaperPilotViewModel(application: Application) : AndroidViewModel(applicati
 
     fun saveScannedBitmapsAsPdf(scans: List<Bitmap>, mode: ScanMode, filter: ScanColorFilter, cropFraction: Float, title: String) {
         launchPdfWork("Assembling ${mode.label} scan PDF...") {
-            OcrAndScanEngine.buildScannedPdf(appContext, scans, mode, filter, cropFraction, title)
+            try {
+                OcrAndScanEngine.buildScannedPdf(appContext, scans, mode, filter, cropFraction, title)
+            } finally {
+                scans.forEach { if (!it.isRecycled) it.recycle() }
+            }
         }
     }
 
@@ -901,21 +1080,7 @@ class PaperPilotViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    fun processImageUtility(uri: Uri, format: String, quality: Int, resizeWidth: Int?, removeBg: Boolean) {
-        launchPdfWork("Processing image ($format)...", openResultInWorkspace = false) {
-            val bmp = ConversionAndImageEngine.decodeUriBitmap(appContext, uri).getOrElse {
-                return@launchPdfWork ProcessingOutcome(false, "Image Tools", message = it.localizedMessage ?: "Could not decode image.")
-            }
-            try {
-                val baseName = PdfEngineCore.queryDisplayName(appContext, uri)?.substringBeforeLast('.') ?: "PaperPilot_Image"
-                ConversionAndImageEngine.processImageTool(appContext, bmp, baseName, format, quality, resizeWidth, null, removeBg)
-            } finally {
-                bmp.recycle()
-            }
-        }
-    }
-
-    // --- MODULE 13: AI WORKSPACE (EXPLICIT CONSENT + FIREBASE AI LOGIC) ---
+    // --- TOOL 16: AI PDF ASSISTANT (EXPLICIT CONSENT + FIREBASE AI LOGIC) ---
 
     fun grantAiConsentForDocument(path: String) {
         _workspace.update { it.copy(aiConsentApprovedPaths = it.aiConsentApprovedPaths + path) }

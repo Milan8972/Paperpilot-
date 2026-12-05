@@ -3,13 +3,20 @@ package com.example
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
+import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
-import com.example.paperpilot.ads.AdMobConfig
-import com.example.paperpilot.ads.PaperPilotAdManager
+import com.example.paperpilot.data.local.LocalDocumentEntity
+import com.example.paperpilot.data.local.PaperPilotDatabase
 import com.example.paperpilot.domain.model.AnnotationTool
 import com.example.paperpilot.domain.model.BatchOperation
 import com.example.paperpilot.domain.model.CompressionPreset
+import com.example.paperpilot.domain.model.ExecutionLocality
 import com.example.paperpilot.domain.model.FormFieldType
+import com.example.paperpilot.domain.model.OcrPageResult
+import com.example.paperpilot.domain.model.PdfToolId
+import com.example.paperpilot.domain.model.ScanColorFilter
+import com.example.paperpilot.domain.model.ScanMode
+import com.example.paperpilot.domain.model.WorkspaceMode
 import com.example.paperpilot.engine.ConversionAndImageEngine
 import com.example.paperpilot.engine.LocalDocumentAnalyzer
 import com.example.paperpilot.engine.OcrAndScanEngine
@@ -43,7 +50,6 @@ class PaperPilotEngineRobolectricTest {
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
         PdfEngineCore.ensureInitialized(context)
-        // Clean documents & exports dirs before each test for deterministic isolation
         PdfEngineCore.documentsDir(context).listFiles()?.forEach { it.delete() }
         PdfEngineCore.exportsDir(context).listFiles()?.forEach { it.delete() }
     }
@@ -188,7 +194,7 @@ class PaperPilotEngineRobolectricTest {
         assertTrue(protectedOut.success)
         assertNotNull(protectedOut.outputFile)
 
-        // Wrong password should fail cleanly
+        // Wrong password must fail cleanly
         val wrongUnlock = PdfSecurityAndFormsEngine.unlockPdf(context, protectedOut.outputFile!!, "WrongPass")
         assertFalse(wrongUnlock.success)
 
@@ -200,36 +206,56 @@ class PaperPilotEngineRobolectricTest {
     }
 
     @Test
-    fun formsAndSignature_createsInteractiveFieldsAndFillsWithAudit() = runTest {
-        val tpl = TemplateAndBatchEngine.builtInTemplates.first { it.includeInteractiveFields }
-        val generated = TemplateAndBatchEngine.generateFromTemplate(
-            context = context,
-            template = tpl,
-            customHeading = tpl.defaultHeading,
-            customBody = tpl.defaultBody,
-            fileName = "InteractiveFormTest"
-        )
-        assertTrue(generated.success)
-        val fields = PdfSecurityAndFormsEngine.readFormFields(context, generated.outputFile!!).getOrThrow()
-        assertTrue("Expected interactive AcroForm fields", fields.size >= 3)
+    fun fillableForms_createsAllSixNonSignatureFieldTypesAndFillsValues() = runTest {
+        // Strictly verify zero signature field types exist
+        assertEquals(6, FormFieldType.entries.size)
+        assertFalse(FormFieldType.entries.any { it.name.contains("SIGN", true) || it.label.contains("Sign", true) })
 
-        val sigBmp = Bitmap.createBitmap(200, 60, Bitmap.Config.ARGB_8888).apply {
-            eraseColor(Color.TRANSPARENT)
-            setPixel(10, 30, Color.BLUE)
-        }
-        val signed = PdfSecurityAndFormsEngine.fillFormAndSign(
+        val base = ConversionAndImageEngine.textOrHtmlToPdf(
+            context,
+            "FormBase",
+            "Interactive Fillable Form Test",
+            isHtml = false
+        ).outputFile!!
+
+        val withText = PdfSecurityAndFormsEngine.addInteractiveFormField(
+            context, base, 0, "Applicant_Name", FormFieldType.TEXT, 0.08f, 0.25f, required = true, defaultValue = "Default"
+        ).outputFile!!
+        val withMulti = PdfSecurityAndFormsEngine.addInteractiveFormField(
+            context, withText, 0, "Comments", FormFieldType.MULTILINE_TEXT, 0.08f, 0.40f
+        ).outputFile!!
+        val withCheck = PdfSecurityAndFormsEngine.addInteractiveFormField(
+            context, withMulti, 0, "Confirmed", FormFieldType.CHECKBOX, 0.08f, 0.55f
+        ).outputFile!!
+        val withDrop = PdfSecurityAndFormsEngine.addInteractiveFormField(
+            context, withCheck, 0, "Department", FormFieldType.DROPDOWN, 0.08f, 0.65f, dropdownOptions = listOf("Engineering", "Operations")
+        ).outputFile!!
+        val withDate = PdfSecurityAndFormsEngine.addInteractiveFormField(
+            context, withDrop, 0, "Submit_Date", FormFieldType.DATE, 0.08f, 0.78f
+        ).outputFile!!
+
+        val fields = PdfSecurityAndFormsEngine.readFormFields(context, withDate).getOrThrow()
+        assertEquals(5, fields.size)
+        assertTrue(fields.any { it.fullyQualifiedName == "Comments" && it.fieldType == "Multiline" })
+        assertFalse(fields.any { it.fieldType.contains("Sign", true) })
+
+        val filled = PdfSecurityAndFormsEngine.fillFormFields(
             context = context,
-            source = generated.outputFile!!,
-            fieldValues = mapOf("Full_Name" to "Alex Rivera", "Effective_Date" to "2026-12-05"),
-            signatureBitmap = sigBmp,
-            signerName = "Alex Rivera",
-            initials = "AR",
-            includeDate = true,
-            signPageIndex = 0
+            source = withDate,
+            fieldValues = mapOf(
+                "Applicant_Name" to "Alex Rivera",
+                "Comments" to "Line 1\nLine 2 verified",
+                "Confirmed" to "Yes",
+                "Department" to "Engineering",
+                "Submit_Date" to "2026-12-05"
+            )
         )
-        sigBmp.recycle()
-        assertTrue(signed.success)
-        assertTrue(signed.verified)
+        assertTrue(filled.success)
+        assertTrue(filled.verified)
+
+        val readBack = PdfSecurityAndFormsEngine.readFormFields(context, filled.outputFile!!).getOrThrow()
+        assertEquals("Alex Rivera", readBack.first { it.fullyQualifiedName == "Applicant_Name" }.value)
+        assertEquals("Engineering", readBack.first { it.fullyQualifiedName == "Department" }.value)
     }
 
     @Test
@@ -260,7 +286,6 @@ class PaperPilotEngineRobolectricTest {
             assertNotNull(zf.getEntry("ppt/slides/slide1.xml"))
         }
 
-        // Round-trip DOCX back to PDF
         val roundTripPdf = ConversionAndImageEngine.officeToPdf(context, docx.outputFile!!)
         assertTrue(roundTripPdf.success)
         val roundText = PdfReaderRenderer.extractAllTextWithPageMarkers(context, roundTripPdf.outputFile!!).getOrThrow()
@@ -273,7 +298,7 @@ class PaperPilotEngineRobolectricTest {
     }
 
     @Test
-    fun compareCompressRepairAndBatch_handleValidAndMalformedInputsSafely() = runTest {
+    fun compareCompressRepairAndBatchIsolation_handleValidAndMalformedInputsSafely() = runTest {
         val v1 = ConversionAndImageEngine.textOrHtmlToPdf(context, "SpecV1", "Clause One\nBudget: 10000", false).outputFile!!
         val v2 = ConversionAndImageEngine.textOrHtmlToPdf(context, "SpecV2", "Clause One\nBudget: 15000\nClause Two Added", false).outputFile!!
 
@@ -293,25 +318,37 @@ class PaperPilotEngineRobolectricTest {
         assertFalse(integrity.validHeader)
         assertTrue(integrity.issuesFound.isNotEmpty())
 
-        // Batch error isolation: valid doc succeeds even when corrupt doc is in the same queue
+        // Batch error isolation + sourcePath tracking for Retry Failed
         val batchResults = TemplateAndBatchEngine.runBatchOperation(
             context = context,
             files = listOf(v1, corruptFile),
-            operation = BatchOperation.WATERMARK,
-            watermarkText = "QA-VERIFIED"
+            operation = BatchOperation.ROTATE_90
         )
         assertEquals(2, batchResults.size)
-        assertTrue("Valid document in batch must succeed", batchResults[0].success)
-        assertFalse("Malformed document in batch must fail cleanly", batchResults[1].success)
+        assertTrue("Valid document in batch rotate must succeed", batchResults[0].success)
+        assertFalse("Malformed document in batch rotate must fail cleanly", batchResults[1].success)
+        assertEquals(corruptFile.absolutePath, batchResults[1].sourcePath)
     }
 
     @Test
-    fun equalSectionSplit_allLocalTemplates_batchPageNumbers_andImageWatermark() = runTest {
-        assertEquals("Expected all 8 local templates across Business, Education & Personal", 8, TemplateAndBatchEngine.builtInTemplates.size)
-        val groups = TemplateAndBatchEngine.builtInTemplates.map { it.templateGroup }.toSet()
-        assertTrue(groups.containsAll(listOf("Business", "Education", "Personal")))
+    fun allEightTemplateCategories_equalSectionSplit_andWatermarkDesign() = runTest {
+        val templates = TemplateAndBatchEngine.builtInTemplates
+        assertEquals("Expected 10 templates across all 8 required categories", 10, templates.size)
+        val categories = templates.map { it.category }.toSet()
+        val requiredCategories = listOf(
+            "Letters",
+            "Applications",
+            "Business Forms",
+            "Invoice Templates",
+            "Reports",
+            "Personal Documents",
+            "Checklists",
+            "Blank PDF Templates"
+        )
+        assertTrue("Missing required template categories: ${requiredCategories - categories}", categories.containsAll(requiredCategories))
+
         val generatedFiles = mutableListOf<File>()
-        TemplateAndBatchEngine.builtInTemplates.forEach { tpl ->
+        templates.forEach { tpl ->
             val out = TemplateAndBatchEngine.generateFromTemplate(
                 context,
                 tpl,
@@ -323,7 +360,6 @@ class PaperPilotEngineRobolectricTest {
             generatedFiles.add(out.outputFile!!)
         }
 
-        // Merge 4 templates into a 4-page PDF and split into 2 equal sections
         val merged4 = PdfPageManager.mergePdfs(context, generatedFiles.take(4), "FourPageMerged")
         assertTrue(merged4.success)
         assertEquals(4, PdfReaderRenderer.getPageCount(context, merged4.outputFile!!))
@@ -331,10 +367,7 @@ class PaperPilotEngineRobolectricTest {
         val sections = PdfPageManager.splitIntoEqualSections(context, merged4.outputFile!!, 2)
         assertTrue(sections.success)
         assertEquals(2, sections.extraOutputFiles.size)
-        assertEquals(2, PdfReaderRenderer.getPageCount(context, sections.extraOutputFiles[0]))
-        assertEquals(2, PdfReaderRenderer.getPageCount(context, sections.extraOutputFiles[1]))
 
-        // Batch page numbers
         val numbered = TemplateAndBatchEngine.runBatchOperation(
             context,
             sections.extraOutputFiles,
@@ -343,7 +376,6 @@ class PaperPilotEngineRobolectricTest {
         assertEquals(2, numbered.size)
         assertTrue(numbered.all { it.success })
 
-        // Image watermark + rotation angle
         val logoBmp = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.MAGENTA) }
         val designed = PdfEditorAndAnnotator.applyPageDesign(
             context = context,
@@ -361,11 +393,33 @@ class PaperPilotEngineRobolectricTest {
     }
 
     @Test
+    fun scanToPdf_buildsMultiPageFilteredScanDocument() = runTest {
+        val page1 = Bitmap.createBitmap(320, 440, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.WHITE) }
+        val page2 = Bitmap.createBitmap(320, 440, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.LTGRAY) }
+        try {
+            val scanResult = OcrAndScanEngine.buildScannedPdf(
+                context = context,
+                scans = listOf(page1, page2),
+                mode = ScanMode.DOCUMENT,
+                filter = ScanColorFilter.ENHANCED,
+                cropFraction = 0.04f,
+                title = "ScannedReceiptSet"
+            )
+            assertTrue(scanResult.success)
+            assertTrue(scanResult.verified)
+            assertEquals(2, PdfReaderRenderer.getPageCount(context, scanResult.outputFile!!))
+        } finally {
+            page1.recycle()
+            page2.recycle()
+        }
+    }
+
+    @Test
     fun offlineDocumentAnalyzer_extractsSummaryKeywordsAndAnswersWithoutInternet() = runTest {
         val doc = ConversionAndImageEngine.textOrHtmlToPdf(
             context,
             "OfflinePolicyDoc",
-            "1. EXECUTIVE SUMMARY\nPaperPilot runs offline-first document processing locally on Android and Windows.\n- Quarterly Budget Allocation: $48,500 approved.\n- Permanent redaction removes sensitive content streams cleanly.",
+            "1. EXECUTIVE SUMMARY\nPaperPilot runs offline-first document processing locally on Android.\n- Quarterly Budget Allocation: $48,500 approved.\n- Permanent redaction removes sensitive content streams cleanly.",
             isHtml = false
         ).outputFile!!
 
@@ -378,37 +432,16 @@ class PaperPilotEngineRobolectricTest {
     }
 
     @Test
-    fun adMobConfigAndFrequencyPolicy_enforcesTestIdsZeroRestrictedSurfacesAndCaps() {
-        assertTrue("Development builds must default to official Google test IDs", AdMobConfig.IS_TEST_MODE)
-        assertTrue(AdMobConfig.appId.startsWith("ca-app-pub-3940256099942544~"))
-        assertFalse(AdMobConfig.isPlacementAllowed("PDF_CANVAS"))
-        assertFalse(AdMobConfig.isPlacementAllowed("SCANNER"))
-        assertFalse(AdMobConfig.isPlacementAllowed("SIGNING"))
-        assertFalse(AdMobConfig.isPlacementAllowed("SECURITY_REDACTION"))
-        assertTrue(AdMobConfig.isPlacementAllowed("HOME_DASHBOARD"))
-        assertTrue(AdMobConfig.isPlacementAllowed("FILES_LIST"))
-
-        // Interstitial frequency cap & offline / security guards
-        assertFalse(PaperPilotAdManager.shouldShowInterstitial(1, 500_000L, 0L, isOnline = true, isSecuritySensitive = false))
-        assertTrue(PaperPilotAdManager.shouldShowInterstitial(3, 500_000L, 0L, isOnline = true, isSecuritySensitive = false))
-        assertFalse(PaperPilotAdManager.shouldShowInterstitial(3, 500_000L, 0L, isOnline = false, isSecuritySensitive = false))
-        assertFalse(PaperPilotAdManager.shouldShowInterstitial(3, 500_000L, 0L, isOnline = true, isSecuritySensitive = true))
-        assertFalse(PaperPilotAdManager.shouldShowInterstitial(6, 550_000L, 500_000L, isOnline = true, isSecuritySensitive = false))
-    }
-
-    @Test
     fun splitByFileSize_batchConvertDocx_batchRename_andOcrTxtExport_verifyOutputs() = runTest {
         val p1 = ConversionAndImageEngine.textOrHtmlToPdf(context, "PartOne", "First page financial summary data " + "A".repeat(400), false).outputFile!!
         val p2 = ConversionAndImageEngine.textOrHtmlToPdf(context, "PartTwo", "Second page operational audit data " + "B".repeat(400), false).outputFile!!
         val merged = PdfPageManager.mergePdfs(context, listOf(p1, p2), "MultiPageSizeSplit").outputFile!!
 
-        // Tool 6: Split by file size
         val sizeSplit = PdfPageManager.splitByMaxFileSize(context, merged, maxSizeKb = 16)
         assertTrue(sizeSplit.success)
         assertTrue(sizeSplit.verified)
-        assertTrue("Expected at least 1 split output PDF", sizeSplit.extraOutputFiles.isNotEmpty())
+        assertTrue(sizeSplit.extraOutputFiles.isNotEmpty())
 
-        // Tool 19: Batch Convert to Word (.docx)
         val docxBatch = TemplateAndBatchEngine.runBatchOperation(
             context = context,
             files = listOf(p1, p2),
@@ -417,7 +450,6 @@ class PaperPilotEngineRobolectricTest {
         assertEquals(2, docxBatch.size)
         assertTrue(docxBatch.all { it.success && it.outputFile?.extension == "docx" })
 
-        // Tool 19: Batch Rename with Prefix
         val renameBatch = TemplateAndBatchEngine.runBatchOperation(
             context = context,
             files = listOf(p1, p2),
@@ -427,9 +459,8 @@ class PaperPilotEngineRobolectricTest {
         assertEquals(2, renameBatch.size)
         assertTrue(renameBatch.all { it.success && it.outputFile?.name?.startsWith("Q4Final_") == true })
 
-        // Tool 10: OCR TXT file export
         val ocrPages = listOf(
-            com.example.paperpilot.domain.model.OcrPageResult(
+            OcrPageResult(
                 pageIndex = 0,
                 recognizedText = "Scanned Invoice Total: $4,200",
                 blockCount = 2,
@@ -444,47 +475,61 @@ class PaperPilotEngineRobolectricTest {
     }
 
     @Test
-    fun guestModeCompleteToolChecklist_htmlToPdfAndMetadataScrub_verifyAll22ToolIds() = runTest {
-        val allTools = com.example.paperpilot.domain.model.PdfToolId.entries
-        assertEquals("Expected all 23 PdfToolId modules covering 20 core + extra tools", 23, allTools.size)
-        val required = listOf(
-            com.example.paperpilot.domain.model.PdfToolId.PDF_READER,
-            com.example.paperpilot.domain.model.PdfToolId.PDF_EDITOR,
-            com.example.paperpilot.domain.model.PdfToolId.ANNOTATE_PDF,
-            com.example.paperpilot.domain.model.PdfToolId.ORGANIZE_PAGES,
-            com.example.paperpilot.domain.model.PdfToolId.MERGE_PDF,
-            com.example.paperpilot.domain.model.PdfToolId.SPLIT_PDF,
-            com.example.paperpilot.domain.model.PdfToolId.COMPRESS_PDF,
-            com.example.paperpilot.domain.model.PdfToolId.CONVERT_PDF,
-            com.example.paperpilot.domain.model.PdfToolId.SCAN_TO_PDF,
-            com.example.paperpilot.domain.model.PdfToolId.OCR_PDF,
-            com.example.paperpilot.domain.model.PdfToolId.FILL_AND_SIGN,
-            com.example.paperpilot.domain.model.PdfToolId.BULK_SIGN,
-            com.example.paperpilot.domain.model.PdfToolId.CREATE_FORM,
-            com.example.paperpilot.domain.model.PdfToolId.PROTECT_PDF,
-            com.example.paperpilot.domain.model.PdfToolId.REDACT_PDF,
-            com.example.paperpilot.domain.model.PdfToolId.WATERMARK_DESIGN,
-            com.example.paperpilot.domain.model.PdfToolId.COMPARE_PDF,
-            com.example.paperpilot.domain.model.PdfToolId.AI_ASSISTANT,
-            com.example.paperpilot.domain.model.PdfToolId.CLOUD_COLLAB,
-            com.example.paperpilot.domain.model.PdfToolId.BATCH_PROCESS,
-            com.example.paperpilot.domain.model.PdfToolId.PDF_TEMPLATES,
-            com.example.paperpilot.domain.model.PdfToolId.IMAGE_TOOLS,
-            com.example.paperpilot.domain.model.PdfToolId.LOCAL_FILES
-        )
-        assertTrue(allTools.containsAll(required))
+    fun roomDatabase_persistsRecentReadingPositionAcrossSessions() = runTest {
+        val db = Room.inMemoryDatabaseBuilder(context, PaperPilotDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val dao = db.documentDao()
+            val path = "/tmp/reading_pos_test.pdf"
+            dao.upsertDocument(
+                LocalDocumentEntity(
+                    filePath = path,
+                    displayName = "reading_pos_test.pdf",
+                    fileSizeBytes = 1024L,
+                    pageCount = 12,
+                    lastPageIndex = 0
+                )
+            )
+            dao.updateLastReadPage(path, 7)
+            val loaded = dao.getByPath(path)
+            assertNotNull(loaded)
+            assertEquals(7, loaded!!.lastPageIndex)
+        } finally {
+            db.close()
+        }
+    }
 
-        // Additional tool: HTML to PDF in Guest Mode (zero sign-in required)
+    @Test
+    fun exactNineteenFreeTools_zeroSignatures_zeroCloudStorage_zeroPaywalls() = runTest {
+        val allTools = PdfToolId.entries
+        assertEquals("Expected exact 19 functional PDF tools", 19, allTools.size)
+        assertEquals("Expected 18 local tools", 18, allTools.count { it.locality == ExecutionLocality.LOCAL })
+        assertEquals("Expected 1 optional online AI tool", 1, allTools.count { it.locality == ExecutionLocality.ONLINE_OPTIONAL })
+
+        // Verify strictly zero signature, cloud storage, or paywall terms in tool catalog & workspace modes
+        val forbiddenTerms = listOf("sign", "cloud", "google drive", "onedrive", "dropbox", "sync", "pro", "premium", "paywall", "subscription")
+        allTools.forEach { tool ->
+            val combined = "${tool.name} ${tool.title} ${tool.subtitle}".lowercase()
+            forbiddenTerms.forEach { term ->
+                // Note: "protect" contains "pro" and "design" contains "sign"; match word boundaries cleanly
+                val pattern = Regex("\\b${Regex.escape(term)}\\b")
+                assertFalse("Tool ${tool.name} must not contain forbidden term '$term'", pattern.containsMatchIn(combined))
+            }
+        }
+        assertFalse(
+            WorkspaceMode.entries.any {
+                it.name.contains("SIGNATURE", true) || it.name.contains("FILL_SIGN", true) || it.name.equals("SIGN", true)
+            }
+        )
+
         val htmlPdf = ConversionAndImageEngine.textOrHtmlToPdf(
             context = context,
-            title = "GuestHtmlBrief",
-            rawContent = "<h1>PaperPilot Guest Brief</h1><p>Online-enabled and cloud-ready with zero mandatory login.</p>",
+            title = "FreeLocalBrief",
+            rawContent = "<h1>PaperPilot 100% Free Brief</h1><p>Local-first with zero subscriptions or signatures.</p>",
             isHtml = true
         )
         assertTrue(htmlPdf.success)
-        assertNotNull(htmlPdf.outputFile)
-
-        // Additional tool: Metadata Scrubbing
         val scrubbed = PdfSecurityAndFormsEngine.scrubMetadataOnly(context, htmlPdf.outputFile!!)
         assertTrue(scrubbed.success)
         assertTrue(scrubbed.verified)

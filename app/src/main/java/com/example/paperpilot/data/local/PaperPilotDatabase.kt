@@ -22,6 +22,7 @@ data class LocalDocumentEntity(
     val encrypted: Boolean = false,
     val ocrProcessed: Boolean = false,
     val lastOpenedAt: Long = System.currentTimeMillis(),
+    val lastPageIndex: Int = 0,
     val folderTag: String = "Workspace"
 )
 
@@ -55,6 +56,9 @@ interface LocalDocumentDao {
     @Query("SELECT * FROM local_documents WHERE starred = 1 ORDER BY lastOpenedAt DESC")
     fun observeStarredDocuments(): Flow<List<LocalDocumentEntity>>
 
+    @Query("SELECT * FROM local_documents WHERE filePath = :path LIMIT 1")
+    suspend fun getByPath(path: String): LocalDocumentEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertDocument(doc: LocalDocumentEntity)
 
@@ -66,6 +70,9 @@ interface LocalDocumentDao {
 
     @Query("UPDATE local_documents SET lastOpenedAt = :ts WHERE filePath = :path")
     suspend fun touchLastOpened(path: String, ts: Long = System.currentTimeMillis())
+
+    @Query("UPDATE local_documents SET lastPageIndex = :pageIndex, lastOpenedAt = :ts WHERE filePath = :path")
+    suspend fun updateLastReadPage(path: String, pageIndex: Int, ts: Long = System.currentTimeMillis())
 
     @Query("DELETE FROM local_documents WHERE filePath = :path")
     suspend fun deleteByPath(path: String)
@@ -81,6 +88,12 @@ interface BookmarkDao {
 
     @Query("DELETE FROM document_bookmarks WHERE id = :id")
     suspend fun deleteBookmark(id: Long)
+
+    @Query("UPDATE document_bookmarks SET filePath = :newPath WHERE filePath = :oldPath")
+    suspend fun updateDocumentPath(oldPath: String, newPath: String)
+
+    @Query("DELETE FROM document_bookmarks WHERE filePath = :path")
+    suspend fun deleteByFilePath(path: String)
 }
 
 @Dao
@@ -97,7 +110,7 @@ interface ProcessingHistoryDao {
 
 @Database(
     entities = [LocalDocumentEntity::class, BookmarkEntity::class, ProcessingJobEntity::class],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class PaperPilotDatabase : RoomDatabase() {
@@ -115,7 +128,9 @@ abstract class PaperPilotDatabase : RoomDatabase() {
                     context.applicationContext,
                     PaperPilotDatabase::class.java,
                     "paperpilot_local.db"
-                ).build().also { instance = it }
+                ).fallbackToDestructiveMigration(true)
+                    .build()
+                    .also { instance = it }
             }
     }
 }

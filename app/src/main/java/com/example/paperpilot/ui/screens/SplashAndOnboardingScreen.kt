@@ -20,9 +20,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -142,29 +142,29 @@ fun FirstLaunchPrivacyScreen(
                 textAlign = TextAlign.Center
             )
             Text(
-                text = "One Workspace. Every PDF Tool. — Guest access by default, cloud-connected, and offline-ready.",
+                text = "One Workspace. Every PDF Tool. — Direct guest access, 100% local file storage, and optional Online AI.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center
             )
 
             PrivacyPillarCard(
-                icon = Icons.Filled.CloudDone,
+                icon = Icons.Filled.PhoneAndroid,
                 tint = StatusEmerald,
-                title = "Guest Access by Default — No Mandatory Login",
-                body = "Start immediately with zero PaperPilot signup. Connect Google Drive, OneDrive, Dropbox, or optional PaperPilot Cloud whenever you choose."
+                title = "100% Free & Local Storage — No Accounts or Paywalls",
+                body = "Every PDF tool is completely free with zero subscriptions, zero in-app purchases, zero ads, and zero mandatory sign-in. Your PDFs stay privately on your device."
             )
             PrivacyPillarCard(
                 icon = Icons.Filled.FolderOpen,
                 tint = PaperIndigo,
-                title = "All 20+ PDF Tools & Online AI Assistant",
-                body = "Read, edit, annotate, organize, merge, split, compress, convert, scan, OCR, sign, protect, and redact locally—plus chat, summarize, and translate with Online AI."
+                title = "19 Complete Functional PDF Tools",
+                body = "Read, edit, annotate, organize, merge, split, compress, convert, scan, OCR, build fillable forms, protect, redact, watermark, compare, batch process, and use templates."
             )
             PrivacyPillarCard(
                 icon = Icons.Filled.Lock,
                 tint = PaperAccent,
-                title = "Original Files Preserved & Explicit Consent",
-                body = "PaperPilot never overwrites original PDFs or uploads documents silently. Online AI analysis and cloud sharing always ask for your explicit approval."
+                title = "Non-Destructive Processing & Explicit AI Consent",
+                body = "PaperPilot never overwrites original PDFs or uploads documents silently. Optional Online AI features always ask for your explicit per-document approval first."
             )
 
             Surface(
@@ -178,7 +178,7 @@ fun FirstLaunchPrivacyScreen(
                 ) {
                     Icon(Icons.Filled.VerifiedUser, contentDescription = null, tint = StatusEmerald, modifier = Modifier.size(20.dp))
                     Text(
-                        "Free core tools are supported by clearly labelled ads on non-editing screens when online—never inside your PDF canvas, scanner, or security workflows.",
+                        "All 18 local PDF tools work 100% offline. Online AI Assistant is clearly labeled and remains optional.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

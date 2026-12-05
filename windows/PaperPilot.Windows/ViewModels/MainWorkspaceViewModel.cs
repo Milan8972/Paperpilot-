@@ -24,16 +24,17 @@ public partial class MainWorkspaceViewModel : ObservableObject
         new("convert", "Convert PDF", "PDF <-> DOCX, XLSX, PPTX, JPG, PNG, PDF/A", PdfToolCategory.ConvertAndOcr, "Offline"),
         new("scan", "Scan PDF", "Camera & image import with auto enhancement", PdfToolCategory.ConvertAndOcr, "Offline"),
         new("ocr", "OCR Recognition", "Searchable text layer & table extraction", PdfToolCategory.ConvertAndOcr, "Offline"),
-        new("fill_sign", "Fill & Sign", "Fill forms, draw signatures & dates", PdfToolCategory.FormsAndSecurity, "Offline"),
-        new("create_form", "Create Form", "Text, checkbox, radio & dropdown fields", PdfToolCategory.FormsAndSecurity, "Offline"),
-        new("protect", "Protect PDF", "AES encryption, permissions & metadata scrub", PdfToolCategory.FormsAndSecurity, "Offline"),
-        new("redact", "Redact PDF", "Permanent underlying content removal", PdfToolCategory.FormsAndSecurity, "Offline"),
-        new("watermark", "Watermark & Numbers", "Text/image watermarks, page & Bates numbers", PdfToolCategory.OrganizeAndDesign, "Offline"),
-        new("compare", "Compare PDF", "Text & visual diff with Change Report", PdfToolCategory.ReadAndEdit, "Offline"),
-        new("ai", "AI Assistant", "Online AI assistant with local offline fallback", PdfToolCategory.AiCloudAndBatch, "Online+Offline"),
-        new("cloud", "Cloud & Sync", "Optional Google Drive, OneDrive, Dropbox & PaperPilot Cloud", PdfToolCategory.AiCloudAndBatch, "Optional"),
-        new("batch", "Batch Processing", "Multi-file merge, compress, watermark & OCR", PdfToolCategory.AiCloudAndBatch, "Local"),
-        new("templates", "Templates", "Invoice, Report, Resume, Agreement & Forms", PdfToolCategory.AiCloudAndBatch, "Local")
+        new("fill_sign", "Fill & Sign", "Fill forms, draw signatures & dates", PdfToolCategory.FormsAndSecurity, "Local"),
+        new("bulk_sign", "Bulk PDF Signature", "Upload multiple PDFs, draw/type/upload signature & sign in bulk", PdfToolCategory.FormsAndSecurity, "Local"),
+        new("create_form", "Create Form", "Text, checkbox, radio & dropdown fields", PdfToolCategory.FormsAndSecurity, "Local"),
+        new("protect", "Protect PDF", "AES encryption, permissions & metadata scrub", PdfToolCategory.FormsAndSecurity, "Local"),
+        new("redact", "Redact PDF", "Permanent underlying content removal", PdfToolCategory.FormsAndSecurity, "Local"),
+        new("watermark", "Watermark & Numbers", "Text/image watermarks, page & Bates numbers", PdfToolCategory.OrganizeAndDesign, "Local"),
+        new("compare", "Compare PDF", "Text & visual diff with Change Report", PdfToolCategory.ReadAndEdit, "Local"),
+        new("ai", "AI Assistant", "Online AI assistant with local offline fallback", PdfToolCategory.AiFilesAndBatch, "Online+Offline"),
+        new("local_files", "Local File Manager", "Local folders, recent, starred, copy, rename & export", PdfToolCategory.AiFilesAndBatch, "Local"),
+        new("batch", "Batch Processing", "Multi-file merge, compress, watermark & OCR", PdfToolCategory.AiFilesAndBatch, "Local"),
+        new("templates", "Templates", "Invoice, Report, Resume, Agreement & Forms", PdfToolCategory.AiFilesAndBatch, "Local")
     };
 
     [ObservableProperty]
@@ -46,7 +47,7 @@ public partial class MainWorkspaceViewModel : ObservableObject
     private bool _isBusy;
 
     [ObservableProperty]
-    private string _statusMessage = "Online-Enabled & Cloud-Connected — Guest Access Active (No Login Required).";
+    private string _statusMessage = "Local Document Workspace Ready — Guest Mode (No Login Required) • Online AI Available.";
 
     public MainWorkspaceViewModel(IPdfEngineService pdfEngine)
     {

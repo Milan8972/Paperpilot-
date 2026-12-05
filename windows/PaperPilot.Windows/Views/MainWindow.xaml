@@ -50,7 +50,7 @@
             </StackPanel>
         </Border>
 
-        <!-- Four-Pane Desktop Workspace: Sidebar + Cloud Drives | Thumbnails & Tools | Document Canvas | Format/Object/Page Inspector -->
+        <!-- Four-Pane Desktop Workspace: Sidebar + Local Storage | Thumbnails & Tools | Document Canvas | Format/Object/Page Inspector -->
         <Grid Grid.Row="2">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="220" />
@@ -59,23 +59,23 @@
                 <ColumnDefinition Width="290" />
             </Grid.ColumnDefinitions>
 
-            <!-- Left Navigation Sidebar matching Reference Windows Desktop -->
+            <!-- Left Navigation Sidebar (100% Local Storage, Zero Cloud Drives) -->
             <Border Grid.Column="0" Background="White" BorderBrush="#E1E4EE" BorderThickness="0,0,1,0" Padding="10">
                 <ScrollViewer>
                     <StackPanel Spacing="4">
                         <TextBlock Text="WORKSPACE" FontSize="11" FontWeight="SemiBold" Foreground="#6C738A" Margin="8,4" />
                         <Button Content="Home" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" />
-                        <Button Content="Files" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" />
-                        <Button Content="All Tools (20)" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" />
+                        <Button Content="Local File Manager" Click="OpenPdf_Click" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" />
+                        <Button Content="All Tools (20+)" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" />
+                        <Button Content="Bulk Signature" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" />
                         <Button Content="Scan" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" />
-                        <Button Content="AI Workspace" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" />
+                        <Button Content="AI Workspace (Online)" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" />
                         <Button Content="Templates" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" />
 
-                        <TextBlock Text="CLOUD DRIVES (OPTIONAL)" FontSize="11" FontWeight="SemiBold" Foreground="#6C738A" Margin="8,14,8,4" />
-                        <Button Content="PaperPilot Cloud (Optional)" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" />
-                        <Button Content="Google Drive" Click="OpenPdf_Click" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" />
-                        <Button Content="OneDrive" Click="OpenPdf_Click" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" />
-                        <Button Content="Dropbox" Click="OpenPdf_Click" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" />
+                        <TextBlock Text="LOCAL STORAGE" FontSize="11" FontWeight="SemiBold" Foreground="#6C738A" Margin="8,14,8,4" />
+                        <Button Content="Documents Folder" Click="OpenPdf_Click" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" />
+                        <Button Content="Signed PDFs Folder" Click="OpenPdf_Click" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" />
+                        <Button Content="Desktop / Downloads" Click="OpenPdf_Click" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" />
 
                         <TextBlock Text="LIBRARY" FontSize="11" FontWeight="SemiBold" Foreground="#6C738A" Margin="8,14,8,4" />
                         <Button Content="Recent" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" />
@@ -88,7 +88,7 @@
             <!-- Page Thumbnail & 20-Tool Rail -->
             <Border Grid.Column="1" Background="#F8F9FD" BorderBrush="#E1E4EE" BorderThickness="0,0,1,0" Padding="10">
                 <StackPanel Spacing="8">
-                    <TextBlock Text="20 PDF TOOLS" FontSize="11" FontWeight="SemiBold" Foreground="#6C738A" />
+                    <TextBlock Text="20+ PDF TOOLS" FontSize="11" FontWeight="SemiBold" Foreground="#6C738A" />
                     <ListView x:Name="ToolListView" ItemsSource="{x:Bind ViewModel.Tools}" SelectionMode="Single">
                         <ListView.ItemTemplate>
                             <DataTemplate>
@@ -103,7 +103,7 @@
             </Border>
 
             <!-- Center Multi-Tab Document Canvas -->
-            <Grid Grid.Column="2" Padding="12" RowSpacing="8">
+            <Grid Grid.Row="0" Grid.Column="2" Padding="12" RowSpacing="8">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="*" />
@@ -128,7 +128,7 @@
                     <ScrollViewer>
                         <StackPanel Spacing="10">
                             <TextBlock x:Name="ActiveDocTitle" Text="Drop a PDF Anywhere or Click Open PDF (Ctrl+O)" FontSize="18" FontWeight="Bold" Foreground="#17113F" />
-                            <TextBlock x:Name="ActiveDocPreview" Text="PaperPilot for Windows is online-enabled, cloud-connected, guest-accessible by default (zero mandatory login), and strictly ad-free using .NET 8 WinUI 3, PdfSharpCore, UglyToad.PdfPig, OpenXml, and SQLite."
+                            <TextBlock x:Name="ActiveDocPreview" Text="PaperPilot for Windows stores and processes all documents 100% locally with zero mandatory login, zero third-party cloud storage, optional Online AI with explicit consent, and strictly zero ads using .NET 8 WinUI 3, PdfSharpCore, UglyToad.PdfPig, OpenXml, and SQLite."
                                        FontFamily="Consolas" FontSize="13" TextWrapping="Wrap" Foreground="#2E3548" />
                         </StackPanel>
                     </ScrollViewer>
@@ -150,8 +150,8 @@
                     </Grid>
                     <TextBlock Text="DOCUMENT PROPERTIES" FontSize="11" FontWeight="SemiBold" Foreground="#6C738A" Margin="0,6,0,0" />
                     <TextBlock x:Name="InspectorStats" Text="No active document selected." TextWrapping="Wrap" />
-                    <TextBlock Text="GUEST ACCESS &amp; SAFETY" FontSize="11" FontWeight="SemiBold" Foreground="#5146C7" Margin="0,12,0,0" />
-                    <TextBlock Text="Guest access by default (no mandatory login), optional cloud drives, strictly ad-free on Windows, and non-destructive PDF editing."
+                    <TextBlock Text="LOCAL PRIVACY &amp; SAFETY" FontSize="11" FontWeight="SemiBold" Foreground="#5146C7" Margin="0,12,0,0" />
+                    <TextBlock Text="100% local file storage, guest access by default (no mandatory login), strictly ad-free on Windows, and non-destructive PDF editing."
                                FontSize="12" Foreground="#4A5268" TextWrapping="Wrap" />
                 </StackPanel>
             </Border>
@@ -160,8 +160,8 @@
         <!-- Bottom Status Bar -->
         <Border Grid.Row="3" Background="#ECEEF6" BorderBrush="#D7DCE8" BorderThickness="0,1,0,0" Padding="14,6">
             <Grid>
-                <TextBlock x:Name="StatusText" Text="Online-Enabled &amp; Cloud-Connected • Guest Access Active (No Login Required)" FontSize="12" Foreground="#2B3245" />
-                <TextBlock Text="WinUI 3 Desktop • Ad-Free" HorizontalAlignment="Right" FontSize="12" FontWeight="SemiBold" Foreground="#5146C7" />
+                <TextBlock x:Name="StatusText" Text="Local Document Workspace Ready • Guest Mode (No Login Required) • Online AI Available" FontSize="12" Foreground="#2B3245" />
+                <TextBlock Text="WinUI 3 Desktop • Local Storage • Ad-Free" HorizontalAlignment="Right" FontSize="12" FontWeight="SemiBold" Foreground="#5146C7" />
             </Grid>
         </Border>
     </Grid>

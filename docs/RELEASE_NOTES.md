@@ -1,22 +1,21 @@
 # PaperPilot Release Notes & Milestone Progress Report
 
-## v1.1.0 — Official Branding, Reference-Aligned UI & Independent 20-Tool Modularity
+## v1.2.0 — 100% Local File Manager, Bulk PDF Signature Suite & Official Brand Kit
 
 ### Completed Milestones
-- **Official Brand Assets & Launcher Icons**: Applied the supplied official PaperPilot icon (`ic_paperpilot_official.png`, `ic_paperpilot_launcher_art.png`, `img_paperpilot_wordmark.png`) across Splash, Onboarding, Home Dashboard, Adaptive Launcher Icon (`#4201CB` background), and all 5 density mipmaps (`mdpi`–`xxxhdpi` square + circular).
-- **Reference-Aligned Android Home, Scanner, Workspace & AI Chat**:
-  - Home Dashboard upgraded to match the supplied Mobile Home Reference: official brand header, rounded search bar, 4 pastel quick-action tiles (`Edit PDF`, `Scan`, `Convert`, `AI Chat`), 3×3 `All PDF Tools` grid, red-badge `Recent Files` shelf, and online-only adaptive banner.
-  - Scanner upgraded with purple corner-node document overlay quad, `Auto Crop` toggle, circular shutter + gallery dock, and multi-page filmstrip.
-  - AI Chat upgraded with lavender prompt bubble, white AI response card, clickable `[Page X]` citation pills jumping directly into the PDF Reader at that page, 3-up `Summary | Translate | Explain` + `Generate Notes` buttons, bottom rounded prompt bar, and 100% Offline Local Analyzer tab.
-  - Workspace upgraded with live Mark-for-Redaction preview (Tool 14) and live diagonal Watermark preview (Tool 15).
-- **Independent 20-Tool Modular UI Architecture**: Refactored standalone tools into dedicated modular files under `com.example.paperpilot.ui.tools` (`OrganizeMergeSplitTools.kt`, `CompressConvertOcrTools.kt`, `SecurityCompareTools.kt`, `BatchTemplatesImageTools.kt`, `ToolSharedComponents.kt`) + Tool 18 `Cloud Drives` provider rows in `CloudAndSettingsScreen.kt`.
-- **New Engine Features from 20-Tool Reference**:
-  - Tool 6: `PdfPageManager.splitByMaxFileSize` (Split by file size in KB)
-  - Tool 10: `OcrAndScanEngine.exportOcrTextToTxt` (`Extract text (TXT)` checkbox)
-  - Tool 19: `BatchOperation.CONVERT_DOCX` & `BatchOperation.RENAME_PREFIX`
-  - Tool 20: 8 templates grouped across `Business`, `Education`, and `Personal` tabs.
-- **Windows Companion Sync**: Updated `/windows/PaperPilot.Windows/Views/MainWindow.xaml` with `Cloud Drives` sidebar section and `Format | Object | Page` inspector tabs (account-free, ad-free).
+- **Complete Removal of All Cloud Storage / Cloud Drives / Login Flows**:
+  - Removed all cloud storage, cloud sync, cloud collaboration, and third-party drive repositories, ViewModels, UI cards, and Gradle auth/database dependencies across both Android and Windows.
+  - Replaced Module 18 with **Local File Manager** (`FilesScreen.kt`): device storage summary (used & available bytes), local folder creation (`New Folder`), folder filtering, document duplication (`Duplicate Copy`), `Move to Folder`, rename, delete confirmation dialog, recent/starred/history shelves, and SAF import/export.
+  - Rebuilt **Settings & Privacy** (`CloudAndSettingsScreen.kt`) as a 100% local settings center featuring Guest Mode privacy confirmation, theme & reader layout preferences, real device storage & cache clearing, Android-only AdMob UMP consent & rewarded bonus controls, and security notes.
+- **Bulk PDF Signature & Signature Upload Suite (`PdfToolId.BULK_SIGN`)**:
+  - Full 6-screen workflow (`Select PDFs` -> `Create Signature` [Upload PNG/JPG, Draw, Type, Saved] -> `Edit Signature` [white background removal, crop, rotation, opacity] -> `Live PDF Placement Preview` [drag-and-drop + preset corners + page selector] -> `Bulk Processing Dashboard` [progress, cancel, per-file retry] -> `Completed Downloads` [Open, Share, Save All as ZIP]).
+- **Official Brand Kit (`docs/brand/`)**:
+  - Delivered vector SVG brand assets (`paperpilot_icon.svg`, `paperpilot_logo_horizontal.svg`, `paperpilot_logo_monochrome.svg`, `paperpilot_logo_white.svg`) and `BRAND_GUIDE.md` alongside existing Android adaptive launcher icons (`ic_launcher.xml`, `mdpi`–`xxxhdpi` webps) and high-res in-app icons.
+- **Online AI Assistant (Preserved)**:
+  - Retained Firebase AI Logic (`Firebase.ai`) + App Check with explicit per-document upload consent and deterministic local offline fallback.
+- **Windows Companion Sync (`/windows/PaperPilot.Windows/`)**:
+  - Updated `MainWindow.xaml`, `MainWorkspaceViewModel.cs`, and `PdfToolModels.cs` to remove all cloud drives and reflect Local Storage folders, Local File Manager, Bulk Signature, and zero ads.
 
 ### Platform Packaging Honesty Note
-- **Android**: Compiled and verified via `compile_applet` and Robolectric JVM QA suite (`gradle :app:testDebugUnitTest`).
-- **Windows**: Complete C# `.NET 8 WinUI 3` source project delivered under `/windows/PaperPilot.Windows/`; `.exe` / MSIX binaries require building on a Windows 10/11 host with `.NET 8 SDK` & Windows App SDK (not compilable in this Linux container).
+- **Android**: Compiled and verified via `compile_applet` and Robolectric JVM test suite (`PaperPilotEngineRobolectricTest` + `BulkSignatureAcceptanceTest`).
+- **Windows**: Complete C# `.NET 8 WinUI 3` source project delivered under `/windows/PaperPilot.Windows/`; `.exe` / MSIX binaries require building on a Windows 10/11 host with `.NET 8 SDK` & Windows App SDK (not installed in this Linux container).

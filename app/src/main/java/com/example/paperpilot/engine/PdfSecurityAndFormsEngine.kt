@@ -27,13 +27,11 @@ import com.tom_roush.pdfbox.pdmodel.encryption.AccessPermission
 import com.tom_roush.pdfbox.pdmodel.encryption.StandardProtectionPolicy
 import com.tom_roush.pdfbox.pdmodel.font.PDType1Font
 import com.tom_roush.pdfbox.pdmodel.graphics.image.JPEGFactory
-import com.tom_roush.pdfbox.pdmodel.graphics.image.LosslessFactory
 import com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDAnnotationWidget
 import com.tom_roush.pdfbox.pdmodel.interactive.form.PDAcroForm
 import com.tom_roush.pdfbox.pdmodel.interactive.form.PDCheckBox
 import com.tom_roush.pdfbox.pdmodel.interactive.form.PDComboBox
 import com.tom_roush.pdfbox.pdmodel.interactive.form.PDRadioButton
-import com.tom_roush.pdfbox.pdmodel.interactive.form.PDSignatureField
 import com.tom_roush.pdfbox.pdmodel.interactive.form.PDTextField
 import com.tom_roush.pdfbox.text.PDFTextStripper
 import kotlinx.coroutines.Dispatchers
@@ -44,7 +42,9 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * Modules 09 (Forms & Signatures) and 10 (Security: AES Encryption, True Verified Redaction, Metadata Scrub).
+ * Tools 11 (Create Fillable Forms), 12 (Protect PDF: AES-128 Encryption & Metadata Scrub),
+ * and 13 (Redact PDF: True Verified Content-Stream Redaction).
+ * Strictly zero signature or e-signature fields or workflows.
  */
 object PdfSecurityAndFormsEngine {
 
@@ -347,7 +347,7 @@ object PdfSecurityAndFormsEngine {
         }
     }
 
-    // --- MODULE 09: INTERACTIVE FORMS & SIGNATURES ---
+    // --- TOOL 11: INTERACTIVE FILLABLE FORMS (STRICTLY ZERO SIGNATURE FIELDS) ---
 
     suspend fun readFormFields(context: Context, source: File): Result<List<FormFieldValue>> =
         withContext(Dispatchers.IO) {
@@ -360,7 +360,7 @@ object PdfSecurityAndFormsEngine {
                             is PDCheckBox -> "Checkbox"
                             is PDRadioButton -> "Radio"
                             is PDComboBox -> "Dropdown"
-                            is PDSignatureField -> "Signature"
+                            is PDTextField -> if (field.isMultiline) "Multiline" else "Text"
                             else -> "Text"
                         }
                         val opts = when (field) {
@@ -368,10 +368,14 @@ object PdfSecurityAndFormsEngine {
                             is PDRadioButton -> field.exportValues ?: emptyList()
                             else -> emptyList()
                         }
+                        val cleanValue = when (field) {
+                            is PDComboBox -> field.value?.firstOrNull().orEmpty()
+                            else -> field.valueAsString.orEmpty()
+                        }
                         FormFieldValue(
                             fullyQualifiedName = field.fullyQualifiedName,
                             fieldType = typeLabel,
-                            value = field.valueAsString.orEmpty(),
+                            value = cleanValue,
                             options = opts,
                             readOnly = field.isReadOnly
                         )
@@ -391,6 +395,8 @@ object PdfSecurityAndFormsEngine {
         fieldType: FormFieldType,
         xFraction: Float,
         yFractionFromTop: Float,
+        required: Boolean = false,
+        defaultValue: String = "",
         dropdownOptions: List<String> = listOf("Option A", "Option B", "Option C")
     ): ProcessingOutcome = PdfEngineCore.runSafePdfPipeline(
         context = context,
@@ -411,36 +417,52 @@ object PdfSecurityAndFormsEngine {
                 doc.documentCatalog.acroForm = form
             }
 
+            val fieldWidth = when (fieldType) {
+                FormFieldType.CHECKBOX -> 18f
+                FormFieldType.MULTILINE_TEXT -> 220f
+                else -> 185f
+            }
+            val fieldHeight = when (fieldType) {
+                FormFieldType.CHECKBOX -> 18f
+                FormFieldType.MULTILINE_TEXT -> 54f
+                else -> 22f
+            }
             val x = box.width * xFraction.coerceIn(0.06f, 0.72f)
-            val y = box.height * (1f - yFractionFromTop.coerceIn(0.08f, 0.90f)) - 24f
+            val y = (box.height * (1f - yFractionFromTop.coerceIn(0.08f, 0.90f)) - fieldHeight).coerceAtLeast(24f)
 
             // Draw field label above widget
             PDPageContentStream(doc, page, PDPageContentStream.AppendMode.APPEND, true, true).use { cs ->
                 cs.setNonStrokingColor(23, 17, 63)
                 cs.beginText()
                 cs.setFont(PDType1Font.HELVETICA_BOLD, 9.5f)
-                cs.newLineAtOffset(x, y + 28f)
-                cs.showText(PdfEditorAndAnnotator.sanitizeWinAnsi(safeName))
+                cs.newLineAtOffset(x, y + fieldHeight + 6f)
+                val labelStr = if (required) "$safeName *" else safeName
+                cs.showText(PdfEditorAndAnnotator.sanitizeWinAnsi(labelStr))
                 cs.endText()
                 cs.setStrokingColor(81, 70, 199)
                 cs.setLineWidth(0.9f)
-                val w = if (fieldType == FormFieldType.CHECKBOX) 18f else 185f
-                val h = if (fieldType == FormFieldType.SIGNATURE) 42f else 22f
-                cs.addRect(x, y, w, h)
-                cs.stroke()
+                if (fieldType != FormFieldType.RADIO) {
+                    cs.addRect(x, y, fieldWidth, fieldHeight)
+                    cs.stroke()
+                }
             }
 
             when (fieldType) {
-                FormFieldType.TEXT, FormFieldType.DATE -> {
+                FormFieldType.TEXT, FormFieldType.MULTILINE_TEXT, FormFieldType.DATE -> {
                     val textField = PDTextField(acroForm).apply {
                         partialName = safeName
                         defaultAppearance = "/Helv 11 Tf 0 g"
-                        if (fieldType == FormFieldType.DATE) {
-                            value = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+                        isMultiline = fieldType == FormFieldType.MULTILINE_TEXT
+                        isRequired = required
+                        val initialVal = defaultValue.trim().ifBlank {
+                            if (fieldType == FormFieldType.DATE) SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date()) else ""
+                        }
+                        if (initialVal.isNotEmpty()) {
+                            value = initialVal
                         }
                     }
                     val widget: PDAnnotationWidget = textField.widgets[0]
-                    widget.rectangle = PDRectangle(x, y, 185f, 22f)
+                    widget.rectangle = PDRectangle(x, y, fieldWidth, fieldHeight)
                     widget.page = page
                     page.annotations.add(widget)
                     acroForm.fields.add(textField)
@@ -448,51 +470,52 @@ object PdfSecurityAndFormsEngine {
                 FormFieldType.CHECKBOX -> {
                     val cb = PDCheckBox(acroForm).apply {
                         partialName = safeName
+                        isRequired = required
                     }
                     val widget = cb.widgets[0]
                     widget.rectangle = PDRectangle(x, y, 18f, 18f)
                     widget.page = page
                     page.annotations.add(widget)
                     acroForm.fields.add(cb)
+                    if (defaultValue.equals("true", true) || defaultValue.equals("yes", true)) {
+                        runCatching { cb.check() }
+                    }
                 }
                 FormFieldType.DROPDOWN -> {
+                    val opts = dropdownOptions.map { it.trim() }.filter { it.isNotEmpty() }.ifEmpty { listOf("Option A", "Option B", "Option C") }
                     val combo = PDComboBox(acroForm).apply {
                         partialName = safeName
                         defaultAppearance = "/Helv 11 Tf 0 g"
-                        options = dropdownOptions
+                        isRequired = required
+                        options = opts
+                        if (defaultValue.isNotBlank() && defaultValue in opts) {
+                            setValue(defaultValue)
+                        }
                     }
                     val widget = combo.widgets[0]
-                    widget.rectangle = PDRectangle(x, y, 185f, 22f)
+                    widget.rectangle = PDRectangle(x, y, fieldWidth, fieldHeight)
                     widget.page = page
                     page.annotations.add(widget)
                     acroForm.fields.add(combo)
                 }
                 FormFieldType.RADIO -> {
+                    val opts = dropdownOptions.map { it.trim() }.filter { it.isNotEmpty() }.take(2).ifEmpty { listOf("Yes", "No") }
                     val radio = PDRadioButton(acroForm).apply {
                         partialName = safeName
-                        exportValues = listOf("Yes", "No")
+                        isRequired = required
+                        exportValues = opts
                     }
                     val w1 = PDAnnotationWidget(COSDictionary()).apply {
                         rectangle = PDRectangle(x, y, 16f, 16f)
                         this.page = page
                     }
                     val w2 = PDAnnotationWidget(COSDictionary()).apply {
-                        rectangle = PDRectangle(x + 48f, y, 16f, 16f)
+                        rectangle = PDRectangle(x + 56f, y, 16f, 16f)
                         this.page = page
                     }
                     radio.widgets = listOf(w1, w2)
                     page.annotations.addAll(listOf(w1, w2))
                     acroForm.fields.add(radio)
-                }
-                FormFieldType.SIGNATURE -> {
-                    val sigField = PDSignatureField(acroForm).apply {
-                        partialName = safeName
-                    }
-                    val widget = sigField.widgets[0]
-                    widget.rectangle = PDRectangle(x, y, 185f, 42f)
-                    widget.page = page
-                    page.annotations.add(widget)
-                    acroForm.fields.add(sigField)
                 }
             }
             doc.save(outFile)
@@ -509,23 +532,20 @@ object PdfSecurityAndFormsEngine {
         )
     }
 
-    suspend fun fillFormAndSign(
+    /**
+     * Fills existing interactive AcroForm fields and saves a verified local copy.
+     */
+    suspend fun fillFormFields(
         context: Context,
         source: File,
-        fieldValues: Map<String, String>,
-        signatureBitmap: Bitmap? = null,
-        signerName: String = "",
-        initials: String = "",
-        includeDate: Boolean = true,
-        signPageIndex: Int = 0
+        fieldValues: Map<String, String>
     ): ProcessingOutcome = PdfEngineCore.runSafePdfPipeline(
         context = context,
-        operationName = "Fill & Sign PDF",
+        operationName = "Save Form Values",
         sourceFile = source
     ) {
-        val outFile = PdfEngineCore.uniqueOutputFile(PdfEngineCore.documentsDir(context), "${source.nameWithoutExtension}_signed")
-        val timestamp = SimpleDateFormat("yyyy-MM-dd HH:mm 'UTC'", Locale.US).format(Date())
-        val sourceDigest = PdfEngineCore.sha256Short(source)
+        val outFile = PdfEngineCore.uniqueOutputFile(PdfEngineCore.documentsDir(context), "${source.nameWithoutExtension}_filled")
+        var updatedCount = 0
 
         PDDocument.load(source).use { doc ->
             val acroForm = doc.documentCatalog.acroForm
@@ -534,70 +554,44 @@ object PdfSecurityAndFormsEngine {
                     val field = acroForm.getField(name)
                     runCatching {
                         when (field) {
-                            is PDCheckBox -> if (value.equals("true", true) || value.equals("yes", true)) field.check() else field.unCheck()
-                            is PDTextField -> field.value = value
-                            is PDComboBox -> field.setValue(value)
-                            else -> field?.setValue(value)
+                            is PDCheckBox -> {
+                                if (value.equals("true", true) || value.equals("yes", true) || value.equals("on", true)) {
+                                    field.check()
+                                } else {
+                                    field.unCheck()
+                                }
+                                updatedCount++
+                            }
+                            is PDTextField -> {
+                                field.value = value
+                                updatedCount++
+                            }
+                            is PDComboBox -> {
+                                field.setValue(value)
+                                updatedCount++
+                            }
+                            is PDRadioButton -> {
+                                field.setValue(value)
+                                updatedCount++
+                            }
+                            else -> if (field != null) {
+                                field.setValue(value)
+                                updatedCount++
+                            }
                         }
                     }
                 }
-            }
-
-            if (signatureBitmap != null || signerName.isNotBlank() || initials.isNotBlank()) {
-                val page = doc.getPage(signPageIndex.coerceIn(0, doc.numberOfPages - 1))
-                val box = page.mediaBox
-                val x = 42f
-                val y = 52f
-
-                PDPageContentStream(doc, page, PDPageContentStream.AppendMode.APPEND, true, true).use { cs ->
-                    if (signatureBitmap != null) {
-                        val sigImg = LosslessFactory.createFromImage(doc, signatureBitmap)
-                        cs.drawImage(sigImg, x, y + 20f, 155f, 52f)
-                    }
-                    cs.setStrokingColor(81, 70, 199)
-                    cs.setLineWidth(1f)
-                    cs.moveTo(x, y + 18f)
-                    cs.lineTo(x + 210f, y + 18f)
-                    cs.stroke()
-
-                    cs.setNonStrokingColor(23, 17, 63)
-                    cs.beginText()
-                    cs.setFont(PDType1Font.HELVETICA_BOLD, 9f)
-                    cs.newLineAtOffset(x, y + 6f)
-                    val metaLine = buildString {
-                        if (signerName.isNotBlank()) append("Signed by ${PdfEditorAndAnnotator.sanitizeWinAnsi(signerName)}")
-                        if (initials.isNotBlank()) append(" (${PdfEditorAndAnnotator.sanitizeWinAnsi(initials)})")
-                        if (includeDate) append("  |  $timestamp")
-                    }.ifBlank { "Signed via PaperPilot  |  $timestamp" }
-                    cs.showText(metaLine)
-                    cs.endText()
-
-                    cs.setNonStrokingColor(90, 96, 122)
-                    cs.beginText()
-                    cs.setFont(PDType1Font.COURIER, 7.5f)
-                    cs.newLineAtOffset(x, y - 6f)
-                    cs.showText("PaperPilot Audit Digest (SHA-256): $sourceDigest")
-                    cs.endText()
-                }
-
-                // Store audit trail metadata in Document Info
-                doc.documentInformation.setCustomMetadataValue("PaperPilotSignedBy", signerName.ifBlank { "Local Signer" })
-                doc.documentInformation.setCustomMetadataValue("PaperPilotSignedAt", timestamp)
-                doc.documentInformation.setCustomMetadataValue("PaperPilotSourceSha256", sourceDigest)
             }
             doc.save(outFile)
         }
         PdfEngineCore.verifyOutputPdf(outFile)
         ProcessingOutcome(
             success = true,
-            operationName = "Fill & Sign PDF",
+            operationName = "Save Form Values",
             outputFile = outFile,
             inputBytes = source.length(),
             outputBytes = outFile.length(),
-            message = "Saved filled & signed PDF (${outFile.name}) with SHA-256 audit metadata.",
-            limitations = listOf(
-                "Visual signatures include an embedded SHA-256 audit digest. Qualified CA X.509 PKCS#7 hardware-token signing requires importing a user PKCS#12 (.p12) certificate."
-            ),
+            message = "Saved $updatedCount form field value(s) into ${outFile.name}.",
             verified = true
         )
     }

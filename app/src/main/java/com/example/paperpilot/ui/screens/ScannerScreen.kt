@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -43,6 +44,8 @@ import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.RotateRight
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.FilterChip
@@ -120,11 +123,20 @@ fun ScannerScreen(
     val capturedScans = remember { mutableStateListOf<Bitmap>() }
     val imageCapture = remember { ImageCapture.Builder().setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY).build() }
 
+    fun appendCapturedBitmap(bmp: Bitmap) {
+        if (!batchScanEnabled && capturedScans.isNotEmpty()) {
+            capturedScans.forEach { if (!it.isRecycled) it.recycle() }
+            capturedScans.clear()
+        }
+        capturedScans.add(bmp)
+    }
+
     val galleryPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(12)) { uris ->
         scope.launch {
-            uris.forEach { uri ->
+            val targets = if (batchScanEnabled) uris else uris.take(1)
+            targets.forEach { uri ->
                 ConversionAndImageEngine.decodeUriBitmap(context, uri).onSuccess { bmp ->
-                    capturedScans.add(bmp)
+                    appendCapturedBitmap(bmp)
                 }
             }
         }
@@ -138,11 +150,12 @@ fun ScannerScreen(
             ContextCompat.getMainExecutor(context),
             object : ImageCapture.OnImageSavedCallback {
                 override fun onImageSaved(outputFileResults: ImageCapture.OutputFileResults) {
-                    BitmapFactory.decodeFile(tempFile.absolutePath)?.let { capturedScans.add(it) }
+                    decodeSampledBitmap(tempFile.absolutePath, maxDim = 2048)?.let { appendCapturedBitmap(it) }
                     tempFile.delete()
                 }
 
                 override fun onError(exception: ImageCaptureException) {
+                    tempFile.delete()
                     cameraError = exception.localizedMessage ?: "Capture failed."
                 }
             }
@@ -330,25 +343,57 @@ fun ScannerScreen(
             Text("Captured Queue (${capturedScans.size} page(s))", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
             LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 itemsIndexed(capturedScans) { idx, bmp ->
-                    Box(
-                        modifier = Modifier
-                            .size(width = 88.dp, height = 118.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .border(1.5.dp, PaperIndigo, RoundedCornerShape(12.dp))
-                    ) {
-                        Image(bitmap = bmp.asImageBitmap(), contentDescription = "Scan ${idx + 1}", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                        Surface(
-                            color = PaperIndigo,
-                            shape = RoundedCornerShape(6.dp),
-                            modifier = Modifier.align(Alignment.BottomStart).padding(4.dp)
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Box(
+                            modifier = Modifier
+                                .size(width = 92.dp, height = 118.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .border(1.5.dp, PaperIndigo, RoundedCornerShape(12.dp))
                         ) {
-                            Text("${idx + 1}", style = MaterialTheme.typography.labelSmall, color = Color.White, modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp))
+                            if (!bmp.isRecycled) {
+                                Image(bitmap = bmp.asImageBitmap(), contentDescription = "Scan ${idx + 1}", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                            }
+                            Surface(
+                                color = PaperIndigo,
+                                shape = RoundedCornerShape(6.dp),
+                                modifier = Modifier.align(Alignment.BottomStart).padding(4.dp)
+                            ) {
+                                Text("${idx + 1}", style = MaterialTheme.typography.labelSmall, color = Color.White, modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp))
+                            }
+                            IconButton(
+                                onClick = {
+                                    val removed = capturedScans.removeAt(idx)
+                                    if (!removed.isRecycled) removed.recycle()
+                                },
+                                modifier = Modifier.align(Alignment.TopEnd).size(24.dp).background(Color.Black.copy(alpha = 0.65f))
+                            ) {
+                                Icon(Icons.Filled.Close, contentDescription = "Remove scan", tint = Color.White, modifier = Modifier.size(14.dp))
+                            }
                         }
-                        IconButton(
-                            onClick = { capturedScans.removeAt(idx) },
-                            modifier = Modifier.align(Alignment.TopEnd).size(24.dp).background(Color.Black.copy(alpha = 0.65f))
-                        ) {
-                            Icon(Icons.Filled.Close, contentDescription = "Remove scan", tint = Color.White, modifier = Modifier.size(14.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            if (idx > 0) {
+                                IconButton(
+                                    onClick = {
+                                        val item = capturedScans.removeAt(idx)
+                                        capturedScans.add(idx - 1, item)
+                                    },
+                                    modifier = Modifier.size(28.dp)
+                                ) {
+                                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "Move scan left", modifier = Modifier.size(18.dp))
+                                }
+                            }
+                            IconButton(
+                                onClick = {
+                                    if (!bmp.isRecycled) {
+                                        val rotated = rotateBitmap90(bmp)
+                                        capturedScans[idx] = rotated
+                                        if (rotated !== bmp) bmp.recycle()
+                                    }
+                                },
+                                modifier = Modifier.size(28.dp)
+                            ) {
+                                Icon(Icons.Filled.RotateRight, contentDescription = "Rotate scan 90°", modifier = Modifier.size(18.dp))
+                            }
                         }
                     }
                 }
@@ -365,7 +410,12 @@ fun ScannerScreen(
         Button(
             onClick = {
                 val effectiveCrop = if (autoCropEnabled) cropMargin else 0f
-                onSaveScansAsPdf(capturedScans.toList(), scanMode, colorFilter, effectiveCrop, scanTitle)
+                val safeCopies = capturedScans.mapNotNull { bmp ->
+                    if (bmp.isRecycled) null else bmp.copy(Bitmap.Config.ARGB_8888, false)
+                }
+                if (safeCopies.isNotEmpty()) {
+                    onSaveScansAsPdf(safeCopies, scanMode, colorFilter, effectiveCrop, scanTitle)
+                }
             },
             enabled = capturedScans.isNotEmpty(),
             modifier = Modifier.fillMaxWidth().height(50.dp).testTag("save_scan_pdf_button"),
@@ -377,5 +427,26 @@ fun ScannerScreen(
         }
     }
 
-    DisposableEffect(Unit) { onDispose { } }
+    DisposableEffect(Unit) {
+        onDispose {
+            capturedScans.forEach { if (!it.isRecycled) it.recycle() }
+            capturedScans.clear()
+        }
+    }
+}
+
+private fun decodeSampledBitmap(filePath: String, maxDim: Int = 2048): Bitmap? {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(filePath, bounds)
+    var sampleSize = 1
+    while (bounds.outWidth / sampleSize > maxDim || bounds.outHeight / sampleSize > maxDim) {
+        sampleSize *= 2
+    }
+    val opts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+    return BitmapFactory.decodeFile(filePath, opts)
+}
+
+private fun rotateBitmap90(source: Bitmap): Bitmap {
+    val matrix = Matrix().apply { postRotate(90f) }
+    return Bitmap.createBitmap(source, 0, 0, source.width, source.height, matrix, true)
 }

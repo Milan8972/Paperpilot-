@@ -1,26 +1,14 @@
 package com.example.paperpilot.ui.components
 
-import android.graphics.Bitmap
-import android.graphics.Canvas as AndroidCanvas
-import android.graphics.Color as AndroidColor
-import android.graphics.Paint as AndroidPaint
-import android.graphics.Path as AndroidPath
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.CompareArrows
@@ -30,19 +18,16 @@ import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.BatchPrediction
 import androidx.compose.material.icons.filled.CallSplit
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.Compress
 import androidx.compose.material.icons.filled.ContentPasteSearch
 import androidx.compose.material.icons.filled.DashboardCustomize
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.DocumentScanner
-import androidx.compose.material.icons.filled.Draw
 import androidx.compose.material.icons.filled.DynamicForm
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.FolderOpen
-import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MergeType
@@ -53,8 +38,6 @@ import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -63,31 +46,20 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.paperpilot.domain.model.ExecutionLocality
 import com.example.paperpilot.domain.model.PdfToolId
 import com.example.paperpilot.domain.model.ProcessingOutcome
-import com.example.paperpilot.domain.model.SubscriptionTier
 import com.example.paperpilot.domain.model.ToolCategory
 import com.example.paperpilot.engine.PdfEngineCore
 import com.example.ui.theme.PaperAccent
-import com.example.ui.theme.PaperDeepNavy
 import com.example.ui.theme.PaperIndigo
 import com.example.ui.theme.StatusAmber
 import com.example.ui.theme.StatusEmerald
@@ -107,8 +79,6 @@ fun toolIconFor(id: PdfToolId): ImageVector = when (id) {
     PdfToolId.CONVERT_PDF -> Icons.Filled.Transform
     PdfToolId.SCAN_TO_PDF -> Icons.Filled.DocumentScanner
     PdfToolId.OCR_PDF -> Icons.Filled.ContentPasteSearch
-    PdfToolId.FILL_AND_SIGN -> Icons.Filled.Draw
-    PdfToolId.BULK_SIGN -> Icons.Filled.Draw
     PdfToolId.CREATE_FORM -> Icons.Filled.DynamicForm
     PdfToolId.PROTECT_PDF -> Icons.Filled.Lock
     PdfToolId.REDACT_PDF -> Icons.Filled.PrivacyTip
@@ -118,8 +88,6 @@ fun toolIconFor(id: PdfToolId): ImageVector = when (id) {
     PdfToolId.LOCAL_FILES -> Icons.Filled.FolderOpen
     PdfToolId.BATCH_PROCESS -> Icons.Filled.BatchPrediction
     PdfToolId.PDF_TEMPLATES -> Icons.Filled.DashboardCustomize
-    PdfToolId.IMAGE_TOOLS -> Icons.Filled.Image
-    PdfToolId.CLOUD_COLLAB -> Icons.Filled.CloudDone
 }
 
 fun categoryColorFor(category: ToolCategory): Color = when (category) {
@@ -127,15 +95,14 @@ fun categoryColorFor(category: ToolCategory): Color = when (category) {
     ToolCategory.ORGANIZE -> ToolCyan
     ToolCategory.CONVERT_SCAN -> ToolTeal
     ToolCategory.FORMS_SECURITY -> ToolRose
-    ToolCategory.AI_COLLAB -> ToolViolet
+    ToolCategory.AI_FILES_BATCH -> ToolViolet
 }
 
 @Composable
-fun TierBadgeChip(tier: SubscriptionTier, modifier: Modifier = Modifier) {
-    val (bg, fg) = when (tier) {
-        SubscriptionTier.FREE -> StatusEmerald.copy(alpha = 0.14f) to StatusEmerald
-        SubscriptionTier.PREMIUM -> PaperIndigo.copy(alpha = 0.14f) to PaperIndigo
-        SubscriptionTier.AI_ADDON -> PaperAccent.copy(alpha = 0.18f) to PaperAccent
+fun LocalityBadgeChip(locality: ExecutionLocality, modifier: Modifier = Modifier) {
+    val (bg, fg) = when (locality) {
+        ExecutionLocality.LOCAL -> StatusEmerald.copy(alpha = 0.14f) to StatusEmerald
+        ExecutionLocality.ONLINE_OPTIONAL -> PaperAccent.copy(alpha = 0.16f) to PaperAccent
     }
     Surface(
         modifier = modifier,
@@ -143,7 +110,7 @@ fun TierBadgeChip(tier: SubscriptionTier, modifier: Modifier = Modifier) {
         shape = RoundedCornerShape(6.dp)
     ) {
         Text(
-            text = tier.label,
+            text = locality.label,
             style = MaterialTheme.typography.labelSmall,
             color = fg,
             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
@@ -308,131 +275,6 @@ fun ExplicitConsentDialog(
             }
         }
     )
-}
-
-/**
- * Interactive touch signature & freehand pad that exports a transparent ink Bitmap.
- */
-@Composable
-fun SignaturePadCard(
-    modifier: Modifier = Modifier,
-    label: String = "Draw Signature (Touch Input)",
-    onSignatureReady: (Bitmap?) -> Unit
-) {
-    var strokes by remember { mutableStateOf<List<List<Offset>>>(emptyList()) }
-    var activeStroke by remember { mutableStateOf<List<Offset>>(emptyList()) }
-    var canvasWidth by remember { mutableStateOf(600f) }
-    var canvasHeight by remember { mutableStateOf(200f) }
-
-    Card(
-        modifier = modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-    ) {
-        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(label, style = MaterialTheme.typography.labelLarge)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextButton(onClick = {
-                        strokes = emptyList()
-                        activeStroke = emptyList()
-                        onSignatureReady(null)
-                    }) { Text("Clear") }
-                    Button(
-                        onClick = {
-                            if (strokes.isNotEmpty()) {
-                                onSignatureReady(renderStrokesToBitmap(strokes, canvasWidth.toInt().coerceAtLeast(300), canvasHeight.toInt().coerceAtLeast(120)))
-                            }
-                        },
-                        enabled = strokes.isNotEmpty(),
-                        modifier = Modifier.testTag("capture_signature_button")
-                    ) { Text("Use Signature") }
-                }
-            }
-
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(140.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(Color.White)
-                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(10.dp))
-            ) {
-                Canvas(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(140.dp)
-                        .pointerInput(Unit) {
-                            detectDragGestures(
-                                onDragStart = { offset ->
-                                    activeStroke = listOf(offset)
-                                },
-                                onDrag = { change, _ ->
-                                    change.consume()
-                                    activeStroke = activeStroke + change.position
-                                },
-                                onDragEnd = {
-                                    if (activeStroke.size >= 2) {
-                                        strokes = strokes + listOf(activeStroke)
-                                    }
-                                    activeStroke = emptyList()
-                                }
-                            )
-                        }
-                ) {
-                    canvasWidth = size.width
-                    canvasHeight = size.height
-                    // Baseline signature guide
-                    drawLine(
-                        color = Color(0xFFD6DAE8),
-                        start = Offset(24f, size.height - 28f),
-                        end = Offset(size.width - 24f, size.height - 28f),
-                        strokeWidth = 2f
-                    )
-                    (strokes + listOf(activeStroke)).forEach { pts ->
-                        if (pts.size >= 2) {
-                            val path = Path().apply {
-                                moveTo(pts[0].x, pts[0].y)
-                                for (i in 1 until pts.size) lineTo(pts[i].x, pts[i].y)
-                            }
-                            drawPath(
-                                path = path,
-                                color = PaperDeepNavy,
-                                style = Stroke(width = 5f, cap = StrokeCap.Round, join = StrokeJoin.Round)
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-private fun renderStrokesToBitmap(strokes: List<List<Offset>>, width: Int, height: Int): Bitmap {
-    val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-    val canvas = AndroidCanvas(bmp)
-    canvas.drawColor(AndroidColor.TRANSPARENT)
-    val paint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
-        color = AndroidColor.rgb(23, 17, 63)
-        style = AndroidPaint.Style.STROKE
-        strokeWidth = 6f
-        strokeCap = AndroidPaint.Cap.ROUND
-        strokeJoin = AndroidPaint.Join.ROUND
-    }
-    strokes.forEach { pts ->
-        if (pts.size >= 2) {
-            val path = AndroidPath().apply {
-                moveTo(pts[0].x, pts[0].y)
-                for (i in 1 until pts.size) lineTo(pts[i].x, pts[i].y)
-            }
-            canvas.drawPath(path, paint)
-        }
-    }
-    return bmp
 }
 
 @Composable

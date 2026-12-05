@@ -1,6 +1,5 @@
 package com.example.paperpilot.ui.screens
 
-import android.graphics.Bitmap
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -31,6 +30,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.NavigateBefore
 import androidx.compose.material.icons.automirrored.filled.NavigateNext
 import androidx.compose.material.icons.automirrored.filled.Redo
@@ -38,7 +38,9 @@ import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Contrast
+import androidx.compose.material.icons.filled.FitScreen
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.SaveAs
 import androidx.compose.material.icons.filled.Search
@@ -64,9 +66,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -90,7 +92,6 @@ import com.example.paperpilot.domain.model.ReaderViewMode
 import com.example.paperpilot.domain.model.WorkspaceMode
 import com.example.paperpilot.engine.PdfEditorAndAnnotator
 import com.example.paperpilot.engine.PdfEngineCore
-import com.example.paperpilot.ui.components.SignaturePadCard
 import com.example.paperpilot.ui.viewmodel.WorkspaceUiState
 import com.example.ui.theme.PaperIndigo
 import com.example.ui.theme.StatusEmerald
@@ -102,6 +103,7 @@ fun PdfWorkspaceScreen(
     bookmarks: List<BookmarkEntity>,
     initialMode: WorkspaceMode,
     isExpandedScreen: Boolean,
+    onBack: () -> Unit = {},
     onOpenPickerPdf: () -> Unit,
     onSelectTab: (String) -> Unit,
     onCloseTab: (String) -> Unit,
@@ -117,12 +119,13 @@ fun PdfWorkspaceScreen(
     onRedo: () -> Unit,
     onExportPdf: (String) -> Unit,
     onSharePdf: (String) -> Unit,
+    onPrintPdf: (String) -> Unit,
     onAddText: (String, PdfEditorAndAnnotator.FontChoice, Float, Boolean, Boolean, Boolean, Float, Float, String) -> Unit,
     onFindReplace: (String, String) -> Unit,
     onInsertImage: (Uri, Float, Float, Float, Float) -> Unit,
     onApplyAnnotation: (AnnotationTool, String, Float, Float) -> Unit,
-    onAddFormField: (String, FormFieldType, Float, Float) -> Unit,
-    onFillAndSign: (Map<String, String>, Bitmap?, String, String, Boolean) -> Unit,
+    onAddFormField: (String, FormFieldType, Float, Float, Boolean, String, List<String>) -> Unit,
+    onFillFormFields: (Map<String, String>) -> Unit,
     onRunRedaction: (String, String, Boolean) -> Unit,
     onApplyPageDesign: (String, Float, Float, Boolean, String, Int, String, String, Boolean, Boolean) -> Unit
 ) {
@@ -141,8 +144,13 @@ fun PdfWorkspaceScreen(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                Button(onClick = onOpenPickerPdf, modifier = Modifier.testTag("workspace_open_pdf")) {
-                    Text("Open PDF")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = onBack, modifier = Modifier.testTag("workspace_empty_back")) {
+                        Text("Back")
+                    }
+                    Button(onClick = onOpenPickerPdf, modifier = Modifier.testTag("workspace_open_pdf")) {
+                        Text("Open PDF")
+                    }
                 }
             }
         }
@@ -198,6 +206,9 @@ fun PdfWorkspaceScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(2.dp)
         ) {
+            IconButton(onClick = onBack, modifier = Modifier.testTag("workspace_back_button")) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+            }
             IconButton(onClick = onUndo, enabled = state.canUndo, modifier = Modifier.testTag("undo_button")) {
                 Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = "Undo")
             }
@@ -221,6 +232,12 @@ fun PdfWorkspaceScreen(
             IconButton(onClick = { onZoomChange(state.zoomScale + 0.2f) }) {
                 Icon(Icons.Filled.ZoomIn, contentDescription = "Zoom in")
             }
+            IconButton(
+                onClick = { onZoomChange(if (state.zoomScale > 0.9f) 0.8f else 1.0f) },
+                modifier = Modifier.testTag("fit_page_width_button")
+            ) {
+                Icon(Icons.Filled.FitScreen, contentDescription = "Toggle Fit Page / Fit Width")
+            }
             IconButton(onClick = onToggleDarkReading, modifier = Modifier.testTag("dark_reading_button")) {
                 Icon(
                     Icons.Filled.Contrast,
@@ -234,6 +251,9 @@ fun PdfWorkspaceScreen(
                     contentDescription = "Read Aloud",
                     tint = if (state.isReadingAloud) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
                 )
+            }
+            IconButton(onClick = { onPrintPdf(activeFile.absolutePath) }, modifier = Modifier.testTag("print_pdf_button")) {
+                Icon(Icons.Filled.Print, contentDescription = "Print PDF")
             }
             IconButton(onClick = { onExportPdf(activeFile.absolutePath) }) {
                 Icon(Icons.Filled.SaveAs, contentDescription = "Save As / Export")
@@ -289,7 +309,7 @@ fun PdfWorkspaceScreen(
                     onInsertImage = onInsertImage,
                     onApplyAnnotation = onApplyAnnotation,
                     onAddFormField = onAddFormField,
-                    onFillAndSign = onFillAndSign,
+                    onFillFormFields = onFillFormFields,
                     onRunRedaction = onRunRedaction,
                     onApplyPageDesign = onApplyPageDesign,
                     modifier = Modifier.weight(1f).fillMaxHeight()
@@ -323,7 +343,7 @@ fun PdfWorkspaceScreen(
                     onInsertImage = onInsertImage,
                     onApplyAnnotation = onApplyAnnotation,
                     onAddFormField = onAddFormField,
-                    onFillAndSign = onFillAndSign,
+                    onFillFormFields = onFillFormFields,
                     onRunRedaction = onRunRedaction,
                     onApplyPageDesign = onApplyPageDesign,
                     modifier = Modifier.fillMaxWidth().weight(0.95f)
@@ -439,8 +459,8 @@ private fun WorkspaceInspectorPanel(
     onFindReplace: (String, String) -> Unit,
     onInsertImage: (Uri, Float, Float, Float, Float) -> Unit,
     onApplyAnnotation: (AnnotationTool, String, Float, Float) -> Unit,
-    onAddFormField: (String, FormFieldType, Float, Float) -> Unit,
-    onFillAndSign: (Map<String, String>, Bitmap?, String, String, Boolean) -> Unit,
+    onAddFormField: (String, FormFieldType, Float, Float, Boolean, String, List<String>) -> Unit,
+    onFillFormFields: (Map<String, String>) -> Unit,
     onRunRedaction: (String, String, Boolean) -> Unit,
     onApplyPageDesign: (String, Float, Float, Boolean, String, Int, String, String, Boolean, Boolean) -> Unit,
     modifier: Modifier = Modifier
@@ -608,7 +628,7 @@ private fun WorkspaceInspectorPanel(
             WorkspaceMode.ANNOTATE -> {
                 var selectedTool by remember { mutableStateOf(AnnotationTool.HIGHLIGHT) }
                 var noteText by remember { mutableStateOf("") }
-                Text("PDF Annotations (Module 08)", style = MaterialTheme.typography.titleMedium)
+                Text("Annotate PDF (Tool 03)", style = MaterialTheme.typography.titleMedium)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(AnnotationTool.entries) { t ->
                         FilterChip(selected = selectedTool == t, onClick = { selectedTool = t }, label = { Text(t.label) })
@@ -628,70 +648,126 @@ private fun WorkspaceInspectorPanel(
                 ) { Text("Apply ${selectedTool.label} at Tap Target") }
             }
 
-            WorkspaceMode.FILL_SIGN -> {
+            WorkspaceMode.FORMS -> {
+                var formsTab by remember { mutableIntStateOf(0) } // 0: Create Fields, 1: Fill & Save Values
+                var fieldName by remember { mutableStateOf("Applicant_Name") }
+                var fieldType by remember { mutableStateOf(FormFieldType.TEXT) }
+                var isRequired by remember { mutableStateOf(false) }
+                var defaultVal by remember { mutableStateOf("") }
+                var optionsCsv by remember { mutableStateOf("Option A, Option B, Option C") }
+
                 val fieldMap = remember(state.formFields) {
                     mutableStateMapOf<String, String>().apply {
                         state.formFields.forEach { put(it.fullyQualifiedName, it.value) }
                     }
                 }
-                var signerName by remember { mutableStateOf("") }
-                var initials by remember { mutableStateOf("") }
-                var includeDate by remember { mutableStateOf(true) }
-                var sigBitmap by remember { mutableStateOf<Bitmap?>(null) }
 
-                Text("Fill AcroForm & Sign (Module 09)", style = MaterialTheme.typography.titleMedium)
-                if (state.formFields.isEmpty()) {
-                    Text(
-                        "No AcroForm fields detected on this PDF. You can still place a visual signature + SHA-256 audit stamp below, or add fields via Create Form.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                Text("Create & Fill AcroForms (Tool 11)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = formsTab == 0,
+                        onClick = { formsTab = 0 },
+                        label = { Text("Create Fields") },
+                        modifier = Modifier.testTag("forms_create_tab")
                     )
-                } else {
-                    state.formFields.forEach { field ->
+                    FilterChip(
+                        selected = formsTab == 1,
+                        onClick = { formsTab = 1 },
+                        label = { Text("Fill & Save (${state.formFields.size})") },
+                        modifier = Modifier.testTag("forms_fill_tab")
+                    )
+                }
+
+                if (formsTab == 0) {
+                    OutlinedTextField(
+                        value = fieldName,
+                        onValueChange = { fieldName = it },
+                        label = { Text("Field Name") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(FormFieldType.entries) { ft ->
+                            FilterChip(selected = fieldType == ft, onClick = { fieldType = ft }, label = { Text(ft.label) })
+                        }
+                    }
+                    OutlinedTextField(
+                        value = defaultVal,
+                        onValueChange = { defaultVal = it },
+                        label = { Text("Default Value (optional)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (fieldType == FormFieldType.DROPDOWN || fieldType == FormFieldType.RADIO) {
                         OutlinedTextField(
-                            value = fieldMap[field.fullyQualifiedName] ?: "",
-                            onValueChange = { fieldMap[field.fullyQualifiedName] = it },
-                            label = { Text("${field.fullyQualifiedName} (${field.fieldType})") },
+                            value = optionsCsv,
+                            onValueChange = { optionsCsv = it },
+                            label = { Text("Options (comma-separated)") },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = signerName, onValueChange = { signerName = it }, label = { Text("Signer Name") }, singleLine = true, modifier = Modifier.weight(1.4f))
-                    OutlinedTextField(value = initials, onValueChange = { initials = it }, label = { Text("Initials") }, singleLine = true, modifier = Modifier.weight(0.6f))
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(checked = includeDate, onCheckedChange = { includeDate = it })
-                    Text("Stamp UTC timestamp & SHA-256 audit digest", style = MaterialTheme.typography.bodySmall)
-                }
-                SignaturePadCard(onSignatureReady = { sigBitmap = it })
-                Button(
-                    onClick = { onFillAndSign(fieldMap.toMap(), sigBitmap, signerName, initials, includeDate) },
-                    modifier = Modifier.fillMaxWidth().testTag("save_signed_pdf_button")
-                ) { Text("Save Filled & Signed PDF") }
-            }
-
-            WorkspaceMode.FORMS -> {
-                var fieldName by remember { mutableStateOf("Applicant_Field") }
-                var fieldType by remember { mutableStateOf(FormFieldType.TEXT) }
-                Text("Create Interactive AcroForm Fields", style = MaterialTheme.typography.titleMedium)
-                OutlinedTextField(
-                    value = fieldName,
-                    onValueChange = { fieldName = it },
-                    label = { Text("Field Name") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(FormFieldType.entries) { ft ->
-                        FilterChip(selected = fieldType == ft, onClick = { fieldType = ft }, label = { Text(ft.label) })
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = isRequired, onCheckedChange = { isRequired = it })
+                        Text("Mark field as required (*)", style = MaterialTheme.typography.bodySmall)
+                    }
+                    Button(
+                        onClick = {
+                            val opts = optionsCsv.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+                            onAddFormField(fieldName, fieldType, tapX, tapY, isRequired, defaultVal, opts)
+                        },
+                        modifier = Modifier.fillMaxWidth().testTag("add_form_field_button")
+                    ) { Text("Insert ${fieldType.label} on Page ${state.currentPageIndex + 1}") }
+                } else {
+                    if (state.formFields.isEmpty()) {
+                        Text(
+                            "No AcroForm fields detected on this PDF yet. Switch to Create Fields to add Text, Multiline, Checkbox, Radio, Dropdown, or Date fields.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        state.formFields.forEach { field ->
+                            if (field.fieldType.equals("Checkbox", true)) {
+                                val checked = (fieldMap[field.fullyQualifiedName] ?: "").let {
+                                    it.equals("true", true) || it.equals("yes", true) || it.equals("on", true)
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                                    Checkbox(
+                                        checked = checked,
+                                        onCheckedChange = { fieldMap[field.fullyQualifiedName] = if (it) "Yes" else "Off" }
+                                    )
+                                    Text("${field.fullyQualifiedName} (Checkbox)", style = MaterialTheme.typography.bodyMedium)
+                                }
+                            } else if (field.options.isNotEmpty()) {
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text("${field.fullyQualifiedName} (${field.fieldType})", style = MaterialTheme.typography.labelLarge)
+                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        items(field.options) { opt ->
+                                            FilterChip(
+                                                selected = fieldMap[field.fullyQualifiedName] == opt,
+                                                onClick = { fieldMap[field.fullyQualifiedName] = opt },
+                                                label = { Text(opt) }
+                                            )
+                                        }
+                                    }
+                                }
+                            } else {
+                                OutlinedTextField(
+                                    value = fieldMap[field.fullyQualifiedName] ?: "",
+                                    onValueChange = { fieldMap[field.fullyQualifiedName] = it },
+                                    label = { Text("${field.fullyQualifiedName} (${field.fieldType})") },
+                                    singleLine = !field.fieldType.equals("Multiline", true),
+                                    minLines = if (field.fieldType.equals("Multiline", true)) 3 else 1,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                        }
+                        Button(
+                            onClick = { onFillFormFields(fieldMap.toMap()) },
+                            modifier = Modifier.fillMaxWidth().testTag("save_form_values_button")
+                        ) { Text("Save Filled Form PDF") }
                     }
                 }
-                Button(
-                    onClick = { onAddFormField(fieldName, fieldType, tapX, tapY) },
-                    modifier = Modifier.fillMaxWidth().testTag("add_form_field_button")
-                ) { Text("Insert ${fieldType.label} on Page ${state.currentPageIndex + 1}") }
             }
 
             WorkspaceMode.REDACT -> {
@@ -706,7 +782,7 @@ private fun WorkspaceInspectorPanel(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Mark for Redaction (Tool 14)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text("Mark for Redaction (Tool 13)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     Surface(color = Color.Black, shape = RoundedCornerShape(8.dp)) {
                         Text(
                             "${markedTerms.size} Marked",
@@ -788,7 +864,7 @@ private fun WorkspaceInspectorPanel(
                 var border by remember { mutableStateOf(false) }
                 var tintBg by remember { mutableStateOf(false) }
 
-                Text("Watermark & Page Number (Tool 15)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text("Watermark & Page Number (Tool 14)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(selected = designTab == 0, onClick = { designTab = 0 }, label = { Text("Watermark") })
                     FilterChip(selected = designTab == 1, onClick = { designTab = 1 }, label = { Text("Page Number & Headers") })

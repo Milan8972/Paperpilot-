@@ -24,16 +24,16 @@ import androidx.compose.material.icons.automirrored.filled.CallSplit
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CloudOff
-import androidx.compose.material.icons.filled.CloudQueue
 import androidx.compose.material.icons.filled.Compress
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.DashboardCustomize
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.DocumentScanner
-import androidx.compose.material.icons.filled.Draw
 import androidx.compose.material.icons.filled.DriveFileRenameOutline
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.FactCheck
 import androidx.compose.material.icons.filled.FileOpen
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Image
@@ -86,12 +86,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
-import com.example.paperpilot.ads.AdMobConfig
-import com.example.paperpilot.ads.PaperPilotAdaptiveBanner
 import com.example.paperpilot.data.local.LocalDocumentEntity
 import com.example.paperpilot.data.local.ProcessingJobEntity
 import com.example.paperpilot.domain.model.PdfToolId
-import com.example.paperpilot.domain.model.SubscriptionTier
 import com.example.paperpilot.engine.PdfEngineCore
 import com.example.ui.theme.PaperAccent
 import com.example.ui.theme.PaperIndigo
@@ -125,10 +122,7 @@ fun HomeDashboardScreen(
     starredDocuments: List<LocalDocumentEntity>,
     history: List<ProcessingJobEntity>,
     themeMode: ThemeMode,
-    activePlan: SubscriptionTier,
     isOnline: Boolean,
-    isSignedIn: Boolean,
-    userEmail: String?,
     onCycleTheme: () -> Unit,
     onOpenPickerPdf: () -> Unit,
     onImportAnyDocument: () -> Unit,
@@ -139,12 +133,13 @@ fun HomeDashboardScreen(
     onShareDocument: (String) -> Unit,
     onLaunchTool: (PdfToolId) -> Unit,
     onOpenAllTools: () -> Unit,
-    onOpenCloudSettings: () -> Unit
+    onOpenSettings: () -> Unit
 ) {
     var searchQuery by remember { mutableStateOf("") }
     var selectedShelf by remember { mutableIntStateOf(0) } // 0: Recent, 1: Starred, 2: History
     var renameTarget by remember { mutableStateOf<LocalDocumentEntity?>(null) }
     var renameText by remember { mutableStateOf("") }
+    var deleteTarget by remember { mutableStateOf<LocalDocumentEntity?>(null) }
 
     val filteredDocs = remember(documents, starredDocuments, selectedShelf, searchQuery) {
         val base = if (selectedShelf == 1) starredDocuments else documents
@@ -152,7 +147,16 @@ fun HomeDashboardScreen(
         if (q.isEmpty()) base else base.filter { it.displayName.contains(q, ignoreCase = true) }
     }
 
-    // 4 pastel quick-action tiles matching the supplied PaperPilot Mobile Home Reference
+    val matchingTools = remember(searchQuery) {
+        val q = searchQuery.trim()
+        if (q.isEmpty()) emptyList()
+        else PdfToolId.entries.filter {
+            it.title.contains(q, ignoreCase = true) ||
+                it.subtitle.contains(q, ignoreCase = true) ||
+                it.category.title.contains(q, ignoreCase = true)
+        }
+    }
+
     val heroShortcuts = remember {
         listOf(
             HomeHeroShortcut("Edit PDF", Icons.Filled.Edit, Color(0xFFFCE7F3), Color(0xFFDB2777), PdfToolId.PDF_EDITOR),
@@ -162,7 +166,7 @@ fun HomeDashboardScreen(
         )
     }
 
-    // 3x3 All PDF Tools grid matching the supplied PaperPilot Mobile Home Reference
+    // 3x3 All PDF Tools grid (100% free, strictly zero signature tools)
     val coreGridTools = remember {
         listOf(
             HomeGridTool("Merge", Icons.Filled.MergeType, Color(0xFFEDE9FE), Color(0xFF5146C7), PdfToolId.MERGE_PDF),
@@ -170,7 +174,7 @@ fun HomeDashboardScreen(
             HomeGridTool("Compress", Icons.Filled.Compress, Color(0xFFFEF3C7), Color(0xFFD97706), PdfToolId.COMPRESS_PDF),
             HomeGridTool("PDF to Word", Icons.Filled.Description, Color(0xFFDBEAFE), Color(0xFF2563EB), PdfToolId.CONVERT_PDF),
             HomeGridTool("PDF to JPG", Icons.Filled.Image, Color(0xFFDCFCE7), Color(0xFF15803D), PdfToolId.CONVERT_PDF),
-            HomeGridTool("Sign", Icons.Filled.Draw, Color(0xFFF3E8FF), Color(0xFF7C3AED), PdfToolId.FILL_AND_SIGN),
+            HomeGridTool("Forms", Icons.Filled.FactCheck, Color(0xFFF3E8FF), Color(0xFF7C3AED), PdfToolId.CREATE_FORM),
             HomeGridTool("OCR", Icons.Filled.TextFields, Color(0xFFE0F2FE), Color(0xFF0369A1), PdfToolId.OCR_PDF),
             HomeGridTool("Protect", Icons.Filled.Lock, Color(0xFFFEE2E2), Color(0xFFDC2626), PdfToolId.PROTECT_PDF),
             HomeGridTool("Organize", Icons.Filled.ViewModule, Color(0xFFE0E7FF), Color(0xFF4338CA), PdfToolId.ORGANIZE_PAGES)
@@ -228,7 +232,7 @@ fun HomeDashboardScreen(
                         )
                     }
                     IconButton(
-                        onClick = onOpenCloudSettings,
+                        onClick = onOpenSettings,
                         modifier = Modifier.testTag("settings_button")
                     ) {
                         Icon(Icons.Filled.Settings, contentDescription = "Settings")
@@ -252,7 +256,7 @@ fun HomeDashboardScreen(
                     ) {
                         Icon(Icons.Filled.CloudOff, contentDescription = "Offline Mode", tint = StatusAmber, modifier = Modifier.size(18.dp))
                         Text(
-                            "Offline Mode — All 20+ local PDF tools work without internet. Online AI, cloud sync & ads paused.",
+                            "Offline Mode — All 18 local PDF tools work without internet. Optional Online AI is paused.",
                             style = MaterialTheme.typography.bodySmall
                         )
                     }
@@ -277,6 +281,27 @@ fun HomeDashboardScreen(
                 ),
                 modifier = Modifier.fillMaxWidth().testTag("dashboard_search_input")
             )
+            if (searchQuery.isNotBlank()) {
+                Spacer(Modifier.height(8.dp))
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(matchingTools, key = { it.name }) { tool ->
+                        FilterChip(
+                            selected = false,
+                            onClick = { onLaunchTool(tool) },
+                            label = { Text(tool.title) },
+                            modifier = Modifier.testTag("search_tool_${tool.name.lowercase()}")
+                        )
+                    }
+                    item {
+                        FilterChip(
+                            selected = false,
+                            onClick = { onLaunchTool(PdfToolId.AI_ASSISTANT) },
+                            label = { Text("Ask AI Assistant") },
+                            leadingIcon = { Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                        )
+                    }
+                }
+            }
         }
 
         // 3. Four Pastel Hero Tiles (Edit PDF | Scan | Convert | AI Chat)
@@ -340,13 +365,13 @@ fun HomeDashboardScreen(
                     QuickActionPill("Import File", Icons.Filled.UploadFile, Color(0xFF0284C7), "quick_import_doc", onImportAnyDocument)
                 }
                 item {
-                    QuickActionPill("Bulk Sign", Icons.Filled.Draw, Color(0xFF7C3AED), "quick_bulk_sign") {
-                        onLaunchTool(PdfToolId.BULK_SIGN)
+                    QuickActionPill("Forms", Icons.Filled.FactCheck, Color(0xFF7C3AED), "quick_forms") {
+                        onLaunchTool(PdfToolId.CREATE_FORM)
                     }
                 }
                 item {
-                    QuickActionPill("Cloud Drives", Icons.Filled.CloudQueue, Color(0xFF059669), "quick_cloud_drives") {
-                        onLaunchTool(PdfToolId.CLOUD_COLLAB)
+                    QuickActionPill("Local Files", Icons.Filled.FolderOpen, Color(0xFF059669), "quick_local_files") {
+                        onLaunchTool(PdfToolId.LOCAL_FILES)
                     }
                 }
                 item {
@@ -456,10 +481,10 @@ fun HomeDashboardScreen(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = if (isSignedIn) (userEmail ?: "Cloud Sync Active") else "Guest Mode · Cloud-Ready",
+                        text = "100% Free · Local Storage",
                         style = MaterialTheme.typography.labelSmall,
                         color = StatusEmerald,
-                        modifier = Modifier.clickable { onLaunchTool(PdfToolId.CLOUD_COLLAB) }
+                        modifier = Modifier.clickable { onLaunchTool(PdfToolId.LOCAL_FILES) }
                     )
                 }
                 Row(
@@ -549,7 +574,7 @@ fun HomeDashboardScreen(
                             )
                             Text("No Matching Documents", style = MaterialTheme.typography.titleMedium)
                             Text(
-                                "Open any PDF from device storage, Google Drive, OneDrive, or Dropbox via system picker.",
+                                "Open any PDF from your device storage using the Android system picker.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center
@@ -569,19 +594,10 @@ fun HomeDashboardScreen(
                             renameText = doc.displayName.removeSuffix(".pdf")
                         },
                         onShare = { onShareDocument(doc.filePath) },
-                        onDelete = { onDeleteDocument(doc) }
+                        onDelete = { deleteTarget = doc }
                     )
                 }
             }
-        }
-
-        // Bottom Adaptive AdMob Banner (strictly online-only, never inside editor)
-        item {
-            PaperPilotAdaptiveBanner(
-                adUnitId = AdMobConfig.homeBannerUnitId,
-                isOnline = isOnline,
-                surfaceTag = "HOME_DASHBOARD"
-            )
         }
     }
 
@@ -604,6 +620,21 @@ fun HomeDashboardScreen(
                     renameTarget?.let { onRenameDocument(it, renameText) }
                     renameTarget = null
                 }) { Text("Rename") }
+            }
+        )
+    }
+
+    deleteTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { deleteTarget = null },
+            title = { Text("Delete Local PDF?") },
+            text = { Text("Remove '${target.displayName}' from PaperPilot local storage? This cannot be undone.") },
+            dismissButton = { TextButton(onClick = { deleteTarget = null }) { Text("Cancel") } },
+            confirmButton = {
+                Button(onClick = {
+                    onDeleteDocument(target)
+                    deleteTarget = null
+                }) { Text("Delete") }
             }
         )
     }

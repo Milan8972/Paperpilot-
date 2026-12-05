@@ -82,8 +82,8 @@ fun CompressRepairTool(
 
     val presetRows = remember {
         listOf(
-            Triple(CompressionPreset.HIGH, "High Compression (Smaller size)", "Strong image optimization for sharing & email"),
-            Triple(CompressionPreset.STANDARD, "Standard (Recommended)", "Balanced crisp text & reduced file size"),
+            Triple(CompressionPreset.HIGH, "Small File (High Compression)", "Strong image optimization for sharing & email"),
+            Triple(CompressionPreset.STANDARD, "Balanced (Recommended)", "Balanced crisp text & reduced file size"),
             Triple(CompressionPreset.CUSTOM, "High Quality / Custom", "Fine-tune JPEG quality & target KB")
         )
     }
@@ -273,8 +273,9 @@ fun ConvertPdfTool(
                         }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(selected = selectedFormat == "PNG", onClick = { selectedFormat = "PNG" }, label = { Text("PNG Lossless") })
-                        FilterChip(selected = selectedFormat == "PDF/A", onClick = { selectedFormat = "PDF/A" }, label = { Text("PDF/A-1b Archive") })
+                        FilterChip(selected = selectedFormat == "PNG", onClick = { selectedFormat = "PNG" }, label = { Text("PNG") })
+                        FilterChip(selected = selectedFormat == "TXT", onClick = { selectedFormat = "TXT" }, label = { Text("Plain Text") })
+                        FilterChip(selected = selectedFormat == "PDF/A", onClick = { selectedFormat = "PDF/A" }, label = { Text("PDF/A-1b") })
                     }
                     Button(
                         onClick = { onConvertPdf(selectedDoc!!.filePath, selectedFormat) },

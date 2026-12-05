@@ -81,16 +81,17 @@ object PdfEditorAndAnnotator {
         operationName = "Add Text to PDF",
         sourceFile = source
     ) {
-        val clean = sanitizeWinAnsi(text).trim()
-        if (clean.isEmpty()) {
+        val rawTrimmed = text.trim()
+        if (rawTrimmed.isEmpty()) {
             return@runSafePdfPipeline ProcessingOutcome(false, "Add Text to PDF", message = "Enter non-empty text.")
         }
+        val lines = rawTrimmed.split("\n").map { sanitizeWinAnsi(it) }
+        val clean = lines.joinToString(" ").trim()
         val outFile = PdfEngineCore.uniqueOutputFile(PdfEngineCore.documentsDir(context), "${source.nameWithoutExtension}_edited")
         PDDocument.load(source).use { doc ->
             val page = doc.getPage(pageIndex.coerceIn(0, doc.numberOfPages - 1))
             val box = page.mediaBox
             val font = resolveFont(fontChoice, bold, italic)
-            val lines = clean.split("\n")
             val x = (box.width * xFraction.coerceIn(0.05f, 0.85f))
             val startY = (box.height * (1f - yFractionFromTop.coerceIn(0.06f, 0.92f)))
 
@@ -98,8 +99,7 @@ object PdfEditorAndAnnotator {
                 cs.setNonStrokingColor(colorRgb.first, colorRgb.second, colorRgb.third)
                 cs.setStrokingColor(colorRgb.first, colorRgb.second, colorRgb.third)
                 var cursorY = startY
-                lines.forEach { line ->
-                    val safeLine = sanitizeWinAnsi(line)
+                lines.forEach { safeLine ->
                     cs.beginText()
                     cs.setFont(font, fontSize)
                     cs.newLineAtOffset(x, cursorY)

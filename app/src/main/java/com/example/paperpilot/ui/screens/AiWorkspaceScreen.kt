@@ -109,6 +109,7 @@ fun AiWorkspaceScreen(
     var userQuestion by remember { mutableStateOf("") }
     var targetLanguage by remember { mutableStateOf("Spanish") }
     var pendingActionAfterConsent by remember { mutableStateOf<AiWorkspaceAction?>(null) }
+    var pendingPromptAfterConsent by remember { mutableStateOf("") }
     var showConsentDialog by remember { mutableStateOf(false) }
 
     val consentGranted = selectedDoc?.filePath?.let { it in workspace.aiConsentApprovedPaths } ?: false
@@ -120,6 +121,7 @@ fun AiWorkspaceScreen(
         lastSubmittedPrompt = promptText.ifBlank { "${action.label}: ${doc.displayName}" }
         if (doc.filePath !in workspace.aiConsentApprovedPaths) {
             pendingActionAfterConsent = action
+            pendingPromptAfterConsent = promptText
             showConsentDialog = true
         } else {
             onRunAiAction(doc.filePath, action, promptText, targetLanguage)
@@ -136,13 +138,16 @@ fun AiWorkspaceScreen(
                 onGrantConsent(path)
                 showConsentDialog = false
                 pendingActionAfterConsent?.let { act ->
+                    val promptToRun = pendingPromptAfterConsent
                     pendingActionAfterConsent = null
-                    onRunAiAction(path, act, userQuestion, targetLanguage)
+                    pendingPromptAfterConsent = ""
+                    onRunAiAction(path, act, promptToRun, targetLanguage)
                 }
             },
             onDismiss = {
                 showConsentDialog = false
                 pendingActionAfterConsent = null
+                pendingPromptAfterConsent = ""
             }
         )
     }

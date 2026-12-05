@@ -1,9 +1,5 @@
 package com.example.paperpilot.ui.tools
 
-import android.net.Uri
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -17,12 +13,15 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.ErrorOutline
-import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -33,14 +32,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -60,7 +56,7 @@ import com.example.paperpilot.ui.viewmodel.WorkspaceUiState
 import com.example.ui.theme.PaperIndigo
 import com.example.ui.theme.StatusEmerald
 
-/** Tool 19: Batch Processing — Exact Reference Tool #19 checklist (Convert to Word, Compress, Watermark, Rename, etc.) */
+/** Tool 18: Batch Processing — Multi-PDF Merge, Compress, Convert, Watermark, Rotate, Page Numbers, Rename, OCR + Retry Failed */
 @Composable
 fun BatchProcessTool(
     documents: List<LocalDocumentEntity>,
@@ -71,8 +67,12 @@ fun BatchProcessTool(
     val selectedPaths = remember(documents) {
         mutableStateListOf<String>().apply { addAll(documents.map { it.filePath }) }
     }
-    var operation by remember { mutableStateOf(BatchOperation.CONVERT_DOCX) }
+    var operation by remember { mutableStateOf(BatchOperation.COMPRESS) }
     var paramText by remember { mutableStateOf("CONFIDENTIAL") }
+
+    val failedRetryPaths = remember(workspace.lastBatchReports) {
+        workspace.lastBatchReports.filter { !it.success && !it.sourcePath.isNullOrBlank() }.mapNotNull { it.sourcePath }
+    }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(
@@ -141,17 +141,46 @@ fun BatchProcessTool(
             }
         }
 
+        val canRunBatch = if (operation == BatchOperation.MERGE) selectedPaths.size >= 2 else selectedPaths.isNotEmpty()
         Button(
             onClick = { onRunBatch(selectedPaths.toList(), operation, paramText) },
-            enabled = selectedPaths.isNotEmpty(),
+            enabled = canRunBatch,
             modifier = Modifier.fillMaxWidth().testTag("execute_batch_button"),
             shape = RoundedCornerShape(14.dp)
-        ) { Text("Run Batch on ${selectedPaths.size} File(s)") }
+        ) {
+            Text(
+                if (operation == BatchOperation.MERGE && selectedPaths.size < 2) {
+                    "Select at Least 2 PDFs to Merge"
+                } else {
+                    "Run Batch on ${selectedPaths.size} File(s)"
+                }
+            )
+        }
 
         if (workspace.lastBatchReports.isNotEmpty()) {
             Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Batch Results", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "Batch Results (${workspace.lastBatchReports.count { it.success }}/${workspace.lastBatchReports.size})",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        if (failedRetryPaths.isNotEmpty()) {
+                            OutlinedButton(
+                                onClick = { onRunBatch(failedRetryPaths, operation, paramText) },
+                                modifier = Modifier.testTag("retry_failed_batch_button")
+                            ) {
+                                Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Retry Failed (${failedRetryPaths.size})")
+                            }
+                        }
+                    }
                     workspace.lastBatchReports.forEach { item ->
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Icon(
@@ -175,24 +204,41 @@ fun BatchProcessTool(
     }
 }
 
-/** Tool 20: PDF Templates — Exact Reference Tool #20 with Business | Education | Personal category tabs + document preview cards */
+/** Tool 19: PDF Templates — All 8 categories (Letters, Applications, Business Forms, Invoices, Reports, Personal, Checklists, Blank) */
 @Composable
 fun TemplatesTool(
     onCreateFromTemplate: (PdfTemplateSpec, String, String, String) -> Unit
 ) {
     val templates = TemplateAndBatchEngine.builtInTemplates
-    val groups = listOf("Business", "Education", "Personal")
-    var selectedGroup by remember { mutableStateOf("Business") }
-    val visibleTemplates = remember(selectedGroup) { templates.filter { it.templateGroup == selectedGroup } }
-    var selected by remember(selectedGroup) { mutableStateOf(visibleTemplates.firstOrNull() ?: templates.first()) }
+    val groups = listOf("All", "Business", "Education", "Personal", "Utility")
+    var selectedGroup by remember { mutableStateOf("All") }
+    var searchQuery by remember { mutableStateOf("") }
+
+    val visibleTemplates = remember(selectedGroup, searchQuery) {
+        val byGroup = if (selectedGroup == "All") templates else templates.filter { it.templateGroup == selectedGroup }
+        val q = searchQuery.trim()
+        if (q.isEmpty()) byGroup else byGroup.filter {
+            it.title.contains(q, true) || it.category.contains(q, true) || it.description.contains(q, true)
+        }
+    }
+    var selected by remember(selectedGroup, searchQuery) { mutableStateOf(visibleTemplates.firstOrNull() ?: templates.first()) }
     var heading by remember(selected.id) { mutableStateOf(selected.defaultHeading) }
     var body by remember(selected.id) { mutableStateOf(selected.defaultBody) }
     var fileName by remember(selected.id) { mutableStateOf(selected.title.replace(" ", "_")) }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        // Category Tabs matching Reference Tool #20
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            groups.forEach { grp ->
+        OutlinedTextField(
+            value = searchQuery,
+            onValueChange = { searchQuery = it },
+            placeholder = { Text("Search letters, invoices, checklists, blank…") },
+            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = "Search templates") },
+            singleLine = true,
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth().testTag("templates_search_input")
+        )
+
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(groups) { grp ->
                 FilterChip(
                     selected = selectedGroup == grp,
                     onClick = { selectedGroup = grp },
@@ -202,7 +248,6 @@ fun TemplatesTool(
             }
         }
 
-        // Visual Template Preview Cards
         visibleTemplates.chunked(2).forEach { rowItems ->
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 rowItems.forEach { tpl ->
@@ -220,18 +265,20 @@ fun TemplatesTool(
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(54.dp)
+                                    .height(50.dp)
                                     .clip(RoundedCornerShape(8.dp))
                                     .background(if (isSel) PaperIndigo.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surfaceContainerLow),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Icon(Icons.Filled.Description, contentDescription = null, tint = PaperIndigo, modifier = Modifier.size(28.dp))
+                                Icon(Icons.Filled.Description, contentDescription = null, tint = PaperIndigo, modifier = Modifier.size(26.dp))
                             }
                             Text(tpl.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(
-                                if (tpl.includeInteractiveFields) "Fillable AcroForm" else tpl.category,
+                                if (tpl.includeInteractiveFields) "${tpl.category} · Fillable" else tpl.category,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = PaperIndigo
+                                color = PaperIndigo,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
@@ -251,67 +298,5 @@ fun TemplatesTool(
             modifier = Modifier.fillMaxWidth().testTag("create_template_pdf_button"),
             shape = RoundedCornerShape(14.dp)
         ) { Text("Generate Editable PDF from Template") }
-    }
-}
-
-/** Local Image Tools Utility */
-@Composable
-fun ImageUtilityTool(
-    onProcessImage: (Uri, String, Int, Int?, Boolean) -> Unit
-) {
-    var selectedUri by remember { mutableStateOf<Uri?>(null) }
-    var targetFormat by remember { mutableStateOf("PNG") }
-    var quality by remember { mutableIntStateOf(85) }
-    var resizeWidth by remember { mutableStateOf("") }
-    var removeWhiteBg by remember { mutableStateOf(false) }
-
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) selectedUri = uri
-    }
-
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        OutlinedButton(
-            onClick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-            modifier = Modifier.fillMaxWidth().testTag("pick_image_tool_button")
-        ) {
-            Icon(Icons.Filled.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(8.dp))
-            Text(if (selectedUri == null) "Select Image via Android Photo Picker" else "Change Selected Image")
-        }
-        selectedUri?.let {
-            Text("Selected: ${it.lastPathSegment ?: it}", style = MaterialTheme.typography.bodySmall, color = StatusEmerald)
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("PNG", "JPG", "WEBP").forEach { fmt ->
-                FilterChip(selected = targetFormat == fmt, onClick = { targetFormat = fmt }, label = { Text(fmt) })
-            }
-        }
-        Text("Compression Quality: $quality%", style = MaterialTheme.typography.labelMedium)
-        Slider(value = quality.toFloat(), onValueChange = { quality = it.toInt() }, valueRange = 25f..100f)
-        OutlinedTextField(
-            value = resizeWidth,
-            onValueChange = { resizeWidth = it.filter(Char::isDigit) },
-            label = { Text("Optional Resize Max Width (px)") },
-            placeholder = { Text("e.g. 1200") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth()
-        )
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text("Remove Bright Background (Alpha PNG)", style = MaterialTheme.typography.bodyMedium)
-                Text("Makes near-white scanned paper/signature backgrounds transparent.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            Switch(checked = removeWhiteBg, onCheckedChange = { removeWhiteBg = it })
-        }
-        Button(
-            onClick = {
-                selectedUri?.let { uri ->
-                    onProcessImage(uri, if (removeWhiteBg) "PNG" else targetFormat, quality, resizeWidth.toIntOrNull(), removeWhiteBg)
-                }
-            },
-            enabled = selectedUri != null,
-            modifier = Modifier.fillMaxWidth().testTag("execute_image_tool_button"),
-            shape = RoundedCornerShape(14.dp)
-        ) { Text("Process & Save Image") }
     }
 }

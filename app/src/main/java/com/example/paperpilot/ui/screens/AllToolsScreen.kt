@@ -14,18 +14,19 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -38,12 +39,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.example.paperpilot.ads.AdMobConfig
-import com.example.paperpilot.ads.PaperPilotNativeAdCard
 import com.example.paperpilot.domain.model.PdfToolId
 import com.example.paperpilot.domain.model.ToolCategory
+import com.example.paperpilot.ui.components.LocalityBadgeChip
 import com.example.paperpilot.ui.components.SectionHeaderRow
-import com.example.paperpilot.ui.components.TierBadgeChip
 import com.example.paperpilot.ui.components.ToolIconBadge
 import com.example.ui.theme.StatusAmber
 
@@ -54,14 +53,16 @@ fun AllToolsScreen(
     onSelectTool: (PdfToolId) -> Unit
 ) {
     var selectedCategory by remember { mutableStateOf<ToolCategory?>(null) }
+    var searchQuery by remember { mutableStateOf("") }
 
-    val visibleTools = remember(selectedCategory) {
-        if (selectedCategory == null) PdfToolId.entries
+    val visibleTools = remember(selectedCategory, searchQuery) {
+        val byCat = if (selectedCategory == null) PdfToolId.entries
         else PdfToolId.entries.filter { it.category == selectedCategory }
+        val q = searchQuery.trim()
+        if (q.isEmpty()) byCat else byCat.filter {
+            it.title.contains(q, ignoreCase = true) || it.subtitle.contains(q, ignoreCase = true)
+        }
     }
-
-    val firstHalf = remember(visibleTools) { visibleTools.take(8) }
-    val secondHalf = remember(visibleTools) { visibleTools.drop(8) }
 
     Column(
         modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp).testTag("all_tools_screen")
@@ -69,7 +70,18 @@ fun AllToolsScreen(
         Spacer(Modifier.height(14.dp))
         SectionHeaderRow(
             title = "All PaperPilot Tools",
-            subtitle = "20+ independent PDF, OCR, scan, conversion, security & template engines"
+            subtitle = "19 independent free PDF tools — zero subscriptions, zero paywalls, zero locks"
+        )
+
+        Spacer(Modifier.height(10.dp))
+        OutlinedTextField(
+            value = searchQuery,
+            onValueChange = { searchQuery = it },
+            placeholder = { Text("Search 19 free PDF tools…") },
+            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = "Search tools") },
+            singleLine = true,
+            shape = RoundedCornerShape(18.dp),
+            modifier = Modifier.fillMaxWidth().testTag("all_tools_search_input")
         )
 
         if (!isOnline) {
@@ -86,7 +98,7 @@ fun AllToolsScreen(
                 ) {
                     Icon(Icons.Filled.CloudOff, contentDescription = null, tint = StatusAmber, modifier = Modifier.size(16.dp))
                     Text(
-                        "Offline Mode — Local tools & offline AI analysis stay active; online sync/ads paused.",
+                        "Offline Mode — All 18 local PDF tools & offline document analysis stay active; optional Online AI is paused.",
                         style = MaterialTheme.typography.bodySmall
                     )
                 }
@@ -121,20 +133,7 @@ fun AllToolsScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier.fillMaxSize()
         ) {
-            items(firstHalf, key = { it.name }) { tool ->
-                ToolGridCard(tool = tool, isOnline = isOnline, onSelectTool = onSelectTool)
-            }
-
-            if (secondHalf.isNotEmpty() && isOnline) {
-                item(span = { GridItemSpan(maxLineSpan) }, key = "tools_native_ad_divider") {
-                    PaperPilotNativeAdCard(
-                        adUnitId = AdMobConfig.toolsNativeUnitId,
-                        isOnline = isOnline
-                    )
-                }
-            }
-
-            items(secondHalf, key = { it.name }) { tool ->
+            items(visibleTools, key = { it.name }) { tool ->
                 ToolGridCard(tool = tool, isOnline = isOnline, onSelectTool = onSelectTool)
             }
         }
@@ -147,18 +146,15 @@ private fun ToolGridCard(
     isOnline: Boolean,
     onSelectTool: (PdfToolId) -> Unit
 ) {
-    val requiresOnline = tool == PdfToolId.CLOUD_COLLAB
-    val enabled = !requiresOnline || isOnline
+    val showOfflineFallback = tool == PdfToolId.AI_ASSISTANT && !isOnline
 
     Card(
         shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = if (enabled) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-        ),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(enabled = enabled) { onSelectTool(tool) }
+            .clickable { onSelectTool(tool) }
             .testTag("tool_card_${tool.name.lowercase()}")
     ) {
         Column(
@@ -171,17 +167,17 @@ private fun ToolGridCard(
                 verticalAlignment = Alignment.Top
             ) {
                 ToolIconBadge(tool)
-                if (!enabled) {
+                if (showOfflineFallback) {
                     Surface(color = StatusAmber.copy(alpha = 0.16f), shape = RoundedCornerShape(6.dp)) {
                         Text(
-                            text = "Offline",
+                            text = "Offline Fallback",
                             style = MaterialTheme.typography.labelSmall,
                             color = StatusAmber,
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                         )
                     }
                 } else {
-                    TierBadgeChip(tool.tier)
+                    LocalityBadgeChip(tool.locality)
                 }
             }
             Text(

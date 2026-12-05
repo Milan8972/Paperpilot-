@@ -11,8 +11,8 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 
 /**
  * Reactive offline-first connectivity observer.
- * Keeps local PDF operations working seamlessly while letting UI hide/disable
- * online-only features (AdMob containers, online Gemini AI, optional cloud sync)
+ * Keeps local PDF operations working seamlessly while letting UI indicate
+ * when optional Online AI features are offline
  * without repeatedly retrying failed network calls.
  */
 object NetworkMonitor {

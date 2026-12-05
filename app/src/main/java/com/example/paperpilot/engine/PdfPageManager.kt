@@ -25,7 +25,7 @@ object PdfPageManager {
         operationName = "Merge PDF",
         sourceFile = null,
         onProgress = onProgress
-    ) {
+    ) { tempDir ->
         if (files.size < 2) {
             return@runSafePdfPipeline ProcessingOutcome(
                 success = false,
@@ -52,7 +52,8 @@ object PdfPageManager {
         files.forEach { merger.addSource(it) }
         merger.destinationFileName = outFile.absolutePath
         onProgress(0.65f, "Merging ${files.size} documents...")
-        merger.mergeDocuments(MemoryUsageSetting.setupMainMemoryOnly())
+        val memSetting = MemoryUsageSetting.setupMixed(24L * 1024L * 1024L).setTempDir(tempDir)
+        merger.mergeDocuments(memSetting)
 
         onProgress(0.9f, "Verifying merged PDF...")
         val pages = PdfEngineCore.verifyOutputPdf(outFile)

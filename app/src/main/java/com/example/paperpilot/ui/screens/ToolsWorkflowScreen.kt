@@ -30,13 +30,12 @@ import com.example.paperpilot.domain.model.BatchOperation
 import com.example.paperpilot.domain.model.CompressionPreset
 import com.example.paperpilot.domain.model.PdfTemplateSpec
 import com.example.paperpilot.domain.model.PdfToolId
-import com.example.paperpilot.ui.components.TierBadgeChip
+import com.example.paperpilot.ui.components.LocalityBadgeChip
 import com.example.paperpilot.ui.components.ToolIconBadge
 import com.example.paperpilot.ui.tools.BatchProcessTool
 import com.example.paperpilot.ui.tools.ComparePdfTool
 import com.example.paperpilot.ui.tools.CompressRepairTool
 import com.example.paperpilot.ui.tools.ConvertPdfTool
-import com.example.paperpilot.ui.tools.ImageUtilityTool
 import com.example.paperpilot.ui.tools.MergePdfTool
 import com.example.paperpilot.ui.tools.OcrRecognitionTool
 import com.example.paperpilot.ui.tools.OrganizePagesTool
@@ -74,8 +73,7 @@ fun ToolsWorkflowScreen(
     onComparePdfs: (String, String) -> Unit,
     onRunOcr: (String, String, Boolean, Boolean) -> Unit,
     onRunBatch: (List<String>, BatchOperation, String) -> Unit,
-    onCreateFromTemplate: (PdfTemplateSpec, String, String, String) -> Unit,
-    onProcessImageTool: (Uri, String, Int, Int?, Boolean) -> Unit
+    onCreateFromTemplate: (PdfTemplateSpec, String, String, String) -> Unit
 ) {
     Column(
         modifier = Modifier
@@ -97,7 +95,7 @@ fun ToolsWorkflowScreen(
                 Text(toolId.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 Text(toolId.subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            TierBadgeChip(tier = toolId.tier)
+            LocalityBadgeChip(locality = toolId.locality)
         }
         HorizontalDivider()
 
@@ -118,7 +116,6 @@ fun ToolsWorkflowScreen(
                     PdfToolId.OCR_PDF -> OcrRecognitionTool(documents, workspace, onRunOcr, onOpenDocumentInWorkspace)
                     PdfToolId.BATCH_PROCESS -> BatchProcessTool(documents, workspace, onRunBatch, onOpenDocumentInWorkspace)
                     PdfToolId.PDF_TEMPLATES -> TemplatesTool(onCreateFromTemplate)
-                    PdfToolId.IMAGE_TOOLS -> ImageUtilityTool(onProcessImageTool)
                     else -> {
                         Card(modifier = Modifier.fillMaxWidth()) {
                             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

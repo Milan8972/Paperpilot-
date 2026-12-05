@@ -4,21 +4,18 @@
     <string name="nav_home">Home</string>
     <string name="nav_tools">All Tools</string>
     <string name="nav_workspace">Workspace</string>
-    <string name="nav_cloud">Cloud</string>
+    <string name="nav_settings">Settings</string>
     <string name="action_open_pdf">Open PDF</string>
     <string name="action_import_document">Import</string>
     <string name="action_scan_to_pdf">Scan</string>
     <string name="action_ai_assistant">AI Workspace</string>
     <string name="action_new_template">Templates</string>
     <string name="search_documents_hint">Search documents, tools, or content…</string>
-    <string name="guest_mode_label">Guest Mode (Local-First)</string>
-    <string name="signed_in_label">PaperPilot Cloud Connected</string>
+    <string name="guest_mode_label">Guest Mode (Local Storage)</string>
     <string name="consent_ai_title">Explicit AI Upload Consent</string>
-    <string name="consent_ai_body">PaperPilot processes your PDFs locally by default. To run AI Workspace analysis, selected text excerpts from this document will be transmitted securely over HTTPS via Firebase AI Logic (Gemini). No file is uploaded silently or stored permanently on AI servers.</string>
-    <string name="consent_cloud_title">Explicit Cloud Sharing Consent</string>
-    <string name="consent_cloud_body">Uploading review metadata, comments, or signature request details shares them via your authenticated PaperPilot Cloud workspace. Original local PDF files remain untouched on your device.</string>
+    <string name="consent_ai_body">PaperPilot stores and processes your PDFs locally on your device. To run Online AI Workspace analysis, selected text excerpts from this document will be transmitted securely over HTTPS via Firebase AI Logic (Gemini). No file is uploaded silently or stored on external servers.</string>
     <string name="permission_limitation_notice">Notice: PDF password encryption secures file opening using AES encryption. Viewer-enforced permission flags (printing, copying, editing) depend on compliance by the receiving PDF viewer and cannot guarantee absolute prevention against non-compliant readers.</string>
     <string name="redaction_verified_badge">Verified Permanently Redacted</string>
-    <string name="no_documents_title">Your Workspace Is Ready</string>
-    <string name="no_documents_subtitle">Open a PDF from device storage, Drive, OneDrive, or Dropbox—or scan and build from templates.</string>
+    <string name="no_documents_title">Your Local Workspace Is Ready</string>
+    <string name="no_documents_subtitle">Open a PDF from your device storage, scan paper documents with your camera, or build from templates.</string>
 </resources>

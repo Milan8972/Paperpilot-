@@ -97,6 +97,18 @@ object PdfReaderRenderer {
             }
         }
 
+    suspend fun isPasswordProtected(context: Context, file: File): Boolean =
+        withContext(Dispatchers.IO) {
+            PdfEngineCore.ensureInitialized(context)
+            try {
+                PDDocument.load(file, "").use { it.isEncrypted }
+            } catch (_: com.tom_roush.pdfbox.pdmodel.encryption.InvalidPasswordException) {
+                true
+            } catch (_: Exception) {
+                false
+            }
+        }
+
     suspend fun extractPageText(
         context: Context,
         file: File,

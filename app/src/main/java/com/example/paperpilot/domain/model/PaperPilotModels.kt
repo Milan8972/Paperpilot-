@@ -2,18 +2,22 @@ package com.example.paperpilot.domain.model
 
 import java.io.File
 
-enum class SubscriptionTier(val label: String, val summary: String) {
-    FREE("Free", "Reader, basic annotations, merge/split, compression, scanning & local files"),
-    PREMIUM("Premium", "Advanced editor, batch tools, conversions, OCR, forms, security & cloud collab"),
-    AI_ADDON("AI Add-on", "Chat with PDF, summaries, translation, flashcards, quizzes, mind maps & slides")
+/**
+ * Clearly indicates whether each tool executes 100% locally on device
+ * or uses an explicitly consented optional Online AI service.
+ * All 19 tools are completely free with zero subscriptions, paywalls, or locks.
+ */
+enum class ExecutionLocality(val label: String) {
+    LOCAL("Local"),
+    ONLINE_OPTIONAL("Online AI")
 }
 
 enum class ToolCategory(val title: String) {
     VIEW_EDIT("Read & Edit"),
     ORGANIZE("Organize & Design"),
     CONVERT_SCAN("Convert, Scan & OCR"),
-    FORMS_SECURITY("Forms, Sign & Security"),
-    AI_COLLAB("AI, Cloud, Batch & Image")
+    FORMS_SECURITY("Forms & Security"),
+    AI_FILES_BATCH("AI, Files & Batch")
 }
 
 enum class PdfToolId(
@@ -21,31 +25,27 @@ enum class PdfToolId(
     val subtitle: String,
     val moduleNumber: Int,
     val category: ToolCategory,
-    val tier: SubscriptionTier
+    val locality: ExecutionLocality
 ) {
-    PDF_READER("PDF Reader", "View, zoom, search, bookmarks & Read Aloud", 1, ToolCategory.VIEW_EDIT, SubscriptionTier.FREE),
-    PDF_EDITOR("PDF Editor", "Add/edit text, images, links, headers & backgrounds", 2, ToolCategory.VIEW_EDIT, SubscriptionTier.PREMIUM),
-    ANNOTATE_PDF("Annotate PDF", "Highlights, sticky notes, freehand ink, shapes & stamps", 8, ToolCategory.VIEW_EDIT, SubscriptionTier.FREE),
-    ORGANIZE_PAGES("Organize Pages", "Reorder, rotate, crop, duplicate, reverse & delete", 3, ToolCategory.ORGANIZE, SubscriptionTier.PREMIUM),
-    MERGE_PDF("Merge PDF", "Combine multiple PDFs in custom order", 3, ToolCategory.ORGANIZE, SubscriptionTier.FREE),
-    SPLIT_PDF("Split PDF", "Split by page range or extract individual pages", 3, ToolCategory.ORGANIZE, SubscriptionTier.FREE),
-    COMPRESS_PDF("Compress & Repair", "Standard/high/target size compression & PDF repair", 5, ToolCategory.ORGANIZE, SubscriptionTier.FREE),
-    CONVERT_PDF("Convert PDF", "PDF ↔ Office (DOCX/XLSX/PPTX), Images, HTML, Text & PDF/A", 4, ToolCategory.CONVERT_SCAN, SubscriptionTier.PREMIUM),
-    SCAN_TO_PDF("Scan to PDF", "CameraX document, ID card, book & business card scanner", 6, ToolCategory.CONVERT_SCAN, SubscriptionTier.FREE),
-    OCR_PDF("OCR Recognition", "Searchable PDF text layer, extraction & confidence", 7, ToolCategory.CONVERT_SCAN, SubscriptionTier.PREMIUM),
-    FILL_AND_SIGN("Fill & Sign", "Fill forms, draw/insert signatures, initials & dates", 9, ToolCategory.FORMS_SECURITY, SubscriptionTier.FREE),
-    BULK_SIGN("Bulk Sign PDF", "Sign multiple PDFs with upload, draw, type, preview & ZIP", 9, ToolCategory.FORMS_SECURITY, SubscriptionTier.FREE),
-    CREATE_FORM("Create Form", "Build fillable text, checkbox, radio, dropdown & sign fields", 9, ToolCategory.FORMS_SECURITY, SubscriptionTier.PREMIUM),
-    PROTECT_PDF("Protect PDF", "AES encryption, passwords, permissions & metadata scrub", 10, ToolCategory.FORMS_SECURITY, SubscriptionTier.PREMIUM),
-    REDACT_PDF("Redact PDF", "Permanent content removal with automated verification", 10, ToolCategory.FORMS_SECURITY, SubscriptionTier.PREMIUM),
-    WATERMARK_DESIGN("Page Design", "Watermarks, page & Bates numbering, backgrounds & borders", 11, ToolCategory.ORGANIZE, SubscriptionTier.PREMIUM),
-    COMPARE_PDF("Compare PDFs", "Side-by-side text & visual diff with Change Report", 12, ToolCategory.VIEW_EDIT, SubscriptionTier.PREMIUM),
-    AI_ASSISTANT("AI Workspace", "Chat with PDF, summarize, translate, quiz, mind map & slides", 13, ToolCategory.AI_COLLAB, SubscriptionTier.AI_ADDON),
-    LOCAL_FILES("File Manager", "Local files, SAF cloud providers, recents & favorites", 14, ToolCategory.AI_COLLAB, SubscriptionTier.FREE),
-    BATCH_PROCESS("Batch Process", "Batch merge, convert, compress, watermark & OCR", 15, ToolCategory.AI_COLLAB, SubscriptionTier.PREMIUM),
-    PDF_TEMPLATES("PDF Templates", "Editable letters, agreements, forms & business templates", 15, ToolCategory.AI_COLLAB, SubscriptionTier.FREE),
-    IMAGE_TOOLS("Image Tools", "Compress, resize, convert & remove image backgrounds", 15, ToolCategory.AI_COLLAB, SubscriptionTier.PREMIUM),
-    CLOUD_COLLAB("Cloud & Review", "Opt-in shared links, comments, reviews & bulk e-sign", 14, ToolCategory.AI_COLLAB, SubscriptionTier.PREMIUM)
+    PDF_READER("PDF Reader", "Render, zoom, fit width/page, search, bookmarks & print", 1, ToolCategory.VIEW_EDIT, ExecutionLocality.LOCAL),
+    PDF_EDITOR("PDF Editor", "Add/edit text, fonts, images, links, undo/redo & export", 2, ToolCategory.VIEW_EDIT, ExecutionLocality.LOCAL),
+    ANNOTATE_PDF("Annotate PDF", "Highlight, underline, ink pen, notes, shapes & arrows", 3, ToolCategory.VIEW_EDIT, ExecutionLocality.LOCAL),
+    ORGANIZE_PAGES("Organize Pages", "Reorder, rotate, delete, extract, insert & duplicate pages", 4, ToolCategory.ORGANIZE, ExecutionLocality.LOCAL),
+    MERGE_PDF("Merge PDF", "Combine multiple PDFs in custom order safely", 5, ToolCategory.ORGANIZE, ExecutionLocality.LOCAL),
+    SPLIT_PDF("Split PDF", "Split by page ranges, equal groups, or individual pages", 6, ToolCategory.ORGANIZE, ExecutionLocality.LOCAL),
+    COMPRESS_PDF("Compress PDF", "High quality, balanced, or small file optimization", 7, ToolCategory.ORGANIZE, ExecutionLocality.LOCAL),
+    CONVERT_PDF("Convert PDF", "PDF ↔ DOCX, XLSX, PPTX, JPG, PNG, Text & HTML", 8, ToolCategory.CONVERT_SCAN, ExecutionLocality.LOCAL),
+    SCAN_TO_PDF("Scan to PDF", "Camera scanner, auto/manual crop, filters & multi-page PDF", 9, ToolCategory.CONVERT_SCAN, ExecutionLocality.LOCAL),
+    OCR_PDF("OCR", "Recognize text from scans/images & create searchable PDFs", 10, ToolCategory.CONVERT_SCAN, ExecutionLocality.LOCAL),
+    CREATE_FORM("Create Fillable Forms", "Add text, multiline, checkbox, radio, dropdown & date fields", 11, ToolCategory.FORMS_SECURITY, ExecutionLocality.LOCAL),
+    PROTECT_PDF("Protect PDF", "AES-128 password encryption, permissions & unlock", 12, ToolCategory.FORMS_SECURITY, ExecutionLocality.LOCAL),
+    REDACT_PDF("Redact PDF", "Permanent content stream removal with verification audit", 13, ToolCategory.FORMS_SECURITY, ExecutionLocality.LOCAL),
+    WATERMARK_DESIGN("Watermark & Page Number", "Text/image watermarks, headers, footers & numbering", 14, ToolCategory.ORGANIZE, ExecutionLocality.LOCAL),
+    COMPARE_PDF("Compare PDF", "Detect page, text & visual differences with summary report", 15, ToolCategory.VIEW_EDIT, ExecutionLocality.LOCAL),
+    AI_ASSISTANT("AI PDF Assistant", "Summarize, ask questions, explain & extract key info", 16, ToolCategory.AI_FILES_BATCH, ExecutionLocality.ONLINE_OPTIONAL),
+    LOCAL_FILES("Local File Manager", "Browse local PDFs, folders, sort, favorites & history", 17, ToolCategory.AI_FILES_BATCH, ExecutionLocality.LOCAL),
+    BATCH_PROCESS("Batch Processing", "Batch merge, compress, convert, watermark & rotate", 18, ToolCategory.AI_FILES_BATCH, ExecutionLocality.LOCAL),
+    PDF_TEMPLATES("PDF Templates", "Letters, invoices, reports, applications, checklists & blank", 19, ToolCategory.AI_FILES_BATCH, ExecutionLocality.LOCAL)
 }
 
 enum class ReaderViewMode(val label: String) {
@@ -58,16 +58,15 @@ enum class WorkspaceMode(val label: String) {
     READ("Read"),
     EDIT("Edit"),
     ANNOTATE("Annotate"),
-    FILL_SIGN("Fill & Sign"),
-    FORMS("Create Form"),
+    FORMS("Fillable Forms"),
     REDACT("Redact"),
-    DESIGN("Page Design")
+    DESIGN("Watermark & Numbers")
 }
 
 enum class CompressionPreset(val label: String, val jpegQuality: Int, val maxImageDim: Int) {
-    STANDARD("Standard", 78, 1600),
-    HIGH("High Compression", 50, 1100),
-    CUSTOM("Custom", 65, 1400)
+    STANDARD("Balanced", 76, 1500),
+    HIGH("Small File", 48, 1050),
+    CUSTOM("High Quality / Custom", 88, 1800)
 }
 
 enum class ScanMode(val label: String, val description: String) {
@@ -89,20 +88,23 @@ enum class AnnotationTool(val label: String) {
     UNDERLINE("Underline"),
     STRIKETHROUGH("Strikethrough"),
     STICKY_NOTE("Sticky Note"),
-    FREEHAND("Freehand"),
-    RECTANGLE("Rectangle"),
-    ARROW("Arrow"),
+    FREEHAND("Pen / Freehand"),
+    RECTANGLE("Shape / Box"),
+    ARROW("Arrow / Line"),
     STAMP_APPROVED("Approved Stamp"),
     STAMP_CONFIDENTIAL("Confidential Stamp"),
-    TEXT_BOX("Text Box")
+    TEXT_BOX("Text Comment")
 }
 
+/**
+ * Tool 11 — Create Fillable Forms (strictly zero signature fields).
+ */
 enum class FormFieldType(val label: String) {
     TEXT("Text Field"),
+    MULTILINE_TEXT("Multiline Field"),
     CHECKBOX("Checkbox"),
-    RADIO("Radio Group"),
-    DROPDOWN("Dropdown"),
-    SIGNATURE("Signature Field"),
+    RADIO("Radio Buttons"),
+    DROPDOWN("Dropdown List"),
     DATE("Date Field")
 }
 
@@ -120,25 +122,26 @@ enum class ConversionTarget(val label: String, val extension: String, val mimeTy
 }
 
 enum class AiWorkspaceAction(val label: String, val description: String) {
-    CHAT("Chat with PDF", "Ask grounded questions with page citations"),
+    CHAT("Ask PDF", "Ask grounded questions with page citations"),
     SUMMARY("Summarize", "Executive overview with key takeaways"),
-    EXTRACT_POINTS("Key Points", "Extract action items, dates & entities"),
-    EXPLAIN("Explain Simply", "Break down dense legal or technical sections"),
+    EXTRACT_POINTS("Extract Info", "Extract key facts, dates, names & entities"),
+    EXPLAIN("Explain Text", "Break down dense legal or technical sections"),
     TRANSLATE("Translate", "Translate document sections accurately"),
-    NOTES("Study Notes", "Structured outline with headings & bullets"),
-    FLASHCARDS("Flashcards", "Q&A revision cards with page references"),
+    NOTES("Structured Summary", "Structured outline with headings & bullets"),
+    FLASHCARDS("Study Cards", "Q&A revision cards with page references"),
     QUIZ("Practice Quiz", "Multiple-choice quiz with answer key"),
-    MIND_MAP("Mind Map", "Hierarchical concept tree"),
-    PRESENTATION("Slide Deck", "Slide-by-slide presentation outline")
+    MIND_MAP("Topic Outline", "Hierarchical concept tree"),
+    PRESENTATION("Slide Outline", "Slide-by-slide presentation outline")
 }
 
 enum class BatchOperation(val label: String) {
-    CONVERT_DOCX("Convert to Word (.docx)"),
-    COMPRESS("Compress All PDFs"),
-    WATERMARK("Apply Watermark to All"),
+    MERGE("Merge Selected PDFs"),
+    COMPRESS("Compress Multiple PDFs"),
+    CONVERT_DOCX("Convert Multiple PDFs to Word (.docx)"),
+    WATERMARK("Apply Watermark in Batch"),
+    ROTATE_90("Rotate Selected PDFs 90° Clockwise"),
+    PAGE_NUMBERS("Add Page Numbers in Batch"),
     RENAME_PREFIX("Rename Files with Prefix"),
-    PAGE_NUMBERS("Add Page Numbers to All"),
-    MERGE("Merge All into One PDF"),
     CONVERT_PNG("Export First Pages as PNG"),
     OCR_EXTRACT("Batch OCR Text Extraction")
 }
@@ -243,7 +246,8 @@ data class BatchItemReport(
     val fileName: String,
     val success: Boolean,
     val detail: String,
-    val outputFile: File? = null
+    val outputFile: File? = null,
+    val sourcePath: String? = null
 )
 
 data class IntegrityReport(

@@ -1,21 +1,24 @@
-# PaperPilot Privacy & Security Disclosure
+# PaperPilot Android — Privacy & Security Specification
 
-## 1. Account-Free & Offline-First Guarantee
-- PaperPilot does **not** require account creation, email registration, passwords, or mandatory sign-in to use its PDF suite.
-- All 20 core local PDF workflows (reading, editing, annotating, organizing, merging, splitting, compressing, converting, scanning, OCR, filling & signing, form creation, AES encryption, permanent redaction, watermarks/numbering, comparison, batch processing, local document analysis, and templates) execute locally on your device without an internet connection.
+## 1. Local-First Processing Guarantee
 
-## 2. File Handling & Storage
-- Original PDF files are never overwritten without explicit user approval.
-- Android uses the system Storage Access Framework (`OpenDocument` / `CreateDocument`) and zero-permission Android Photo Picker (`PickVisualMedia`)—never requesting broad `READ_EXTERNAL_STORAGE` or `MANAGE_EXTERNAL_STORAGE` permissions.
-- Camera access is requested strictly on demand when opening the Document Scanner.
-- Temporary scratch files are purged automatically after processing and when clearing cache in Settings.
+- **18 of 19 tools run 100% locally offline** on the user's Android device: PDF Reader, PDF Editor, Annotate PDF, Organize Pages, Merge PDF, Split PDF, Compress PDF, Convert PDF, Scan to PDF, OCR, Create Fillable Forms, Protect PDF, Redact PDF, Watermark & Page Number, Compare PDF, Local File Manager, Batch Processing, and PDF Templates.
+- **No Accounts or Login**: PaperPilot never requires user registration, authentication, email collection, or profiles.
+- **No Cloud Storage**: PaperPilot never uploads, mirrors, or syncs documents to any cloud drive.
+- **No Advertising or Tracking SDKs**: Zero AdMob, analytics trackers, or monetization SDKs are included.
+- **No Signatures**: Zero signature capture, handwritten signature storage, or e-signature metadata exists.
 
-## 3. Optional Online Services & Explicit Upload Consent
-- **Online Gemini AI Workspace**: Off by default. Local offline analysis runs with zero network calls. Before any document text excerpt is transmitted over HTTPS via Firebase AI Logic, PaperPilot displays an explicit per-document consent dialog.
-- **Optional Cloud Sync & Review**: Completely optional and disabled when offline. Connecting Google Cloud Sync occurs only if explicitly initiated from Settings → Optional Cloud Sync.
+## 2. Explicit Per-Document Consent for Online AI
 
-## 4. Android Advertising & UMP Consent (Android Only)
-- Google AdMob is integrated **exclusively on Android** via the official Google Mobile Ads SDK (`play-services-ads`) and Google User Messaging Platform (`user-messaging-platform`).
-- Windows Desktop contains **zero** advertising SDKs.
-- Ads are clearly labelled `"Sponsored · Ad"`, hidden automatically when offline, and **strictly prohibited** inside the PDF Reader/Editor canvas, Scanner, OCR, Conversion, Compression, Saving, Signing, and Security/Redaction workflows.
-- Users can manage ad consent preferences at any time in **Settings → Ad Privacy Options**.
+- Tool 16 (**AI PDF Assistant**) is clearly badged `Online AI`.
+- Before sending any extracted text excerpt to Firebase AI Logic (Gemini), PaperPilot presents an explicit per-document consent prompt explaining what text will be transmitted.
+- If the device is offline or the user declines remote upload, PaperPilot provides **Local Offline Analysis** (`LocalDocumentAnalyzer`) with zero network traffic.
+
+## 3. Security & Redaction Standards
+
+- **AES-128 Encryption (`Protect PDF`)**: Encrypts PDFs locally with `StandardProtectionPolicy` and optional metadata scrubbing.
+- **Verified Permanent Redaction (`Redact PDF`)**:
+  1. Removes targeted text tokens directly from PDF content streams (`Tj`/`TJ`) and scrubs Info dictionary + XMP metadata.
+  2. Flattens affected pages to raster images if any targeted text survives complex glyph encodings or region redaction is requested.
+  3. Re-opens the output PDF via `PDFTextStripper` and verifies `remainingOccurrences == 0`, surfacing an honest verification audit card.
+- **Zero Broad Storage Permissions**: Uses Android Storage Access Framework (`OpenDocument`, `CreateDocument`) and Android Photo Picker (`PickVisualMedia`). Camera permission is requested at runtime only when the user opens Scanner live capture.

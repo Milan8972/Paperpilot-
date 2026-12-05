@@ -223,7 +223,7 @@ fun ComparePdfTool(
                     Text("Added lines: ${report.addedLines.size}  •  Removed lines: ${report.removedLines.size}", style = MaterialTheme.typography.labelLarge, color = PaperIndigo)
                     if (showImageChanges && report.pageVisualDiffPercent.isNotEmpty()) {
                         report.pageVisualDiffPercent.forEach { (pageNum, diffPct) ->
-                            Text("Page $pageNum visual pixel delta: ${"%.2f".format(diffPct)}%", style = MaterialTheme.typography.bodySmall)
+                            Text("Page ${pageNum + 1} visual pixel delta: ${"%.2f".format(diffPct)}%", style = MaterialTheme.typography.bodySmall)
                         }
                     }
                     if (showTextChanges) {

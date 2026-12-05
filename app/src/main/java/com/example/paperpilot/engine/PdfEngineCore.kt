@@ -53,9 +53,6 @@ object PdfEngineCore {
     fun exportsDir(context: Context): File =
         File(context.filesDir, "exports").apply { mkdirs() }
 
-    fun signaturesDir(context: Context): File =
-        File(context.filesDir, "signatures").apply { mkdirs() }
-
     fun tempWorkDir(context: Context): File =
         File(context.cacheDir, "paperpilot_tmp").apply { mkdirs() }
 
