@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <files-path name="workspace_docs" path="documents/" />
+    <files-path name="exports" path="exports/" />
+    <cache-path name="shared_temp" path="shared/" />
+</paths>

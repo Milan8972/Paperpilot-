@@ -1,0 +1,28 @@
+<Application x:Class="PaperPilot.Windows.App"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Application.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls" />
+            </ResourceDictionary.MergedDictionaries>
+
+            <!-- PaperPilot Brand Design System -->
+            <Color x:Key="PaperIndigoColor">#5146C7</Color>
+            <Color x:Key="PaperAccentColor">#7467E8</Color>
+            <Color x:Key="PaperLightBgColor">#F4F5F9</Color>
+            <Color x:Key="PaperSurfaceColor">#FFFFFF</Color>
+            <Color x:Key="PaperDarkBgColor">#151923</Color>
+            <Color x:Key="PaperSuccessColor">#18A58C</Color>
+            <Color x:Key="PaperWarningColor">#E6A23C</Color>
+            <Color x:Key="PaperErrorColor">#DC4C5B</Color>
+
+            <SolidColorBrush x:Key="PrimaryBrush" Color="{StaticResource PaperIndigoColor}" />
+            <SolidColorBrush x:Key="AccentBrush" Color="{StaticResource PaperAccentColor}" />
+            <SolidColorBrush x:Key="LightBgBrush" Color="{StaticResource PaperLightBgColor}" />
+            <SolidColorBrush x:Key="SurfaceBrush" Color="{StaticResource PaperSurfaceColor}" />
+            <SolidColorBrush x:Key="DarkBgBrush" Color="{StaticResource PaperDarkBgColor}" />
+            <SolidColorBrush x:Key="SuccessBrush" Color="{StaticResource PaperSuccessColor}" />
+        </ResourceDictionary>
+    </Application.Resources>
+</Application>

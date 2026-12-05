@@ -1,0 +1,105 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated PaperPilot user profile and synced workspace preferences.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID" },
+        "displayName": { "type": "string", "description": "Display name" },
+        "planTier": { "type": "string", "enum": ["FREE", "PREMIUM", "AI_ADDON"] },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["userId", "displayName", "planTier", "createdAt", "updatedAt"]
+    },
+    "SharedDocument": {
+      "title": "SharedDocument",
+      "description": "Opt-in shared PDF review metadata and secure share link token.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string" },
+        "title": { "type": "string" },
+        "shareToken": { "type": "string" },
+        "accessMode": { "type": "string", "enum": ["PRIVATE", "LINK_VIEW", "LINK_COMMENT"] },
+        "reviewStatus": { "type": "string", "enum": ["OPEN", "IN_REVIEW", "APPROVED", "ARCHIVED"] },
+        "pageCount": { "type": "integer" },
+        "summaryExcerpt": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "title", "shareToken", "accessMode", "reviewStatus", "pageCount", "summaryExcerpt", "memberUids", "createdAt", "updatedAt"]
+    },
+    "ReviewComment": {
+      "title": "ReviewComment",
+      "description": "Page-anchored review comment under a shared document.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string" },
+        "authorId": { "type": "string" },
+        "authorName": { "type": "string" },
+        "pageNumber": { "type": "integer" },
+        "body": { "type": "string" },
+        "resolved": { "type": "boolean" },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "authorId", "authorName", "pageNumber", "body", "resolved", "memberUids", "createdAt", "updatedAt"]
+    },
+    "SignatureRequest": {
+      "title": "SignatureRequest",
+      "description": "Bulk electronic signature request with recipient tracking and audit summary.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string" },
+        "documentTitle": { "type": "string" },
+        "recipientEmails": { "type": "array" },
+        "signedCount": { "type": "integer" },
+        "totalRecipients": { "type": "integer" },
+        "status": { "type": "string", "enum": ["PENDING", "IN_PROGRESS", "COMPLETED", "VOIDED"] },
+        "auditSummary": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "documentTitle", "recipientEmails", "signedCount", "totalRecipients", "status", "auditSummary", "createdAt", "updatedAt"]
+    },
+    "TeamWorkspace": {
+      "title": "TeamWorkspace",
+      "description": "Collaborative PaperPilot team workspace.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string" },
+        "name": { "type": "string" },
+        "description": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "name", "description", "memberUids", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Per-user profile and preference settings"
+    },
+    "/shared_documents/{docId}": {
+      "schema": { "$ref": "#/entities/SharedDocument" },
+      "description": "Opt-in shared documents for review and link sharing"
+    },
+    "/shared_documents/{docId}/comments/{commentId}": {
+      "schema": { "$ref": "#/entities/ReviewComment" },
+      "description": "Review comments attached to a shared document"
+    },
+    "/signature_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/SignatureRequest" },
+      "description": "Electronic signature requests and status tracking"
+    },
+    "/workspaces/{workspaceId}": {
+      "schema": { "$ref": "#/entities/TeamWorkspace" },
+      "description": "Collaborative team workspaces"
+    }
+  }
+}

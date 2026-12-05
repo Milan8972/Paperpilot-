@@ -1,0 +1,214 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isValidStringList(listVal, maxItems) {
+      return listVal is list &&
+             listVal.size() >= 1 &&
+             listVal.size() <= maxItems &&
+             listVal[0] is string;
+    }
+
+    function isValidUserProfile(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+             data.planTier in ['FREE', 'PREMIUM', 'AI_ADDON'] &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidSharedDocument(data) {
+      return data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+             data.shareToken is string && data.shareToken.size() >= 6 && data.shareToken.size() <= 64 &&
+             data.accessMode in ['PRIVATE', 'LINK_VIEW', 'LINK_COMMENT'] &&
+             data.reviewStatus in ['OPEN', 'IN_REVIEW', 'APPROVED', 'ARCHIVED'] &&
+             data.pageCount is int && data.pageCount >= 1 && data.pageCount <= 5000 &&
+             data.summaryExcerpt is string && data.summaryExcerpt.size() <= 1500 &&
+             isValidStringList(data.memberUids, 25) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidReviewComment(data) {
+      return data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+             data.authorId is string && data.authorId.size() >= 1 && data.authorId.size() <= 128 &&
+             data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80 &&
+             data.pageNumber is int && data.pageNumber >= 1 && data.pageNumber <= 5000 &&
+             data.body is string && data.body.size() >= 1 && data.body.size() <= 1000 &&
+             data.resolved is bool &&
+             isValidStringList(data.memberUids, 25) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidSignatureRequest(data) {
+      return data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+             data.documentTitle is string && data.documentTitle.size() >= 1 && data.documentTitle.size() <= 120 &&
+             isValidStringList(data.recipientEmails, 25) &&
+             data.signedCount is int && data.signedCount >= 0 && data.signedCount <= data.totalRecipients &&
+             data.totalRecipients is int && data.totalRecipients >= 1 && data.totalRecipients <= 25 &&
+             data.status in ['PENDING', 'IN_PROGRESS', 'COMPLETED', 'VOIDED'] &&
+             data.auditSummary is string && data.auditSummary.size() <= 500 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidWorkspace(data) {
+      return data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+             data.description is string && data.description.size() <= 300 &&
+             isValidStringList(data.memberUids, 25) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    // 1. User profiles (owner-only isolation)
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow list: if false;
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll(['userId', 'displayName', 'planTier', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'planTier', 'createdAt', 'updatedAt']) &&
+                       isValidUserProfile(incoming());
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'planTier', 'updatedAt']);
+      allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    // 2. Shared Documents for Review & Link Sharing
+    match /shared_documents/{docId} {
+      allow get: if isSignedIn() && isValidId(docId) && request.auth.uid in existing().memberUids;
+      allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
+      allow create: if isSignedIn() &&
+                       isValidId(docId) &&
+                       incoming().ownerId == request.auth.uid &&
+                       request.auth.uid in incoming().memberUids &&
+                       incoming().keys().hasAll(['ownerId', 'title', 'shareToken', 'accessMode', 'reviewStatus', 'pageCount', 'summaryExcerpt', 'memberUids', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['ownerId', 'title', 'shareToken', 'accessMode', 'reviewStatus', 'pageCount', 'summaryExcerpt', 'memberUids', 'createdAt', 'updatedAt']) &&
+                       isValidSharedDocument(incoming());
+      allow update: if isSignedIn() &&
+                       isValidId(docId) &&
+                       isValidSharedDocument(incoming()) &&
+                       existing().reviewStatus != 'ARCHIVED' &&
+                       existing().ownerId == request.auth.uid &&
+                       incoming().ownerId == existing().ownerId &&
+                       incoming().shareToken == existing().shareToken &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         incoming().diff(existing()).affectedKeys().hasOnly(['reviewStatus', 'updatedAt']) ||
+                         incoming().diff(existing()).affectedKeys().hasOnly(['accessMode', 'title', 'summaryExcerpt', 'memberUids', 'updatedAt'])
+                       );
+      allow delete: if isSignedIn() && isValidId(docId) && existing().ownerId == request.auth.uid;
+
+      // Subcollection: Review Comments (denormalized memberUids + parent existence check on create)
+      match /comments/{commentId} {
+        allow get: if isSignedIn() && isValidId(docId) && isValidId(commentId) && request.auth.uid in existing().memberUids;
+        allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
+        allow create: if isSignedIn() &&
+                         isValidId(docId) &&
+                         isValidId(commentId) &&
+                         isValidReviewComment(incoming()) &&
+                         incoming().authorId == request.auth.uid &&
+                         request.auth.uid in incoming().memberUids &&
+                         incoming().keys().hasAll(['ownerId', 'authorId', 'authorName', 'pageNumber', 'body', 'resolved', 'memberUids', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['ownerId', 'authorId', 'authorName', 'pageNumber', 'body', 'resolved', 'memberUids', 'createdAt', 'updatedAt']) &&
+                         exists(/databases/$(database)/documents/shared_documents/$(docId)) &&
+                         request.auth.uid in get(/databases/$(database)/documents/shared_documents/$(docId)).data.memberUids;
+        allow update: if isSignedIn() &&
+                         isValidId(docId) &&
+                         isValidId(commentId) &&
+                         isValidReviewComment(incoming()) &&
+                         (existing().authorId == request.auth.uid || existing().ownerId == request.auth.uid) &&
+                         incoming().ownerId == existing().ownerId &&
+                         incoming().authorId == existing().authorId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['body', 'resolved', 'updatedAt']);
+        allow delete: if isSignedIn() &&
+                         isValidId(docId) &&
+                         isValidId(commentId) &&
+                         (existing().authorId == request.auth.uid || existing().ownerId == request.auth.uid);
+      }
+    }
+
+    // 3. Electronic Signature Requests (with terminal state locking)
+    match /signature_requests/{requestId} {
+      allow get: if isSignedIn() && isValidId(requestId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isSignedIn() &&
+                       isValidId(requestId) &&
+                       incoming().ownerId == request.auth.uid &&
+                       incoming().status == 'PENDING' &&
+                       incoming().signedCount == 0 &&
+                       incoming().keys().hasAll(['ownerId', 'documentTitle', 'recipientEmails', 'signedCount', 'totalRecipients', 'status', 'auditSummary', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['ownerId', 'documentTitle', 'recipientEmails', 'signedCount', 'totalRecipients', 'status', 'auditSummary', 'createdAt', 'updatedAt']) &&
+                       isValidSignatureRequest(incoming());
+      allow update: if isSignedIn() &&
+                       isValidId(requestId) &&
+                       isValidSignatureRequest(incoming()) &&
+                       existing().ownerId == request.auth.uid &&
+                       existing().status != 'COMPLETED' &&
+                       existing().status != 'VOIDED' &&
+                       incoming().ownerId == existing().ownerId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().totalRecipients == existing().totalRecipients &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['signedCount', 'status', 'auditSummary', 'updatedAt']);
+      allow delete: if isSignedIn() && isValidId(requestId) && existing().ownerId == request.auth.uid;
+    }
+
+    // 4. Team Workspaces
+    match /workspaces/{workspaceId} {
+      allow get: if isSignedIn() && isValidId(workspaceId) && request.auth.uid in existing().memberUids;
+      allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
+      allow create: if isSignedIn() &&
+                       isValidId(workspaceId) &&
+                       incoming().ownerId == request.auth.uid &&
+                       request.auth.uid in incoming().memberUids &&
+                       incoming().keys().hasAll(['ownerId', 'name', 'description', 'memberUids', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['ownerId', 'name', 'description', 'memberUids', 'createdAt', 'updatedAt']) &&
+                       isValidWorkspace(incoming());
+      allow update: if isSignedIn() &&
+                       isValidId(workspaceId) &&
+                       isValidWorkspace(incoming()) &&
+                       existing().ownerId == request.auth.uid &&
+                       incoming().ownerId == existing().ownerId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'memberUids', 'updatedAt']);
+      allow delete: if isSignedIn() && isValidId(workspaceId) && existing().ownerId == request.auth.uid;
+    }
+  }
+}

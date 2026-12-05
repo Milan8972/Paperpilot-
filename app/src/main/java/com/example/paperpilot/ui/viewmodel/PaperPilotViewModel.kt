@@ -1,0 +1,990 @@
+package com.example.paperpilot.ui.viewmodel
+
+import android.app.Application
+import android.content.Intent
+import android.graphics.Bitmap
+import android.net.Uri
+import android.speech.tts.TextToSpeech
+import android.util.Log
+import androidx.core.content.FileProvider
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.paperpilot.data.firebase.PaperPilotAiService
+import com.example.paperpilot.data.local.BookmarkEntity
+import com.example.paperpilot.data.local.LocalDocumentEntity
+import com.example.paperpilot.data.local.PaperPilotDatabase
+import com.example.paperpilot.data.local.PreferencesRepository
+import com.example.paperpilot.data.local.ProcessingJobEntity
+import com.example.paperpilot.data.local.UserPreferences
+import com.example.paperpilot.domain.model.AiWorkspaceAction
+import com.example.paperpilot.domain.model.AnnotationTool
+import com.example.paperpilot.domain.model.BatchItemReport
+import com.example.paperpilot.domain.model.BatchOperation
+import com.example.paperpilot.domain.model.CompressionPreset
+import com.example.paperpilot.domain.model.DocumentProperties
+import com.example.paperpilot.domain.model.FormFieldType
+import com.example.paperpilot.domain.model.FormFieldValue
+import com.example.paperpilot.domain.model.IntegrityReport
+import com.example.paperpilot.domain.model.OcrDocumentResult
+import com.example.paperpilot.domain.model.PdfComparisonReport
+import com.example.paperpilot.domain.model.PdfTemplateSpec
+import com.example.paperpilot.domain.model.ProcessingOutcome
+import com.example.paperpilot.domain.model.ReaderViewMode
+import com.example.paperpilot.domain.model.RedactionAuditReport
+import com.example.paperpilot.domain.model.ScanColorFilter
+import com.example.paperpilot.domain.model.ScanMode
+import com.example.paperpilot.domain.model.SearchMatch
+import com.example.paperpilot.domain.model.SubscriptionTier
+import com.example.paperpilot.engine.ConversionAndImageEngine
+import com.example.paperpilot.engine.OcrAndScanEngine
+import com.example.paperpilot.engine.PdfCompressRepairCompareEngine
+import com.example.paperpilot.engine.PdfEditorAndAnnotator
+import com.example.paperpilot.engine.PdfEngineCore
+import com.example.paperpilot.engine.PdfPageManager
+import com.example.paperpilot.engine.PdfReaderRenderer
+import com.example.paperpilot.engine.PdfSecurityAndFormsEngine
+import com.example.paperpilot.engine.LocalAnalysisReport
+import com.example.paperpilot.engine.LocalDocumentAnalyzer
+import com.example.paperpilot.engine.TemplateAndBatchEngine
+import com.example.paperpilot.util.NetworkMonitor
+import com.example.ui.theme.ThemeMode
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import java.io.File
+import java.util.Locale
+
+sealed interface AiUiState {
+    data object Idle : AiUiState
+    data object Loading : AiUiState
+    data class Streaming(val text: String) : AiUiState
+    data class Success(val text: String) : AiUiState
+    data class Error(val message: String) : AiUiState
+}
+
+data class WorkspaceUiState(
+    val openTabPaths: List<String> = emptyList(),
+    val activeDocPath: String? = null,
+    val currentPageIndex: Int = 0,
+    val totalPages: Int = 0,
+    val zoomScale: Float = 1.0f,
+    val viewMode: ReaderViewMode = ReaderViewMode.CONTINUOUS,
+    val darkReadingMode: Boolean = false,
+    val renderedPage: Bitmap? = null,
+    val secondSpreadPage: Bitmap? = null,
+    val pageRenderError: String? = null,
+    val isRenderingPage: Boolean = false,
+    val searchQuery: String = "",
+    val searchMatches: List<SearchMatch> = emptyList(),
+    val documentProperties: DocumentProperties? = null,
+    val formFields: List<FormFieldValue> = emptyList(),
+    val isReadingAloud: Boolean = false,
+    val canUndo: Boolean = false,
+    val canRedo: Boolean = false,
+    val isProcessing: Boolean = false,
+    val processingProgress: Float = 0f,
+    val processingLabel: String = "",
+    val lastOutcome: ProcessingOutcome? = null,
+    val lastRedactionAudit: RedactionAuditReport? = null,
+    val lastComparison: PdfComparisonReport? = null,
+    val lastOcrResult: OcrDocumentResult? = null,
+    val lastIntegrityReport: IntegrityReport? = null,
+    val lastBatchReports: List<BatchItemReport> = emptyList(),
+    val localAnalysis: LocalAnalysisReport? = null,
+    val aiConsentApprovedPaths: Set<String> = emptySet(),
+    val statusBanner: String? = null
+)
+
+class PaperPilotViewModel(application: Application) : AndroidViewModel(application) {
+    private val appContext = application.applicationContext
+    private val db = PaperPilotDatabase.getInstance(appContext)
+    private val docDao = db.documentDao()
+    private val bookmarkDao = db.bookmarkDao()
+    private val historyDao = db.historyDao()
+    private val prefsRepo = PreferencesRepository(appContext)
+    private val aiService = PaperPilotAiService()
+
+    val documents: StateFlow<List<LocalDocumentEntity>> = docDao.observeAllDocuments()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    val starredDocuments: StateFlow<List<LocalDocumentEntity>> = docDao.observeStarredDocuments()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    val processingHistory: StateFlow<List<ProcessingJobEntity>> = historyDao.observeHistory()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    val preferences: StateFlow<UserPreferences> = prefsRepo.preferencesFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UserPreferences())
+
+    val isOnline: StateFlow<Boolean> = NetworkMonitor.observeOnlineState(appContext)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), NetworkMonitor.isCurrentlyOnline(appContext))
+
+    private val _workspace = MutableStateFlow(WorkspaceUiState())
+    val workspace: StateFlow<WorkspaceUiState> = _workspace.asStateFlow()
+
+    private val _aiState = MutableStateFlow<AiUiState>(AiUiState.Idle)
+    val aiState: StateFlow<AiUiState> = _aiState.asStateFlow()
+
+    @Suppress("OPT_IN_USAGE")
+    val activeBookmarks: StateFlow<List<BookmarkEntity>> = _workspace
+        .flatMapLatest { state ->
+            val path = state.activeDocPath
+            if (path.isNullOrBlank()) flowOf(emptyList()) else bookmarkDao.observeBookmarksForDocument(path)
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    // Undo / Redo revision path stacks
+    private val undoStack = ArrayDeque<String>()
+    private val redoStack = ArrayDeque<String>()
+    private var activeJob: Job? = null
+    private var tts: TextToSpeech? = null
+    private var ttsReady = false
+
+    init {
+        PdfEngineCore.ensureInitialized(appContext)
+        initializeTts()
+        seedAndIndexLocalWorkspace()
+    }
+
+    private fun initializeTts() {
+        tts = TextToSpeech(appContext) { status ->
+            if (status == TextToSpeech.SUCCESS) {
+                tts?.language = Locale.getDefault()
+                ttsReady = true
+            }
+        }
+    }
+
+    private fun seedAndIndexLocalWorkspace() {
+        viewModelScope.launch {
+            val seeded = TemplateAndBatchEngine.seedInitialWorkspaceDocumentsIfEmpty(appContext)
+            seeded.forEach { file -> indexFileInRoom(file) }
+            // Also index any existing files in documentsDir
+            PdfEngineCore.documentsDir(appContext)
+                .listFiles { f -> f.extension.equals("pdf", true) }
+                ?.forEach { file -> indexFileInRoom(file) }
+            // Open first document into initial tab silently so Workspace is immediately useful
+            val first = PdfEngineCore.documentsDir(appContext)
+                .listFiles { f -> f.extension.equals("pdf", true) }
+                ?.sortedByDescending { it.lastModified() }
+                ?.firstOrNull()
+            if (first != null && _workspace.value.activeDocPath == null) {
+                openDocument(first.absolutePath)
+            }
+        }
+    }
+
+    suspend fun indexFileInRoom(file: File, ocrProcessed: Boolean = false) {
+        if (!file.exists()) return
+        val pages = PdfReaderRenderer.getPageCount(appContext, file)
+        val encrypted = runCatching {
+            PdfReaderRenderer.inspectProperties(appContext, file).getOrNull()?.isEncrypted ?: false
+        }.getOrDefault(false)
+        docDao.upsertDocument(
+            LocalDocumentEntity(
+                filePath = file.absolutePath,
+                displayName = file.name,
+                fileSizeBytes = file.length(),
+                pageCount = pages.coerceAtLeast(1),
+                encrypted = encrypted,
+                ocrProcessed = ocrProcessed,
+                lastOpenedAt = System.currentTimeMillis()
+            )
+        )
+    }
+
+    // --- PREFERENCES ---
+
+    fun setThemeMode(mode: ThemeMode) {
+        viewModelScope.launch { prefsRepo.setThemeMode(mode) }
+    }
+
+    fun setReaderMode(mode: ReaderViewMode) {
+        _workspace.update { it.copy(viewMode = mode) }
+        viewModelScope.launch { prefsRepo.setDefaultReaderMode(mode) }
+        renderActivePage()
+    }
+
+    fun toggleDarkReadingMode() {
+        val next = !_workspace.value.darkReadingMode
+        _workspace.update { it.copy(darkReadingMode = next) }
+        viewModelScope.launch { prefsRepo.setDarkReadingMode(next) }
+        renderActivePage()
+    }
+
+    fun setPlanTier(tier: SubscriptionTier) {
+        viewModelScope.launch { prefsRepo.setPlanTier(tier) }
+    }
+
+    fun completeOnboarding() {
+        viewModelScope.launch { prefsRepo.setOnboardingCompleted() }
+    }
+
+    fun unlockRewardBonus() {
+        viewModelScope.launch {
+            prefsRepo.setRewardTemplatesUnlocked(true)
+            _workspace.update { it.copy(statusBanner = "Bonus pro template pack unlocked locally.") }
+        }
+    }
+
+    fun clearTempCache() {
+        PdfEngineCore.clearTempFiles(appContext)
+        _workspace.update { it.copy(statusBanner = "Temporary processing cache cleared securely.") }
+    }
+
+    fun dismissBanner() {
+        _workspace.update { it.copy(statusBanner = null) }
+    }
+
+    fun dismissOutcome() {
+        _workspace.update { it.copy(lastOutcome = null) }
+    }
+
+    fun cancelActiveOperation() {
+        activeJob?.cancel()
+        _workspace.update { it.copy(isProcessing = false, processingProgress = 0f, processingLabel = "", statusBanner = "Operation cancelled safely. Original files preserved.") }
+    }
+
+    // --- LOCAL FILE MANAGEMENT (MODULE 18) ---
+
+    fun importExternalUri(uri: Uri, openImmediately: Boolean = true) {
+        viewModelScope.launch {
+            _workspace.update { it.copy(isProcessing = true, processingProgress = 0.3f, processingLabel = "Importing document safely...") }
+            val result = PdfEngineCore.importUriToWorkspace(appContext, uri)
+            _workspace.update { it.copy(isProcessing = false, processingProgress = 0f) }
+            result.fold(
+                onSuccess = { file ->
+                    if (file.extension.equals("pdf", true)) {
+                        indexFileInRoom(file)
+                        if (openImmediately) openDocument(file.absolutePath)
+                        _workspace.update { it.copy(statusBanner = "Imported '${file.name}' into local workspace.") }
+                    } else {
+                        // Automatically convert Office files if imported
+                        convertOfficeFile(file)
+                    }
+                },
+                onFailure = { err ->
+                    _workspace.update { it.copy(statusBanner = err.localizedMessage ?: "Failed to import file.") }
+                }
+            )
+        }
+    }
+
+    fun toggleStar(doc: LocalDocumentEntity) {
+        viewModelScope.launch { docDao.setStarred(doc.filePath, !doc.starred) }
+    }
+
+    fun renameDocument(doc: LocalDocumentEntity, newBaseName: String) {
+        viewModelScope.launch {
+            val clean = newBaseName.trim().removeSuffix(".pdf").replace(Regex("[^a-zA-Z0-9_\\- ]"), "_")
+            if (clean.isEmpty()) return@launch
+            val oldFile = File(doc.filePath)
+            val newFile = File(oldFile.parentFile, "$clean.pdf")
+            if (oldFile.exists() && !newFile.exists() && oldFile.renameTo(newFile)) {
+                docDao.renameDocument(doc.filePath, newFile.absolutePath, newFile.name)
+                _workspace.update { state ->
+                    val updatedTabs = state.openTabPaths.map { if (it == doc.filePath) newFile.absolutePath else it }
+                    val active = if (state.activeDocPath == doc.filePath) newFile.absolutePath else state.activeDocPath
+                    state.copy(openTabPaths = updatedTabs, activeDocPath = active, statusBanner = "Renamed to ${newFile.name}")
+                }
+            }
+        }
+    }
+
+    fun deleteDocument(doc: LocalDocumentEntity) {
+        viewModelScope.launch {
+            File(doc.filePath).delete()
+            docDao.deleteByPath(doc.filePath)
+            _workspace.update { state ->
+                val tabs = state.openTabPaths.filterNot { it == doc.filePath }
+                val active = if (state.activeDocPath == doc.filePath) tabs.firstOrNull() else state.activeDocPath
+                state.copy(openTabPaths = tabs, activeDocPath = active, statusBanner = "Deleted '${doc.displayName}'")
+            }
+            renderActivePage()
+        }
+    }
+
+    fun exportDocumentToUri(sourcePath: String, destUri: Uri) {
+        viewModelScope.launch {
+            val res = PdfEngineCore.exportFileToUri(appContext, File(sourcePath), destUri)
+            _workspace.update {
+                it.copy(
+                    statusBanner = res.fold(
+                        onSuccess = { "Document exported successfully." },
+                        onFailure = { e -> e.localizedMessage ?: "Export failed." }
+                    )
+                )
+            }
+        }
+    }
+
+    fun createShareIntent(filePath: String): Intent? {
+        val file = File(filePath)
+        if (!file.exists()) return null
+        val uri = FileProvider.getUriForFile(appContext, "${appContext.packageName}.fileprovider", file)
+        val mime = when (file.extension.lowercase()) {
+            "pdf" -> "application/pdf"
+            "png" -> "image/png"
+            "jpg", "jpeg" -> "image/jpeg"
+            "docx" -> "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+            "xlsx" -> "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            "pptx" -> "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+            else -> "*/*"
+        }
+        return Intent(Intent.ACTION_SEND).apply {
+            type = mime
+            putExtra(Intent.EXTRA_STREAM, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+    }
+
+    // --- MULTI-TAB READER & WORKSPACE (MODULE 01) ---
+
+    fun openDocument(filePath: String, pushUndoPrevious: Boolean = false, initialPageIndex: Int = 0) {
+        val file = File(filePath)
+        if (!file.exists()) return
+        val current = _workspace.value.activeDocPath
+        if (pushUndoPrevious && current != null && current != filePath) {
+            undoStack.addLast(current)
+            redoStack.clear()
+        }
+        viewModelScope.launch {
+            docDao.touchLastOpened(filePath)
+            val count = PdfReaderRenderer.getPageCount(appContext, file)
+            val props = PdfReaderRenderer.inspectProperties(appContext, file).getOrNull()
+            val fields = PdfSecurityAndFormsEngine.readFormFields(appContext, file).getOrDefault(emptyList())
+            val safePage = initialPageIndex.coerceIn(0, (count - 1).coerceAtLeast(0))
+            _workspace.update { state ->
+                val tabs = if (filePath in state.openTabPaths) state.openTabPaths else (state.openTabPaths + filePath).takeLast(6)
+                state.copy(
+                    openTabPaths = tabs,
+                    activeDocPath = filePath,
+                    currentPageIndex = safePage,
+                    totalPages = count,
+                    searchMatches = emptyList(),
+                    documentProperties = props,
+                    formFields = fields,
+                    canUndo = undoStack.isNotEmpty(),
+                    canRedo = redoStack.isNotEmpty(),
+                    pageRenderError = null
+                )
+            }
+            renderActivePage()
+        }
+    }
+
+    fun closeTab(filePath: String) {
+        _workspace.update { state ->
+            val nextTabs = state.openTabPaths.filterNot { it == filePath }
+            val nextActive = if (state.activeDocPath == filePath) nextTabs.lastOrNull() else state.activeDocPath
+            state.copy(openTabPaths = nextTabs, activeDocPath = nextActive)
+        }
+        renderActivePage()
+    }
+
+    fun undoWorkspaceEdit() {
+        val prev = undoStack.removeLastOrNull() ?: return
+        _workspace.value.activeDocPath?.let { redoStack.addLast(it) }
+        openDocument(prev, pushUndoPrevious = false)
+    }
+
+    fun redoWorkspaceEdit() {
+        val next = redoStack.removeLastOrNull() ?: return
+        _workspace.value.activeDocPath?.let { undoStack.addLast(it) }
+        openDocument(next, pushUndoPrevious = false)
+    }
+
+    fun goToPage(index: Int) {
+        val maxIdx = (_workspace.value.totalPages - 1).coerceAtLeast(0)
+        _workspace.update { it.copy(currentPageIndex = index.coerceIn(0, maxIdx)) }
+        renderActivePage()
+    }
+
+    fun setZoom(scale: Float) {
+        _workspace.update { it.copy(zoomScale = scale.coerceIn(0.6f, 3.0f)) }
+    }
+
+    fun renderActivePage() {
+        val state = _workspace.value
+        val path = state.activeDocPath ?: run {
+            _workspace.update { it.copy(renderedPage = null, secondSpreadPage = null) }
+            return
+        }
+        viewModelScope.launch {
+            _workspace.update { it.copy(isRenderingPage = true, pageRenderError = null) }
+            val file = File(path)
+            val width = (1080 * state.zoomScale.coerceAtMost(1.8f)).toInt()
+            val primary = PdfReaderRenderer.renderPageBitmap(file, state.currentPageIndex, width, state.darkReadingMode)
+            val secondary = if (state.viewMode == ReaderViewMode.TWO_PAGE && state.currentPageIndex + 1 < state.totalPages) {
+                PdfReaderRenderer.renderPageBitmap(file, state.currentPageIndex + 1, width / 2, state.darkReadingMode).getOrNull()
+            } else null
+
+            primary.fold(
+                onSuccess = { bmp ->
+                    _workspace.update {
+                        it.copy(isRenderingPage = false, renderedPage = bmp, secondSpreadPage = secondary, pageRenderError = null)
+                    }
+                },
+                onFailure = { err ->
+                    _workspace.update {
+                        it.copy(isRenderingPage = false, renderedPage = null, secondSpreadPage = null, pageRenderError = err.localizedMessage ?: "Unable to render PDF page.")
+                    }
+                }
+            )
+        }
+    }
+
+    fun searchActiveDocument(query: String) {
+        val path = _workspace.value.activeDocPath ?: return
+        _workspace.update { it.copy(searchQuery = query) }
+        viewModelScope.launch {
+            val matches = PdfReaderRenderer.searchInDocument(appContext, File(path), query).getOrDefault(emptyList())
+            _workspace.update { it.copy(searchMatches = matches) }
+        }
+    }
+
+    fun addBookmark(label: String) {
+        val state = _workspace.value
+        val path = state.activeDocPath ?: return
+        viewModelScope.launch {
+            bookmarkDao.insertBookmark(
+                BookmarkEntity(
+                    filePath = path,
+                    pageIndex = state.currentPageIndex,
+                    label = label.trim().ifBlank { "Page ${state.currentPageIndex + 1}" }
+                )
+            )
+            _workspace.update { it.copy(statusBanner = "Bookmarked page ${state.currentPageIndex + 1}.") }
+        }
+    }
+
+    fun deleteBookmark(id: Long) {
+        viewModelScope.launch { bookmarkDao.deleteBookmark(id) }
+    }
+
+    fun toggleReadAloud() {
+        val state = _workspace.value
+        if (state.isReadingAloud) {
+            tts?.stop()
+            _workspace.update { it.copy(isReadingAloud = false) }
+            return
+        }
+        val path = state.activeDocPath ?: return
+        viewModelScope.launch {
+            val text = PdfReaderRenderer.extractPageText(appContext, File(path), state.currentPageIndex).getOrDefault("")
+            if (text.isBlank()) {
+                _workspace.update { it.copy(statusBanner = "No selectable text on page ${state.currentPageIndex + 1}. Run OCR first to enable Read Aloud.") }
+                return@launch
+            }
+            if (ttsReady) {
+                tts?.speak(text.take(3500), TextToSpeech.QUEUE_FLUSH, null, "paperpilot_tts")
+                _workspace.update { it.copy(isReadingAloud = true, statusBanner = "Reading page ${state.currentPageIndex + 1} aloud...") }
+            } else {
+                _workspace.update { it.copy(statusBanner = "Text-to-Speech engine initializing on this device.") }
+            }
+        }
+    }
+
+    // --- WORKSPACE EDIT, ANNOTATE, FORMS, REDACT & DESIGN ACTIONS ---
+
+    private fun launchPdfWork(
+        label: String,
+        openResultInWorkspace: Boolean = true,
+        pushUndo: Boolean = false,
+        block: suspend ((Float, String) -> Unit) -> ProcessingOutcome
+    ) {
+        activeJob?.cancel()
+        activeJob = viewModelScope.launch {
+            _workspace.update { it.copy(isProcessing = true, processingProgress = 0.08f, processingLabel = label) }
+            val outcome = block { progress, msg ->
+                _workspace.update { it.copy(processingProgress = progress, processingLabel = msg) }
+            }
+            if (outcome.outputFile != null && outcome.outputFile.extension.equals("pdf", true)) {
+                indexFileInRoom(outcome.outputFile)
+                if (openResultInWorkspace) {
+                    openDocument(outcome.outputFile.absolutePath, pushUndoPrevious = pushUndo)
+                }
+            }
+            historyDao.insertJob(
+                ProcessingJobEntity(
+                    operationName = outcome.operationName,
+                    sourceName = _workspace.value.activeDocPath?.let { File(it).name } ?: "Workspace",
+                    outputPath = outcome.outputFile?.absolutePath,
+                    inputBytes = outcome.inputBytes,
+                    outputBytes = outcome.outputBytes,
+                    succeeded = outcome.success,
+                    summary = outcome.message
+                )
+            )
+            _workspace.update { it.copy(isProcessing = false, processingProgress = 0f, lastOutcome = outcome) }
+        }
+    }
+
+    fun addTextToActivePage(
+        text: String,
+        fontChoice: PdfEditorAndAnnotator.FontChoice,
+        fontSize: Float,
+        bold: Boolean,
+        italic: Boolean,
+        underline: Boolean,
+        xFrac: Float,
+        yFrac: Float,
+        hyperlinkUrl: String
+    ) {
+        val path = _workspace.value.activeDocPath ?: return
+        val pageIdx = _workspace.value.currentPageIndex
+        launchPdfWork("Writing text into PDF stream...", pushUndo = true) {
+            PdfEditorAndAnnotator.addFormattedText(
+                context = appContext,
+                source = File(path),
+                pageIndex = pageIdx,
+                text = text,
+                xFraction = xFrac,
+                yFractionFromTop = yFrac,
+                fontSize = fontSize,
+                fontChoice = fontChoice,
+                bold = bold,
+                italic = italic,
+                underline = underline,
+                hyperlinkUrl = hyperlinkUrl.takeIf { it.isNotBlank() }
+            )
+        }
+    }
+
+    fun findAndReplaceText(find: String, replace: String) {
+        val path = _workspace.value.activeDocPath ?: return
+        launchPdfWork("Updating PDF content streams...", pushUndo = true) {
+            PdfEditorAndAnnotator.findAndReplaceStreamText(appContext, File(path), find, replace)
+        }
+    }
+
+    fun insertImageIntoActivePage(uri: Uri, xFrac: Float, yFrac: Float, widthFrac: Float, rotationDeg: Float) {
+        val path = _workspace.value.activeDocPath ?: return
+        val pageIdx = _workspace.value.currentPageIndex
+        launchPdfWork("Embedding image into PDF...", pushUndo = true) {
+            val bmp = ConversionAndImageEngine.decodeUriBitmap(appContext, uri).getOrElse {
+                return@launchPdfWork ProcessingOutcome(false, "Insert Image", message = it.localizedMessage ?: "Failed to decode image.")
+            }
+            try {
+                PdfEditorAndAnnotator.insertImage(appContext, File(path), pageIdx, bmp, xFrac, yFrac, widthFrac, rotationDeg)
+            } finally {
+                bmp.recycle()
+            }
+        }
+    }
+
+    fun applyAnnotationToActivePage(
+        tool: AnnotationTool,
+        noteText: String,
+        xFrac: Float,
+        yFrac: Float,
+        freehandPoints: List<Pair<Float, Float>> = emptyList()
+    ) {
+        val path = _workspace.value.activeDocPath ?: return
+        val pageIdx = _workspace.value.currentPageIndex
+        launchPdfWork("Saving ${tool.label} annotation...", pushUndo = true) {
+            PdfEditorAndAnnotator.applyAnnotation(
+                context = appContext,
+                source = File(path),
+                pageIndex = pageIdx,
+                tool = tool,
+                noteText = noteText,
+                xFraction = xFrac,
+                yFractionFromTop = yFrac,
+                freehandNormalizedPoints = freehandPoints
+            )
+        }
+    }
+
+    fun applyPageDesignToActiveDoc(
+        watermarkText: String,
+        opacity: Float,
+        size: Float,
+        addPageNumbers: Boolean,
+        batesPrefix: String,
+        batesStart: Int,
+        header: String,
+        footer: String,
+        border: Boolean,
+        tintBg: Boolean
+    ) {
+        val path = _workspace.value.activeDocPath ?: return
+        launchPdfWork("Applying page design...", pushUndo = true) {
+            PdfEditorAndAnnotator.applyPageDesign(
+                context = appContext,
+                source = File(path),
+                watermarkText = watermarkText,
+                watermarkOpacity = opacity,
+                watermarkSize = size,
+                addPageNumbers = addPageNumbers,
+                batesPrefix = batesPrefix,
+                batesStartNumber = batesStart,
+                headerText = header,
+                footerText = footer,
+                addPageBorder = border,
+                tintBackground = tintBg
+            )
+        }
+    }
+
+    fun addFormFieldToActivePage(name: String, type: FormFieldType, xFrac: Float, yFrac: Float) {
+        val path = _workspace.value.activeDocPath ?: return
+        val pageIdx = _workspace.value.currentPageIndex
+        launchPdfWork("Adding ${type.label}...", pushUndo = true) {
+            PdfSecurityAndFormsEngine.addInteractiveFormField(appContext, File(path), pageIdx, name, type, xFrac, yFrac)
+        }
+    }
+
+    fun fillAndSignActiveDocument(
+        values: Map<String, String>,
+        signatureBitmap: Bitmap?,
+        signerName: String,
+        initials: String,
+        includeDate: Boolean
+    ) {
+        val path = _workspace.value.activeDocPath ?: return
+        val pageIdx = _workspace.value.currentPageIndex
+        launchPdfWork("Saving signed document...", pushUndo = true) {
+            PdfSecurityAndFormsEngine.fillFormAndSign(
+                context = appContext,
+                source = File(path),
+                fieldValues = values,
+                signatureBitmap = signatureBitmap,
+                signerName = signerName,
+                initials = initials,
+                includeDate = includeDate,
+                signPageIndex = pageIdx
+            )
+        }
+    }
+
+    fun runPermanentRedaction(sourcePath: String, termsCsv: String, scrubMetadata: Boolean) {
+        val terms = termsCsv.split(",", "\n").map { it.trim() }.filter { it.isNotEmpty() }
+        viewModelScope.launch {
+            _workspace.update { it.copy(isProcessing = true, processingProgress = 0.25f, processingLabel = "Stripping content streams & verifying redaction...") }
+            val result = PdfSecurityAndFormsEngine.redactPermanently(appContext, File(sourcePath), terms, scrubMetadata = scrubMetadata)
+            result.fold(
+                onSuccess = { audit ->
+                    indexFileInRoom(audit.outputFile)
+                    openDocument(audit.outputFile.absolutePath, pushUndoPrevious = true)
+                    historyDao.insertJob(
+                        ProcessingJobEntity(
+                            operationName = "Permanent Redaction",
+                            sourceName = File(sourcePath).name,
+                            outputPath = audit.outputFile.absolutePath,
+                            outputBytes = audit.outputFile.length(),
+                            succeeded = audit.verifiedClean,
+                            summary = if (audit.verifiedClean) "Verified clean: 0 sensitive matches remain." else "${audit.remainingOccurrences} match(es) remained."
+                        )
+                    )
+                    _workspace.update {
+                        it.copy(
+                            isProcessing = false,
+                            lastRedactionAudit = audit,
+                            statusBanner = if (audit.verifiedClean) "Verified Permanently Redacted (0 matches remaining)." else "Redaction completed with warnings."
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    _workspace.update { it.copy(isProcessing = false, statusBanner = err.localizedMessage ?: "Redaction failed.") }
+                }
+            )
+        }
+    }
+
+    // --- STANDALONE TOOL WORKFLOWS (MODULES 03, 04, 05, 06, 07, 10, 12, 15, 19, 20) ---
+
+    fun mergeDocuments(paths: List<String>, outputName: String) {
+        launchPdfWork("Merging ${paths.size} PDFs...") { progress ->
+            PdfPageManager.mergePdfs(appContext, paths.map { File(it) }, outputName, progress)
+        }
+    }
+
+    fun splitDocumentByRange(path: String, startPage: Int, endPage: Int) {
+        launchPdfWork("Splitting PDF pages $startPage–$endPage...") { progress ->
+            PdfPageManager.splitByRange(appContext, File(path), startPage, endPage, progress)
+        }
+    }
+
+    fun splitDocumentIntoSingles(path: String) {
+        launchPdfWork("Splitting into individual pages...") { progress ->
+            val outcome = PdfPageManager.splitIntoIndividualPages(appContext, File(path), progress)
+            outcome.extraOutputFiles.forEach { indexFileInRoom(it) }
+            outcome
+        }
+    }
+
+    fun splitDocumentIntoEqualSections(path: String, sectionCount: Int) {
+        launchPdfWork("Splitting into $sectionCount equal sections...") { progress ->
+            val outcome = PdfPageManager.splitIntoEqualSections(appContext, File(path), sectionCount, progress)
+            outcome.extraOutputFiles.forEach { indexFileInRoom(it) }
+            outcome
+        }
+    }
+
+    fun splitDocumentByFileSize(path: String, maxSizeKb: Int) {
+        launchPdfWork("Splitting by max file size (${maxSizeKb} KB)...") { progress ->
+            val outcome = PdfPageManager.splitByMaxFileSize(appContext, File(path), maxSizeKb, progress)
+            outcome.extraOutputFiles.forEach { indexFileInRoom(it) }
+            outcome
+        }
+    }
+
+    fun applyPageOrganization(
+        path: String,
+        order: List<Int>,
+        rotations: Map<Int, Int>,
+        cropPct: Float,
+        insertBlankAfter: Int?
+    ) {
+        launchPdfWork("Saving organized pages...", pushUndo = true) { progress ->
+            PdfPageManager.organizePages(appContext, File(path), order, rotations, cropPct, insertBlankAfter, progress)
+        }
+    }
+
+    fun compressDocument(path: String, preset: CompressionPreset, quality: Int, targetKb: Int?) {
+        launchPdfWork("Compressing PDF...") { progress ->
+            PdfCompressRepairCompareEngine.compressPdf(appContext, File(path), preset, quality, targetKb, onProgress = progress)
+        }
+    }
+
+    fun repairAndValidateDocument(path: String) {
+        viewModelScope.launch {
+            _workspace.update { it.copy(isProcessing = true, processingProgress = 0.4f, processingLabel = "Validating PDF integrity...") }
+            val res = PdfCompressRepairCompareEngine.validateAndRepairPdf(appContext, File(path), attemptRepair = true)
+            res.fold(
+                onSuccess = { report ->
+                    report.repairedFile?.let { indexFileInRoom(it) }
+                    _workspace.update { it.copy(isProcessing = false, lastIntegrityReport = report) }
+                },
+                onFailure = { err ->
+                    _workspace.update { it.copy(isProcessing = false, statusBanner = err.localizedMessage ?: "Validation error.") }
+                }
+            )
+        }
+    }
+
+    fun protectDocument(path: String, userPass: String, ownerPass: String, allowPrint: Boolean, allowCopy: Boolean, allowModify: Boolean, scrubMeta: Boolean) {
+        launchPdfWork("Encrypting PDF (AES-128)...", openResultInWorkspace = false) {
+            PdfSecurityAndFormsEngine.protectPdf(appContext, File(path), userPass, ownerPass, allowPrint, allowCopy, allowModify, scrubMeta)
+        }
+    }
+
+    fun unlockDocument(path: String, password: String) {
+        launchPdfWork("Unlocking encrypted PDF...") {
+            PdfSecurityAndFormsEngine.unlockPdf(appContext, File(path), password)
+        }
+    }
+
+    fun scrubMetadata(path: String) {
+        launchPdfWork("Removing sensitive metadata...") {
+            PdfSecurityAndFormsEngine.scrubMetadataOnly(appContext, File(path))
+        }
+    }
+
+    fun convertPdfToOfficeOrFormat(path: String, target: String) {
+        launchPdfWork("Converting PDF ($target)...", openResultInWorkspace = target == "PDF/A") { progress ->
+            val src = File(path)
+            when (target) {
+                "DOCX" -> ConversionAndImageEngine.pdfToDocx(appContext, src)
+                "XLSX" -> ConversionAndImageEngine.pdfToXlsx(appContext, src)
+                "PPTX" -> ConversionAndImageEngine.pdfToPptx(appContext, src)
+                "PNG" -> ConversionAndImageEngine.pdfToImages(appContext, src, Bitmap.CompressFormat.PNG, 95, progress)
+                "JPG" -> ConversionAndImageEngine.pdfToImages(appContext, src, Bitmap.CompressFormat.JPEG, 88, progress)
+                "PDF/A" -> ConversionAndImageEngine.pdfToPdfA(appContext, src)
+                else -> ProcessingOutcome(false, "Convert PDF", message = "Unsupported conversion target: $target")
+            }
+        }
+    }
+
+    fun convertOfficeFile(file: File) {
+        launchPdfWork("Converting ${file.name} to PDF...") {
+            ConversionAndImageEngine.officeToPdf(appContext, file)
+        }
+    }
+
+    fun convertTextOrHtmlToPdf(title: String, body: String, isHtml: Boolean) {
+        launchPdfWork(if (isHtml) "Converting HTML to PDF..." else "Creating PDF from text...") {
+            ConversionAndImageEngine.textOrHtmlToPdf(appContext, title, body, isHtml)
+        }
+    }
+
+    fun convertImageUrisToPdf(uris: List<Uri>, name: String) {
+        launchPdfWork("Converting ${uris.size} image(s) to PDF...") {
+            val bmps = uris.mapNotNull { ConversionAndImageEngine.decodeUriBitmap(appContext, it).getOrNull() }
+            try {
+                ConversionAndImageEngine.imagesToPdf(appContext, bmps, name)
+            } finally {
+                bmps.forEach { it.recycle() }
+            }
+        }
+    }
+
+    fun saveScannedBitmapsAsPdf(scans: List<Bitmap>, mode: ScanMode, filter: ScanColorFilter, cropFraction: Float, title: String) {
+        launchPdfWork("Assembling ${mode.label} scan PDF...") {
+            OcrAndScanEngine.buildScannedPdf(appContext, scans, mode, filter, cropFraction, title)
+        }
+    }
+
+    fun runOcr(path: String, languageLabel: String, createSearchable: Boolean, extractTextFile: Boolean = false) {
+        viewModelScope.launch {
+            _workspace.update { it.copy(isProcessing = true, processingProgress = 0.1f, processingLabel = "Running on-device ML Kit OCR...") }
+            val result = OcrAndScanEngine.runOcrOnPdf(appContext, File(path), languageLabel, createSearchable, extractTextFile) { p, m ->
+                _workspace.update { it.copy(processingProgress = p, processingLabel = m) }
+            }
+            result.fold(
+                onSuccess = { ocr ->
+                    ocr.searchablePdf?.let { indexFileInRoom(it, ocrProcessed = true) }
+                    historyDao.insertJob(
+                        ProcessingJobEntity(
+                            operationName = "OCR Recognition",
+                            sourceName = File(path).name,
+                            outputPath = ocr.searchablePdf?.absolutePath,
+                            succeeded = true,
+                            summary = "Recognized ${ocr.pages.size} page(s), avg ${(ocr.averageConfidence * 100).toInt()}% confidence." +
+                                (ocr.exportedTextFile?.let { " TXT saved: ${it.name}" } ?: "")
+                        )
+                    )
+                    _workspace.update { it.copy(isProcessing = false, lastOcrResult = ocr) }
+                },
+                onFailure = { err ->
+                    _workspace.update { it.copy(isProcessing = false, statusBanner = err.localizedMessage ?: "OCR failed.") }
+                }
+            )
+        }
+    }
+
+    fun compareTwoDocuments(leftPath: String, rightPath: String) {
+        viewModelScope.launch {
+            _workspace.update { it.copy(isProcessing = true, processingProgress = 0.3f, processingLabel = "Comparing text & visual diffs...") }
+            val result = PdfCompressRepairCompareEngine.comparePdfs(appContext, File(leftPath), File(rightPath), generateReportPdf = true)
+            result.fold(
+                onSuccess = { report ->
+                    report.reportPdf?.let { indexFileInRoom(it) }
+                    _workspace.update { it.copy(isProcessing = false, lastComparison = report) }
+                },
+                onFailure = { err ->
+                    _workspace.update { it.copy(isProcessing = false, statusBanner = err.localizedMessage ?: "Comparison failed.") }
+                }
+            )
+        }
+    }
+
+    fun runBatch(paths: List<String>, operation: BatchOperation, watermarkText: String) {
+        viewModelScope.launch {
+            _workspace.update { it.copy(isProcessing = true, processingProgress = 0.05f, processingLabel = "Starting batch...") }
+            val reports = TemplateAndBatchEngine.runBatchOperation(
+                context = appContext,
+                files = paths.map { File(it) },
+                operation = operation,
+                watermarkText = watermarkText
+            ) { p, msg ->
+                _workspace.update { it.copy(processingProgress = p, processingLabel = msg) }
+            }
+            reports.mapNotNull { it.outputFile }.filter { it.extension.equals("pdf", true) }.forEach { indexFileInRoom(it) }
+            _workspace.update { it.copy(isProcessing = false, lastBatchReports = reports) }
+        }
+    }
+
+    fun createFromTemplate(template: PdfTemplateSpec, heading: String, body: String, fileName: String) {
+        launchPdfWork("Building PDF from template...") {
+            TemplateAndBatchEngine.generateFromTemplate(appContext, template, heading, body, fileName)
+        }
+    }
+
+    fun processImageUtility(uri: Uri, format: String, quality: Int, resizeWidth: Int?, removeBg: Boolean) {
+        launchPdfWork("Processing image ($format)...", openResultInWorkspace = false) {
+            val bmp = ConversionAndImageEngine.decodeUriBitmap(appContext, uri).getOrElse {
+                return@launchPdfWork ProcessingOutcome(false, "Image Tools", message = it.localizedMessage ?: "Could not decode image.")
+            }
+            try {
+                val baseName = PdfEngineCore.queryDisplayName(appContext, uri)?.substringBeforeLast('.') ?: "PaperPilot_Image"
+                ConversionAndImageEngine.processImageTool(appContext, bmp, baseName, format, quality, resizeWidth, null, removeBg)
+            } finally {
+                bmp.recycle()
+            }
+        }
+    }
+
+    // --- MODULE 13: AI WORKSPACE (EXPLICIT CONSENT + FIREBASE AI LOGIC) ---
+
+    fun grantAiConsentForDocument(path: String) {
+        _workspace.update { it.copy(aiConsentApprovedPaths = it.aiConsentApprovedPaths + path) }
+    }
+
+    fun runOfflineDocumentAnalysis(docPath: String, question: String = "") {
+        viewModelScope.launch {
+            _workspace.update { it.copy(isProcessing = true, processingProgress = 0.4f, processingLabel = "Analyzing PDF locally (offline)...") }
+            val result = LocalDocumentAnalyzer.analyzeOffline(appContext, File(docPath), question)
+            result.fold(
+                onSuccess = { report ->
+                    _workspace.update { it.copy(isProcessing = false, localAnalysis = report) }
+                },
+                onFailure = { err ->
+                    _workspace.update { it.copy(isProcessing = false, statusBanner = err.localizedMessage ?: "Local analysis failed.") }
+                }
+            )
+        }
+    }
+
+    fun runAiWorkspaceAction(
+        docPath: String,
+        action: AiWorkspaceAction,
+        question: String = "",
+        targetLanguage: String = "Spanish"
+    ) {
+        if (docPath !in _workspace.value.aiConsentApprovedPaths) {
+            _aiState.value = AiUiState.Error("Explicit user upload consent is required before sending document excerpts to AI Workspace.")
+            return
+        }
+        viewModelScope.launch {
+            _aiState.value = AiUiState.Loading
+            try {
+                val file = File(docPath)
+                val extracted = PdfReaderRenderer.extractAllTextWithPageMarkers(appContext, file).getOrThrow()
+                val full = aiService.streamDocumentAction(
+                    documentName = file.name,
+                    extractedDocumentText = extracted,
+                    action = action,
+                    userQuestion = question,
+                    targetLanguage = targetLanguage
+                ) { partial ->
+                    _aiState.value = AiUiState.Streaming(partial)
+                }
+                if (full.isNotBlank()) {
+                    _aiState.value = AiUiState.Success(full)
+                } else {
+                    _aiState.value = AiUiState.Error("AI returned an empty response.")
+                }
+            } catch (e: TimeoutCancellationException) {
+                Log.e("PaperPilotAI", "AI request timed out", e)
+                _aiState.value = AiUiState.Error("AI request timed out after failover. Please try again.")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e("PaperPilotAI", "AI Workspace error", e)
+                _aiState.value = AiUiState.Error(e.localizedMessage ?: "AI analysis failed.")
+            }
+        }
+    }
+
+    fun saveAiOutputAsPdf(title: String, aiText: String) {
+        convertTextOrHtmlToPdf(title = title.ifBlank { "PaperPilot_AI_Notes" }, body = aiText, isHtml = false)
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        tts?.stop()
+        tts?.shutdown()
+        PdfEngineCore.clearTempFiles(appContext)
+    }
+}
