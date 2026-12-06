@@ -9,12 +9,17 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "Version tag to publish (e.g. v1.0.0). Leave empty for build-only verification."
+        description: "Optional version tag (e.g. v1.0.0). Leave empty to auto-generate v0.1.0-main.<short-sha>."
         required: false
         default: ""
         type: string
       publish_release:
-        description: "Publish GitHub Release (requires a valid v* release_tag)"
+        description: "Publish GitHub Release automatically after builds succeed"
+        required: false
+        default: true
+        type: boolean
+      require_signed_release:
+        description: "Fail build if production Android signing secrets are missing"
         required: false
         default: false
         type: boolean
@@ -34,6 +39,7 @@ jobs:
     outputs:
       version: ${{ steps.meta.outputs.version }}
       release_tag: ${{ steps.meta.outputs.release_tag }}
+      is_prerelease: ${{ steps.meta.outputs.is_prerelease }}
       signing_mode: ${{ steps.signing.outputs.signing_mode }}
       apk_name: ${{ steps.package.outputs.apk_name }}
       aab_name: ${{ steps.package.outputs.aab_name }}
@@ -42,21 +48,45 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Resolve Release Version & Tag
+      - name: Resolve Release Version, Tag & Channel
         id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_FULL: ${{ github.ref }}
+          REF_NAME: ${{ github.ref_name }}
+          COMMIT_SHA: ${{ github.sha }}
+          INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
-          if [[ "${{ github.event_name }}" == "push" && "${{ github.ref }}" == refs/tags/v* ]]; then
-            TAG="${GITHUB_REF_NAME}"
-          elif [[ "${{ github.event_name }}" == "workflow_dispatch" && -n "${{ inputs.release_tag }}" ]]; then
-            TAG="${{ inputs.release_tag }}"
+          SHORT_SHA="${COMMIT_SHA:0:7}"
+          if [[ "$EVENT_NAME" == "push" && "$REF_FULL" == refs/tags/v* ]]; then
+            TAG="$REF_NAME"
+            if [[ "$TAG" == *-* ]]; then
+              IS_PRERELEASE="true"
+            else
+              IS_PRERELEASE="false"
+            fi
+          elif [[ "$EVENT_NAME" == "workflow_dispatch" && -n "$INPUT_RELEASE_TAG" ]]; then
+            TAG="$INPUT_RELEASE_TAG"
+            if [[ "$TAG" == *-* ]]; then
+              IS_PRERELEASE="true"
+            else
+              IS_PRERELEASE="false"
+            fi
           else
-            SHORT_SHA=$(git rev-parse --short HEAD)
-            TAG="v1.0.0-main.${SHORT_SHA}"
+            TAG="v0.1.0-main.${SHORT_SHA}"
+            IS_PRERELEASE="true"
           fi
+
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+            echo "ERROR: Invalid semantic release tag '$TAG'. Expected format like v1.0.0 or v0.1.0-main.abc1234."
+            exit 1
+          fi
+
           VERSION="${TAG#v}"
           echo "release_tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "Resolved tag=$TAG version=$VERSION"
+          echo "is_prerelease=$IS_PRERELEASE" >> "$GITHUB_OUTPUT"
+          echo "Resolved release_tag=$TAG version=$VERSION prerelease=$IS_PRERELEASE"
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4
@@ -73,33 +103,58 @@ jobs:
             "$SDKMANAGER" "platforms;android-36" "platforms;android-36.1" "build-tools;36.0.0" || true
           fi
 
-      - name: Setup Gradle
+      - name: Setup Gradle (with dependency caching)
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Prepare Environment & Signing Keystore
+      - name: Prepare Environment & Android Signing Configuration
         id: signing
         env:
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          REQUIRE_SIGNED: ${{ inputs.require_signed_release }}
         run: |
           sed -i 's/\r$//' gradlew
           chmod +x gradlew
           if [ ! -f .env ] && [ -f .env.example ]; then
             cp .env.example .env
           fi
-          if [ -n "$RELEASE_KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
+
+          HAS_KS=0; [ -n "$RELEASE_KEYSTORE_BASE64" ] && HAS_KS=1
+          HAS_SP=0; [ -n "$STORE_PASSWORD" ] && HAS_SP=1
+          HAS_KP=0; [ -n "$KEY_PASSWORD" ] && HAS_KP=1
+          TOTAL_SET=$((HAS_KS + HAS_SP + HAS_KP))
+
+          if [ "$TOTAL_SET" -eq 3 ]; then
             echo "$RELEASE_KEYSTORE_BASE64" | base64 -d > my-upload-key.jks
+            ALIAS_TO_USE="${KEY_ALIAS:-upload}"
+            if [ "$ALIAS_TO_USE" != "upload" ]; then
+              keytool -changealias -noprompt \
+                -keystore my-upload-key.jks \
+                -alias "$ALIAS_TO_USE" \
+                -destalias upload \
+                -storepass "$STORE_PASSWORD" \
+                -keypass "$KEY_PASSWORD" >/dev/null 2>&1
+            fi
+            if ! keytool -list -keystore my-upload-key.jks -alias upload -storepass "$STORE_PASSWORD" >/dev/null 2>&1; then
+              echo "ERROR: Decoded Android release keystore failed validation for alias 'upload' (or configured KEY_ALIAS)."
+              rm -f my-upload-key.jks
+              exit 1
+            fi
             echo "signing_mode=release-signed" >> "$GITHUB_OUTPUT"
-            echo "Android production release signing configured."
+            echo "Android production release signing verified."
+          elif [ "$TOTAL_SET" -gt 0 ] || [ "$REQUIRE_SIGNED" = "true" ]; then
+            echo "ERROR: Signed production Android build requested (or partial secrets provided), but RELEASE_KEYSTORE_BASE64, STORE_PASSWORD, and KEY_PASSWORD are not all configured."
+            exit 1
           else
-            echo "signing_mode=debug-fallback" >> "$GITHUB_OUTPUT"
-            echo "::warning::RELEASE_KEYSTORE_BASE64 / STORE_PASSWORD / KEY_PASSWORD secrets are not all configured. Building debug-signed APK & AAB fallback. Configure those secrets in GitHub Settings -> Secrets and variables -> Actions for Play Store release signing."
+            echo "signing_mode=debug-signed" >> "$GITHUB_OUTPUT"
+            echo "::warning::Android production signing secrets (RELEASE_KEYSTORE_BASE64, STORE_PASSWORD, KEY_PASSWORD) are not configured. Building clearly labeled debug-signed APK & AAB."
             if [ -f debug.keystore.base64 ] && [ ! -f debug.keystore ]; then
               base64 -d debug.keystore.base64 > debug.keystore
             fi
             if [ ! -f debug.keystore ]; then
-              keytool -genkeypair -v \
+              keytool -genkeypair -noprompt \
                 -keystore debug.keystore \
                 -storepass android \
                 -alias androiddebugkey \
@@ -130,7 +185,7 @@ jobs:
             --stacktrace \
             -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
 
-      - name: Build Debug-Signed Fallback APK & AAB
+      - name: Build Debug-Signed APK & AAB (when production keystore secrets are unavailable)
         if: steps.signing.outputs.signing_mode != 'release-signed'
         run: |
           ./gradlew :app:assembleDebug :app:bundleDebug \
@@ -162,12 +217,24 @@ jobs:
 
           test -s "$APK_SRC" || { echo "ERROR: Missing or empty APK at $APK_SRC"; exit 1; }
           test -s "$AAB_SRC" || { echo "ERROR: Missing or empty AAB at $AAB_SRC"; exit 1; }
+          unzip -tq "$APK_SRC" || { echo "ERROR: APK archive integrity check failed."; exit 1; }
+          unzip -tq "$AAB_SRC" || { echo "ERROR: AAB archive integrity check failed."; exit 1; }
 
           cp "$APK_SRC" "release-assets/android/${APK_NAME}"
           cp "$AAB_SRC" "release-assets/android/${AAB_NAME}"
 
           (cd release-assets/android && sha256sum "${APK_NAME}" "${AAB_NAME}" > SHA256SUMS-android.txt)
           cat release-assets/android/SHA256SUMS-android.txt
+
+          APK_SIZE=$(du -h "release-assets/android/${APK_NAME}" | cut -f1)
+          AAB_SIZE=$(du -h "release-assets/android/${AAB_NAME}" | cut -f1)
+          {
+            echo "## Android Build Summary (${{ steps.meta.outputs.release_tag }})"
+            echo "- **Signing:** \`${{ steps.signing.outputs.signing_mode }}\`"
+            echo "- **APK:** \`${APK_NAME}\` (${APK_SIZE})"
+            echo "- **AAB:** \`${AAB_NAME}\` (${AAB_SIZE})"
+            echo "- **Unit & Robolectric Tests:** PASSED"
+          } >> "$GITHUB_STEP_SUMMARY"
 
           echo "apk_name=${APK_NAME}" >> "$GITHUB_OUTPUT"
           echo "aab_name=${AAB_NAME}" >> "$GITHUB_OUTPUT"
@@ -177,9 +244,10 @@ jobs:
         with:
           name: PaperPilot-Android-Release-Assets
           path: release-assets/android/
+          retention-days: 30
           if-no-files-found: error
 
-      - name: Upload Android Unit Test Reports
+      - name: Upload Android Unit Test Reports (CI Diagnostics Only — Excluded from Releases)
         if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -187,6 +255,7 @@ jobs:
           path: |
             app/build/reports/tests/testDebugUnitTest/
             app/build/test-results/testDebugUnitTest/
+          retention-days: 14
           if-no-files-found: ignore
 
   windows-build:
@@ -195,6 +264,7 @@ jobs:
     timeout-minutes: 30
     outputs:
       version: ${{ steps.meta.outputs.version }}
+      release_tag: ${{ steps.meta.outputs.release_tag }}
       setup_exe_name: ${{ steps.installer.outputs.setup_exe_name }}
       msix_name: ${{ steps.msix.outputs.msix_name }}
       portable_zip_name: ${{ steps.portable.outputs.portable_zip_name }}
@@ -206,16 +276,27 @@ jobs:
 
       - name: Resolve Windows SemVer & 4-Part MSIX Version
         id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_FULL: ${{ github.ref }}
+          REF_NAME: ${{ github.ref_name }}
+          COMMIT_SHA: ${{ github.sha }}
+          INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
         shell: pwsh
         run: |
-          if ("${{ github.event_name }}" -eq "push" -and "${{ github.ref }}" -like "refs/tags/v*") {
-            $tag = $env:GITHUB_REF_NAME
-          } elseif ("${{ github.event_name }}" -eq "workflow_dispatch" -and -not [string]::IsNullOrWhiteSpace("${{ inputs.release_tag }}")) {
-            $tag = "${{ inputs.release_tag }}"
+          $shortSha = $env:COMMIT_SHA.Substring(0, 7)
+          if ($env:EVENT_NAME -eq "push" -and $env:REF_FULL -like "refs/tags/v*") {
+            $tag = $env:REF_NAME
+          } elseif ($env:EVENT_NAME -eq "workflow_dispatch" -and -not [string]::IsNullOrWhiteSpace($env:INPUT_RELEASE_TAG)) {
+            $tag = $env:INPUT_RELEASE_TAG
           } else {
-            $shortSha = (git rev-parse --short HEAD).Trim()
-            $tag = "v1.0.0-main.$shortSha"
+            $tag = "v0.1.0-main.$shortSha"
           }
+
+          if ($tag -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$') {
+            throw "Invalid semantic release tag '$tag'."
+          }
+
           $version = $tag.TrimStart('v')
           if ($version -match '^(\d+)\.(\d+)\.(\d+)') {
             $msixVersion = "$($Matches[1]).$($Matches[2]).$($Matches[3]).0"
@@ -224,15 +305,24 @@ jobs:
             $msixVersion = "1.0.0.0"
             $assemblyVersion = "1.0.0"
           }
+
+          echo "release_tag=$tag" >> $env:GITHUB_OUTPUT
           echo "version=$version" >> $env:GITHUB_OUTPUT
           echo "assembly_version=$assemblyVersion" >> $env:GITHUB_OUTPUT
           echo "msix_version=$msixVersion" >> $env:GITHUB_OUTPUT
-          Write-Host "Resolved Windows version=$version assembly=$assemblyVersion msix=$msixVersion"
+          Write-Host "Resolved Windows tag=$tag version=$version assembly=$assemblyVersion msix=$msixVersion"
 
       - name: Setup .NET 8 SDK
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "8.0.x"
+
+      - name: Cache NuGet Packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-win-${{ hashFiles('windows/PaperPilot.Windows/PaperPilot.Windows.csproj') }}
+          restore-keys: nuget-win-
 
       - name: Restore & Publish Self-Contained Windows App (win-x64)
         working-directory: windows/PaperPilot.Windows
@@ -380,7 +470,7 @@ jobs:
               if ($LASTEXITCODE -ne 0) { throw "SignTool failed signing Setup EXE." }
               echo "windows_signed=true" >> $env:GITHUB_OUTPUT
             } else {
-              Write-Host "::warning::WINDOWS_CERT_PFX_BASE64 / WINDOWS_CERT_PASSWORD secrets not configured. Generated unsigned MSIX (suitable for Microsoft Store submission or local signing)."
+              Write-Host "::warning::WINDOWS_CERT_PFX_BASE64 / WINDOWS_CERT_PASSWORD secrets not configured. Generated unsigned Setup EXE & MSIX."
               echo "windows_signed=false" >> $env:GITHUB_OUTPUT
             }
 
@@ -389,7 +479,7 @@ jobs:
             Remove-Item -Force -ErrorAction SilentlyContinue $pfxPath
           }
 
-      - name: Generate Windows SHA-256 Checksums
+      - name: Generate Windows SHA-256 Checksums & Summary
         shell: pwsh
         run: |
           $dir = Resolve-Path "release-assets/windows"
@@ -401,21 +491,32 @@ jobs:
           Set-Content -Path (Join-Path $dir "SHA256SUMS-windows.txt") -Value $lines -Encoding ASCII
           Get-Content (Join-Path $dir "SHA256SUMS-windows.txt")
 
+          $summary = @(
+            "## Windows Build Summary (${{ steps.meta.outputs.release_tag }})"
+            "- **Code-Signed:** ``${{ steps.msix.outputs.windows_signed }}``"
+          )
+          foreach ($f in $files) {
+            $mb = [Math]::Round($f.Length / 1MB, 2)
+            $summary += "- **$($f.Name)** ($mb MB)"
+          }
+          $summary | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding UTF8
+
       - name: Upload Windows Release Assets Artifact
         uses: actions/upload-artifact@v4
         with:
           name: PaperPilot-Windows-Release-Assets
           path: release-assets/windows/
+          retention-days: 30
           if-no-files-found: error
 
   publish-release:
-    name: Publish Versioned GitHub Release
+    name: Publish GitHub Release
     runs-on: ubuntu-latest
     needs: [android-build, windows-build]
     if: >-
       success() && (
-        (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
-        (github.event_name == 'workflow_dispatch' && inputs.publish_release == true && startsWith(inputs.release_tag, 'v'))
+        (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))) ||
+        (github.event_name == 'workflow_dispatch' && inputs.publish_release == true)
       )
     permissions:
       contents: write
@@ -433,37 +534,71 @@ jobs:
           name: PaperPilot-Windows-Release-Assets
           path: release-assets/windows
 
-      - name: Verify All Release Outputs & Prevent Duplicate Release
+      - name: Verify All Release Outputs, File Types & Prevent Duplicate Release
         id: verify
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ needs.android-build.outputs.release_tag }}
+          WIN_TAG: ${{ needs.windows-build.outputs.release_tag }}
           APK_NAME: ${{ needs.android-build.outputs.apk_name }}
           AAB_NAME: ${{ needs.android-build.outputs.aab_name }}
           SETUP_EXE: ${{ needs.windows-build.outputs.setup_exe_name }}
           MSIX_NAME: ${{ needs.windows-build.outputs.msix_name }}
           PORTABLE_ZIP: ${{ needs.windows-build.outputs.portable_zip_name }}
         run: |
+          if [ "$RELEASE_TAG" != "$WIN_TAG" ]; then
+            echo "ERROR: Android tag ($RELEASE_TAG) and Windows tag ($WIN_TAG) do not match."
+            exit 1
+          fi
+
           if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
-            echo "ERROR: Release tag '$RELEASE_TAG' must follow semantic version format (e.g. v1.0.0)."
+            echo "ERROR: Release tag '$RELEASE_TAG' must follow semantic version format (e.g. v1.0.0 or v0.1.0-main.abc1234)."
             exit 1
           fi
 
           if gh release view "$RELEASE_TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
-            echo "ERROR: GitHub Release '$RELEASE_TAG' already exists. Aborting to prevent duplicate releases."
+            echo "ERROR: GitHub Release '$RELEASE_TAG' already exists. Aborting to prevent overwriting or duplicating an existing release."
             exit 1
           fi
 
           mkdir -p release-bundle
-          for f in \
-            "release-assets/android/${APK_NAME}" \
-            "release-assets/android/${AAB_NAME}" \
-            "release-assets/windows/${SETUP_EXE}" \
-            "release-assets/windows/${MSIX_NAME}" \
-            "release-assets/windows/${PORTABLE_ZIP}"; do
+
+          APK_FILE="release-assets/android/${APK_NAME}"
+          AAB_FILE="release-assets/android/${AAB_NAME}"
+          EXE_FILE="release-assets/windows/${SETUP_EXE}"
+          MSIX_FILE="release-assets/windows/${MSIX_NAME}"
+          ZIP_FILE="release-assets/windows/${PORTABLE_ZIP}"
+
+          for f in "$APK_FILE" "$AAB_FILE" "$EXE_FILE" "$MSIX_FILE" "$ZIP_FILE"; do
             test -s "$f" || { echo "ERROR: Required release asset missing or empty: $f"; exit 1; }
-            cp "$f" release-bundle/
+            BYTES=$(stat -c%s "$f")
+            if [ "$BYTES" -lt 1048576 ]; then
+              echo "ERROR: Asset $f is unexpectedly small ($BYTES bytes)."
+              exit 1
+            fi
           done
+
+          # Validate binary & archive integrity
+          unzip -tq "$APK_FILE"
+          unzip -tq "$AAB_FILE"
+          unzip -tq "$MSIX_FILE"
+          unzip -l "$MSIX_FILE" | grep -q "AppxManifest.xml" || { echo "ERROR: MSIX missing AppxManifest.xml"; exit 1; }
+          unzip -tq "$ZIP_FILE"
+          unzip -l "$ZIP_FILE" | grep -q "PaperPilot.exe" || { echo "ERROR: Portable ZIP missing PaperPilot.exe"; exit 1; }
+
+          MAGIC=$(head -c 2 "$EXE_FILE")
+          if [ "$MAGIC" != "MZ" ]; then
+            echo "ERROR: Windows Setup EXE does not have a valid PE/MZ executable header."
+            exit 1
+          fi
+
+          cp "$APK_FILE" "$AAB_FILE" "$EXE_FILE" "$MSIX_FILE" "$ZIP_FILE" release-bundle/
+
+          # Ensure no test reports accidentally entered the release bundle
+          if find release-bundle -type f \( -name '*.xml' -o -name '*.html' \) | grep -q .; then
+            echo "ERROR: Test/diagnostic report files detected in release-bundle."
+            exit 1
+          fi
 
           (cd release-bundle && sha256sum * > SHA256SUMS.txt)
           ls -lh release-bundle/
@@ -472,6 +607,7 @@ jobs:
       - name: Compose Release Notes
         env:
           RELEASE_TAG: ${{ needs.android-build.outputs.release_tag }}
+          IS_PRERELEASE: ${{ needs.android-build.outputs.is_prerelease }}
           ANDROID_SIGNING: ${{ needs.android-build.outputs.signing_mode }}
           WINDOWS_SIGNED: ${{ needs.windows-build.outputs.windows_signed }}
           APK_NAME: ${{ needs.android-build.outputs.apk_name }}
@@ -479,26 +615,37 @@ jobs:
           SETUP_EXE: ${{ needs.windows-build.outputs.setup_exe_name }}
           MSIX_NAME: ${{ needs.windows-build.outputs.msix_name }}
           PORTABLE_ZIP: ${{ needs.windows-build.outputs.portable_zip_name }}
+          COMMIT_SHA: ${{ github.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
+          CHANNEL="Production Release"
+          if [ "$IS_PRERELEASE" = "true" ]; then
+            CHANNEL="Automated Main Branch Prerelease"
+          fi
           {
             echo "## PaperPilot ${RELEASE_TAG}"
             echo ""
             echo "**One Workspace. Every PDF Tool.**"
             echo ""
-            echo "### Verified Release Downloads"
-            echo "- **Android APK:** \`${APK_NAME}\` (Signing: \`${ANDROID_SIGNING}\`)"
-            echo "- **Android App Bundle (AAB):** \`${AAB_NAME}\`"
-            echo "- **Windows x64 Installer (EXE):** \`${SETUP_EXE}\`"
-            echo "- **Windows x64 MSIX Package:** \`${MSIX_NAME}\` (Code-Signed: \`${WINDOWS_SIGNED}\`)"
-            echo "- **Windows x64 Portable Archive:** \`${PORTABLE_ZIP}\`"
-            echo "- **Checksums:** \`SHA256SUMS.txt\`"
+            echo "- **Release Channel:** ${CHANNEL}"
+            echo "- **Commit:** \`${COMMIT_SHA}\`"
+            echo "- **Workflow Run:** [View Build & Test Logs](${RUN_URL})"
+            echo ""
+            echo "### Verified Application Packages"
+            echo "| Platform | Package | Signing Status | Size |"
+            echo "| --- | --- | --- | --- |"
+            echo "| Android (APK) | \`${APK_NAME}\` | \`${ANDROID_SIGNING}\` | $(du -h "release-bundle/${APK_NAME}" | cut -f1) |"
+            echo "| Android (AAB) | \`${AAB_NAME}\` | \`${ANDROID_SIGNING}\` | $(du -h "release-bundle/${AAB_NAME}" | cut -f1) |"
+            echo "| Windows x64 (Installer EXE) | \`${SETUP_EXE}\` | Signed: \`${WINDOWS_SIGNED}\` | $(du -h "release-bundle/${SETUP_EXE}" | cut -f1) |"
+            echo "| Windows x64 (MSIX Package) | \`${MSIX_NAME}\` | Signed: \`${WINDOWS_SIGNED}\` | $(du -h "release-bundle/${MSIX_NAME}" | cut -f1) |"
+            echo "| Windows x64 (Portable ZIP) | \`${PORTABLE_ZIP}\` | Self-Contained | $(du -h "release-bundle/${PORTABLE_ZIP}" | cut -f1) |"
             echo ""
             if [ "$ANDROID_SIGNING" != "release-signed" ]; then
-              echo "> **Android Signing Notice:** Built with debug signing because \`RELEASE_KEYSTORE_BASE64\`, \`STORE_PASSWORD\`, and \`KEY_PASSWORD\` repository secrets are not configured yet."
+              echo "> **Android Signing Notice:** These Android packages are **debug-signed** (not Play Store production-signed) because \`RELEASE_KEYSTORE_BASE64\`, \`STORE_PASSWORD\`, and \`KEY_PASSWORD\` repository secrets are not configured."
               echo ""
             fi
             if [ "$WINDOWS_SIGNED" != "true" ]; then
-              echo "> **Windows Signing Notice:** The Windows MSIX and Setup EXE are unsigned because \`WINDOWS_CERT_PFX_BASE64\` and \`WINDOWS_CERT_PASSWORD\` repository secrets are not configured yet."
+              echo "> **Windows Signing Notice:** The Windows Setup EXE and MSIX package are **unsigned** because \`WINDOWS_CERT_PFX_BASE64\` and \`WINDOWS_CERT_PASSWORD\` repository secrets are not configured."
               echo ""
             fi
             echo "### SHA-256 Checksums"
@@ -507,12 +654,14 @@ jobs:
             echo '```'
           } > release-notes.md
 
-      - name: Create GitHub Release & Upload Assets
+      - name: Create GitHub Release & Attach Verified Packages
+        id: gh_release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ needs.android-build.outputs.release_tag }}
           target_commitish: ${{ github.sha }}
           name: PaperPilot ${{ needs.android-build.outputs.release_tag }}
+          prerelease: ${{ needs.android-build.outputs.is_prerelease == 'true' }}
           body_path: release-notes.md
           generate_release_notes: true
           fail_on_unmatched_files: true
@@ -523,3 +672,23 @@ jobs:
             release-bundle/${{ needs.windows-build.outputs.msix_name }}
             release-bundle/${{ needs.windows-build.outputs.portable_zip_name }}
             release-bundle/SHA256SUMS.txt
+
+      - name: Verify Published GitHub Release & Write Summary
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.android-build.outputs.release_tag }}
+          RELEASE_URL: ${{ steps.gh_release.outputs.url }}
+        run: |
+          ASSET_COUNT=$(gh release view "$RELEASE_TAG" --repo "${{ github.repository }}" --json assets --jq '.assets | length')
+          echo "Verified published GitHub Release $RELEASE_TAG with $ASSET_COUNT attached assets."
+          if [ "$ASSET_COUNT" -lt 6 ]; then
+            echo "ERROR: Expected 6 release assets (APK, AAB, Setup EXE, MSIX, Portable ZIP, SHA256SUMS.txt), found $ASSET_COUNT."
+            exit 1
+          fi
+          {
+            echo "## GitHub Release Published"
+            echo "- **Tag:** \`${RELEASE_TAG}\`"
+            echo "- **Prerelease:** \`${{ needs.android-build.outputs.is_prerelease }}\`"
+            echo "- **Verified Assets Attached:** ${ASSET_COUNT}"
+            echo "- **Release URL:** ${RELEASE_URL}"
+          } >> "$GITHUB_STEP_SUMMARY"

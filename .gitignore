@@ -16,4 +16,11 @@
 local.properties
 .env
 debug.keystore
+*.jks
+*.keystore
+*.pfx
+*.p12
+/artifacts
+/release-assets
+/release-bundle
 *-debug.log

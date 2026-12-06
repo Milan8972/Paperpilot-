@@ -1,8 +1,9 @@
-name: PaperPilot Auto-Debug & CI (APK, AAB, EXE)
+name: PaperPilot PR & Branch CI (Debug APK, AAB, Lint, EXE)
 
 on:
   push:
-    branches: ["**"]
+    branches-ignore:
+      - main
   pull_request:
   workflow_dispatch:
 
@@ -15,7 +16,7 @@ concurrency:
 
 jobs:
   android-auto-debug:
-    name: Android Auto-Debug (APK, AAB, Tests & Lint)
+    name: Android Debug CI (APK, AAB, Tests & Lint)
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
@@ -40,7 +41,7 @@ jobs:
             echo "sdkmanager not found at $SDKMANAGER; relying on AGP auto-download"
           fi
 
-      - name: Setup Gradle
+      - name: Setup Gradle (with dependency caching)
         uses: gradle/actions/setup-gradle@v4
 
       - name: Prepare Android Debug Environment (gradlew, keystore, .env)
@@ -52,7 +53,7 @@ jobs:
             echo "Decoded debug.keystore from debug.keystore.base64"
           fi
           if [ ! -f debug.keystore ]; then
-            keytool -genkeypair -v \
+            keytool -genkeypair -noprompt \
               -keystore debug.keystore \
               -storepass android \
               -alias androiddebugkey \
@@ -99,22 +100,24 @@ jobs:
       - name: Write GitHub Debug Summary
         if: always()
         run: |
-          echo "## PaperPilot Android Auto-Debug Summary" >> "$GITHUB_STEP_SUMMARY"
-          echo "" >> "$GITHUB_STEP_SUMMARY"
-          echo "| Check | Status |" >> "$GITHUB_STEP_SUMMARY"
-          echo "| --- | --- |" >> "$GITHUB_STEP_SUMMARY"
-          echo "| Debug APK & AAB Build | \`${{ steps.android_build.outcome }}\` |" >> "$GITHUB_STEP_SUMMARY"
-          echo "| Unit & Robolectric Tests | \`${{ steps.unit_tests.outcome }}\` |" >> "$GITHUB_STEP_SUMMARY"
-          echo "| Android Lint Diagnostics | \`${{ steps.android_lint.outcome }}\` |" >> "$GITHUB_STEP_SUMMARY"
-          echo "" >> "$GITHUB_STEP_SUMMARY"
-          if [ -f app/build/outputs/apk/debug/app-debug.apk ]; then
-            APK_SIZE=$(du -h app/build/outputs/apk/debug/app-debug.apk | cut -f1)
-            echo "- **Debug APK**: \`app-debug.apk\` ($APK_SIZE)" >> "$GITHUB_STEP_SUMMARY"
-          fi
-          if [ -f app/build/outputs/bundle/debug/app-debug.aab ]; then
-            AAB_SIZE=$(du -h app/build/outputs/bundle/debug/app-debug.aab | cut -f1)
-            echo "- **Debug AAB**: \`app-debug.aab\` ($AAB_SIZE)" >> "$GITHUB_STEP_SUMMARY"
-          fi
+          {
+            echo "## PaperPilot Android Debug CI Summary"
+            echo ""
+            echo "| Check | Status |"
+            echo "| --- | --- |"
+            echo "| Debug APK & AAB Build | \`${{ steps.android_build.outcome }}\` |"
+            echo "| Unit & Robolectric Tests | \`${{ steps.unit_tests.outcome }}\` |"
+            echo "| Android Lint Diagnostics | \`${{ steps.android_lint.outcome }}\` |"
+            echo ""
+            if [ -f app/build/outputs/apk/debug/app-debug.apk ]; then
+              APK_SIZE=$(du -h app/build/outputs/apk/debug/app-debug.apk | cut -f1)
+              echo "- **Debug APK**: \`app-debug.apk\` ($APK_SIZE)"
+            fi
+            if [ -f app/build/outputs/bundle/debug/app-debug.aab ]; then
+              AAB_SIZE=$(du -h app/build/outputs/bundle/debug/app-debug.aab | cut -f1)
+              echo "- **Debug AAB**: \`app-debug.aab\` ($AAB_SIZE)"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload Debug APK
         if: steps.android_build.outcome == 'success'
@@ -122,6 +125,7 @@ jobs:
         with:
           name: PaperPilot-Android-Debug-APK
           path: app/build/outputs/apk/debug/*.apk
+          retention-days: 14
           if-no-files-found: error
 
       - name: Upload Debug AAB
@@ -130,6 +134,7 @@ jobs:
         with:
           name: PaperPilot-Android-Debug-AAB
           path: app/build/outputs/bundle/debug/*.aab
+          retention-days: 14
           if-no-files-found: error
 
       - name: Upload Unit Test & Lint Debug Reports
@@ -142,10 +147,11 @@ jobs:
             app/build/test-results/testDebugUnitTest/
             app/build/reports/lint-results-debug.html
             app/build/reports/lint-results-debug.xml
+          retention-days: 14
           if-no-files-found: ignore
 
   windows-auto-debug:
-    name: Windows Desktop Auto-Debug (.exe)
+    name: Windows Desktop Debug CI (.exe)
     runs-on: windows-latest
     timeout-minutes: 25
 
@@ -165,6 +171,14 @@ jobs:
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "8.0.x"
+
+      - name: Cache NuGet Packages
+        if: steps.check_win.outputs.exists == 'True'
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-win-${{ hashFiles('windows/PaperPilot.Windows/PaperPilot.Windows.csproj') }}
+          restore-keys: nuget-win-
 
       - name: Restore & Publish Windows Debug EXE (win-x64)
         if: steps.check_win.outputs.exists == 'True'
@@ -192,4 +206,5 @@ jobs:
         with:
           name: PaperPilot-Windows-Debug-EXE
           path: artifacts/windows-debug-x64/
+          retention-days: 14
           if-no-files-found: error
