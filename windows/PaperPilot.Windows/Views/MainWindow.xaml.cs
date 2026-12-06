@@ -15,8 +15,8 @@ public sealed partial class MainWindow : Window
 
     public MainWindow()
     {
-        InitializeComponent();
         ViewModel = new MainWorkspaceViewModel(new LocalWindowsPdfEngineService());
+        InitializeComponent();
         ViewModel.PropertyChanged += (_, _) => UpdateInspectorUi();
     }
 
@@ -70,6 +70,14 @@ public sealed partial class MainWindow : Window
         if (sender is Button btn && btn.Tag is string tag)
         {
             StatusText.Text = $"Active ribbon section: {tag} (Local offline engine ready)";
+        }
+    }
+
+    private void TabsList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (sender is ListView lv && lv.SelectedItem is Models.OpenDocumentTab tab)
+        {
+            ViewModel.ActiveTab = tab;
         }
     }
 

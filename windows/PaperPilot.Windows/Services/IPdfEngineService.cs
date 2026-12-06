@@ -42,7 +42,7 @@ public sealed class LocalWindowsPdfEngineService : IPdfEngineService
             ct.ThrowIfCancellationRequested();
             ValidateInput(filePath);
             var info = new FileInfo(filePath);
-            using var doc = PdfDocument.Open(filePath);
+            using var doc = UglyToad.PdfPig.PdfDocument.Open(filePath);
             var preview = doc.NumberOfPages > 0 ? doc.GetPage(1).Text : string.Empty;
             if (preview.Length > 4000) preview = preview[..4000];
             return new OpenDocumentTab(

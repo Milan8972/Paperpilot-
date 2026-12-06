@@ -109,7 +109,7 @@
                     <RowDefinition Height="*" />
                 </Grid.RowDefinitions>
 
-                <ListView Grid.Row="0" ItemsSource="{x:Bind ViewModel.OpenTabs}" SelectedItem="{x:Bind ViewModel.ActiveTab, Mode=TwoWay}">
+                <ListView Grid.Row="0" ItemsSource="{x:Bind ViewModel.OpenTabs}" SelectedItem="{x:Bind ViewModel.ActiveTab, Mode=OneWay}" SelectionChanged="TabsList_SelectionChanged">
                     <ListView.ItemsPanel>
                         <ItemsPanelTemplate>
                             <ItemsStackPanel Orientation="Horizontal" />
