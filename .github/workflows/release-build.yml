@@ -1,0 +1,111 @@
+name: PaperPilot Signed Release Build (APK, AAB, EXE)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+jobs:
+  android-release:
+    name: Android Signed Release (APK & AAB)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Prepare Keystore & Environment
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+        run: |
+          chmod +x gradlew
+          if [ ! -f .env ] && [ -f .env.example ]; then
+            cp .env.example .env
+          fi
+          if [ -n "$RELEASE_KEYSTORE_BASE64" ]; then
+            echo "$RELEASE_KEYSTORE_BASE64" | base64 -d > my-upload-key.jks
+            echo "HAS_RELEASE_KEYSTORE=true" >> $GITHUB_ENV
+          else
+            echo "HAS_RELEASE_KEYSTORE=false" >> $GITHUB_ENV
+            echo "::warning::RELEASE_KEYSTORE_BASE64 secret not set. Add RELEASE_KEYSTORE_BASE64, STORE_PASSWORD, and KEY_PASSWORD in GitHub Settings -> Secrets and variables -> Actions to build signed release binaries."
+            if [ -f debug.keystore.base64 ]; then
+              base64 -d debug.keystore.base64 > debug.keystore
+            fi
+          fi
+
+      - name: Build Signed Release APK & AAB
+        if: env.HAS_RELEASE_KEYSTORE == 'true'
+        env:
+          KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: ./gradlew :app:assembleRelease :app:bundleRelease --stacktrace
+
+      - name: Build Debug Fallback APK & AAB (when release secrets are not configured)
+        if: env.HAS_RELEASE_KEYSTORE != 'true'
+        run: ./gradlew :app:assembleDebug :app:bundleDebug --stacktrace
+
+      - name: Upload Release APK
+        if: env.HAS_RELEASE_KEYSTORE == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: PaperPilot-Android-Release-APK
+          path: app/build/outputs/apk/release/*.apk
+
+      - name: Upload Release AAB
+        if: env.HAS_RELEASE_KEYSTORE == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: PaperPilot-Android-Release-AAB
+          path: app/build/outputs/bundle/release/*.aab
+
+      - name: Upload Debug Fallback APK & AAB
+        if: env.HAS_RELEASE_KEYSTORE != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: PaperPilot-Android-Debug-Fallback
+          path: |
+            app/build/outputs/apk/debug/*.apk
+            app/build/outputs/bundle/debug/*.aab
+
+  windows-release:
+    name: Windows Release EXE (win-x64)
+    runs-on: windows-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Publish Self-Contained Windows EXE (win-x64)
+        shell: pwsh
+        run: |
+          dotnet publish windows/PaperPilot.Windows/PaperPilot.Windows.csproj `
+            -c Release `
+            -r win-x64 `
+            --self-contained true `
+            -p:WindowsPackageType=None `
+            -p:Platform=x64 `
+            -o artifacts/windows-release-x64
+
+      - name: Upload Windows Release EXE
+        uses: actions/upload-artifact@v4
+        with:
+          name: PaperPilot-Windows-Release-EXE
+          path: artifacts/windows-release-x64/
