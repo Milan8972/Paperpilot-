@@ -72,6 +72,7 @@ import com.example.paperpilot.ui.screens.PaperPilotSplashScreen
 import com.example.paperpilot.ui.screens.PdfWorkspaceScreen
 import com.example.paperpilot.ui.screens.ScannerScreen
 import com.example.paperpilot.ui.screens.ToolsWorkflowScreen
+import com.example.paperpilot.ui.screens.bulksign.BulkSignatureStudioScreen
 import com.example.paperpilot.ui.viewmodel.PaperPilotViewModel
 import com.example.ui.theme.PaperPilotTheme
 import com.example.ui.theme.ThemeMode
@@ -83,6 +84,7 @@ private const val ROUTE_SCANNER = "scanner"
 private const val ROUTE_AI = "ai"
 private const val ROUTE_SETTINGS = "settings"
 private const val ROUTE_WORKSPACE = "workspace"
+private const val ROUTE_BULK_SIGN = "bulk_sign"
 private const val ROUTE_TOOL_DETAIL = "tool/{toolName}"
 
 private data class TopNavDestination(
@@ -238,6 +240,7 @@ private fun PaperPilotRootApp(
             PdfToolId.SCAN_TO_PDF -> navigateTopLevel(ROUTE_SCANNER)
             PdfToolId.AI_ASSISTANT -> navigateTopLevel(ROUTE_AI)
             PdfToolId.LOCAL_FILES -> navigateTopLevel(ROUTE_FILES)
+            PdfToolId.BULK_SIGN_PDF -> navController.navigate(ROUTE_BULK_SIGN)
             else -> navController.navigate("tool/${tool.name}")
         }
     }
@@ -502,6 +505,19 @@ private fun PaperPilotRootApp(
                                 onApplyPageDesign = { wm, op, sz, pgNum, batesP, batesS, hdr, ftr, border, tint ->
                                     viewModel.applyPageDesignToActiveDoc(wm, op, sz, pgNum, batesP, batesS, hdr, ftr, border, tint)
                                 }
+                            )
+                        }
+
+                        composable(ROUTE_BULK_SIGN) {
+                            BulkSignatureStudioScreen(
+                                workspaceDocuments = documents,
+                                onBack = { navController.popBackStack() },
+                                onOpenSignedPdfInWorkspace = { path ->
+                                    activeWorkspaceMode = WorkspaceMode.READ
+                                    viewModel.openDocument(path)
+                                    navController.navigate(ROUTE_WORKSPACE)
+                                },
+                                onShareFile = { shareFile(it) }
                             )
                         }
 

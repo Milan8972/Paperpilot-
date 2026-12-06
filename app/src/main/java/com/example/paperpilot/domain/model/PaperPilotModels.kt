@@ -45,7 +45,8 @@ enum class PdfToolId(
     AI_ASSISTANT("AI PDF Assistant", "Summarize, ask questions, explain & extract key info", 16, ToolCategory.AI_FILES_BATCH, ExecutionLocality.ONLINE_OPTIONAL),
     LOCAL_FILES("Local File Manager", "Browse local PDFs, folders, sort, favorites & history", 17, ToolCategory.AI_FILES_BATCH, ExecutionLocality.LOCAL),
     BATCH_PROCESS("Batch Processing", "Batch merge, compress, convert, watermark & rotate", 18, ToolCategory.AI_FILES_BATCH, ExecutionLocality.LOCAL),
-    PDF_TEMPLATES("PDF Templates", "Letters, invoices, reports, applications, checklists & blank", 19, ToolCategory.AI_FILES_BATCH, ExecutionLocality.LOCAL)
+    PDF_TEMPLATES("PDF Templates", "Letters, invoices, reports, applications, checklists & blank", 19, ToolCategory.AI_FILES_BATCH, ExecutionLocality.LOCAL),
+    BULK_SIGN_PDF("Bulk Sign PDF", "Upload, draw or type signatures & batch sign multiple PDFs", 20, ToolCategory.FORMS_SECURITY, ExecutionLocality.LOCAL)
 }
 
 enum class ReaderViewMode(val label: String) {

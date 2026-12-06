@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.DashboardCustomize
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.DocumentScanner
+import androidx.compose.material.icons.filled.Draw
 import androidx.compose.material.icons.filled.DriveFileRenameOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FactCheck
@@ -256,7 +257,7 @@ fun HomeDashboardScreen(
                     ) {
                         Icon(Icons.Filled.CloudOff, contentDescription = "Offline Mode", tint = StatusAmber, modifier = Modifier.size(18.dp))
                         Text(
-                            "Offline Mode — All 18 local PDF tools work without internet. Optional Online AI is paused.",
+                            "Offline Mode — All ${PdfToolId.entries.size - 1} local PDF tools work without internet. Optional Online AI is paused.",
                             style = MaterialTheme.typography.bodySmall
                         )
                     }
@@ -360,6 +361,11 @@ fun HomeDashboardScreen(
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 item {
                     QuickActionPill("Open PDF", Icons.Filled.FileOpen, PaperIndigo, "quick_open_pdf", onOpenPickerPdf)
+                }
+                item {
+                    QuickActionPill("Bulk Sign", Icons.Filled.Draw, Color(0xFFBE185D), "quick_bulk_sign") {
+                        onLaunchTool(PdfToolId.BULK_SIGN_PDF)
+                    }
                 }
                 item {
                     QuickActionPill("Import File", Icons.Filled.UploadFile, Color(0xFF0284C7), "quick_import_doc", onImportAnyDocument)

@@ -70,14 +70,14 @@ fun AllToolsScreen(
         Spacer(Modifier.height(14.dp))
         SectionHeaderRow(
             title = "All PaperPilot Tools",
-            subtitle = "19 independent free PDF tools — zero subscriptions, zero paywalls, zero locks"
+            subtitle = "${PdfToolId.entries.size} independent free PDF tools — zero subscriptions, zero paywalls, zero locks"
         )
 
         Spacer(Modifier.height(10.dp))
         OutlinedTextField(
             value = searchQuery,
             onValueChange = { searchQuery = it },
-            placeholder = { Text("Search 19 free PDF tools…") },
+            placeholder = { Text("Search ${PdfToolId.entries.size} free PDF tools…") },
             leadingIcon = { Icon(Icons.Filled.Search, contentDescription = "Search tools") },
             singleLine = true,
             shape = RoundedCornerShape(18.dp),
@@ -98,7 +98,7 @@ fun AllToolsScreen(
                 ) {
                     Icon(Icons.Filled.CloudOff, contentDescription = null, tint = StatusAmber, modifier = Modifier.size(16.dp))
                     Text(
-                        "Offline Mode — All 18 local PDF tools & offline document analysis stay active; optional Online AI is paused.",
+                        "Offline Mode — All ${PdfToolId.entries.size - 1} local PDF tools & offline document analysis stay active; optional Online AI is paused.",
                         style = MaterialTheme.typography.bodySmall
                     )
                 }

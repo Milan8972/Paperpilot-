@@ -23,6 +23,7 @@ import androidx.compose.material.icons.filled.ContentPasteSearch
 import androidx.compose.material.icons.filled.DashboardCustomize
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.DocumentScanner
+import androidx.compose.material.icons.filled.Draw
 import androidx.compose.material.icons.filled.DynamicForm
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.EditNote
@@ -88,6 +89,7 @@ fun toolIconFor(id: PdfToolId): ImageVector = when (id) {
     PdfToolId.LOCAL_FILES -> Icons.Filled.FolderOpen
     PdfToolId.BATCH_PROCESS -> Icons.Filled.BatchPrediction
     PdfToolId.PDF_TEMPLATES -> Icons.Filled.DashboardCustomize
+    PdfToolId.BULK_SIGN_PDF -> Icons.Filled.Draw
 }
 
 fun categoryColorFor(category: ToolCategory): Color = when (category) {

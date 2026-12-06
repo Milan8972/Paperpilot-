@@ -501,32 +501,27 @@ class PaperPilotEngineRobolectricTest {
     }
 
     @Test
-    fun exactNineteenFreeTools_zeroSignatures_zeroCloudStorage_zeroPaywalls() = runTest {
+    fun allTwentyFreeTools_includingBulkSign_zeroCloudStorage_zeroPaywalls() = runTest {
         val allTools = PdfToolId.entries
-        assertEquals("Expected exact 19 functional PDF tools", 19, allTools.size)
-        assertEquals("Expected 18 local tools", 18, allTools.count { it.locality == ExecutionLocality.LOCAL })
+        assertEquals("Expected exact 20 functional PDF tools", 20, allTools.size)
+        assertEquals("Expected 19 local tools", 19, allTools.count { it.locality == ExecutionLocality.LOCAL })
         assertEquals("Expected 1 optional online AI tool", 1, allTools.count { it.locality == ExecutionLocality.ONLINE_OPTIONAL })
+        assertTrue("Bulk Sign PDF must be registered", PdfToolId.BULK_SIGN_PDF in allTools)
 
-        // Verify strictly zero signature, cloud storage, or paywall terms in tool catalog & workspace modes
-        val forbiddenTerms = listOf("sign", "cloud", "google drive", "onedrive", "dropbox", "sync", "pro", "premium", "paywall", "subscription")
+        // Verify strictly zero cloud storage or paywall terms in tool catalog
+        val forbiddenTerms = listOf("cloud", "google drive", "onedrive", "dropbox", "sync", "pro", "premium", "paywall", "subscription")
         allTools.forEach { tool ->
             val combined = "${tool.name} ${tool.title} ${tool.subtitle}".lowercase()
             forbiddenTerms.forEach { term ->
-                // Note: "protect" contains "pro" and "design" contains "sign"; match word boundaries cleanly
                 val pattern = Regex("\\b${Regex.escape(term)}\\b")
                 assertFalse("Tool ${tool.name} must not contain forbidden term '$term'", pattern.containsMatchIn(combined))
             }
         }
-        assertFalse(
-            WorkspaceMode.entries.any {
-                it.name.contains("SIGNATURE", true) || it.name.contains("FILL_SIGN", true) || it.name.equals("SIGN", true)
-            }
-        )
 
         val htmlPdf = ConversionAndImageEngine.textOrHtmlToPdf(
             context = context,
             title = "FreeLocalBrief",
-            rawContent = "<h1>PaperPilot 100% Free Brief</h1><p>Local-first with zero subscriptions or signatures.</p>",
+            rawContent = "<h1>PaperPilot 100% Free Brief</h1><p>Local-first with zero subscriptions or paywalls.</p>",
             isHtml = true
         )
         assertTrue(htmlPdf.success)
