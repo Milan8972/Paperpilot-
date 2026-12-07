@@ -68,14 +68,20 @@ jobs:
             cp .env.example .env
             echo "Created .env from .env.example"
           fi
+          # Remove any legacy .webp launcher icons if .png replacements exist (prevents AAPT2 Duplicate resources failure)
+          for dir in app/src/main/res/mipmap-*; do
+            if [ -f "$dir/ic_launcher.png" ]; then rm -f "$dir/ic_launcher.webp"; fi
+            if [ -f "$dir/ic_launcher_round.png" ]; then rm -f "$dir/ic_launcher_round.webp"; fi
+          done
 
       - name: Build Android Debug APK & AAB
         id: android_build
         run: |
           ./gradlew :app:assembleDebug :app:bundleDebug \
             --no-configuration-cache \
-            --stacktrace \
-            -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
+            --console=plain \
+            --max-workers=2 \
+            -Dorg.gradle.jvmargs="-Xmx5g -XX:MaxMetaspaceSize=1536m -Dfile.encoding=UTF-8"
           test -s app/build/outputs/apk/debug/app-debug.apk
           test -s app/build/outputs/bundle/debug/app-debug.aab
 
@@ -83,10 +89,22 @@ jobs:
         id: unit_tests
         if: always()
         run: |
+          set +e
           ./gradlew :app:testDebugUnitTest \
             --no-configuration-cache \
-            --stacktrace \
-            -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
+            --console=plain \
+            --max-workers=2 \
+            -Dorg.gradle.jvmargs="-Xmx5g -XX:MaxMetaspaceSize=1536m -Dfile.encoding=UTF-8" \
+            2>&1 | tee gradle-test.log
+          EXIT_CODE=${PIPESTATUS[0]}
+          set -e
+          if [ "$EXIT_CODE" -ne 0 ]; then
+            echo "================ GRADLE FAILURE SUMMARY ================"
+            grep -n -A 12 "FAILURE:" gradle-test.log | tail -n 30 || true
+            grep -nE "Execution failed|Caused by:|Duplicate resources|OutOfMemoryError|FAILED|^e: |Error:" gradle-test.log | tail -n 40 || true
+            echo "========================================================"
+            exit "$EXIT_CODE"
+          fi
 
       - name: Run Android Lint Debug Diagnostics
         id: android_lint
@@ -95,7 +113,9 @@ jobs:
         run: |
           ./gradlew :app:lintDebug \
             --no-configuration-cache \
-            -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
+            --console=plain \
+            --max-workers=2 \
+            -Dorg.gradle.jvmargs="-Xmx5g -XX:MaxMetaspaceSize=1536m -Dfile.encoding=UTF-8"
 
       - name: Write GitHub Debug Summary
         if: always()

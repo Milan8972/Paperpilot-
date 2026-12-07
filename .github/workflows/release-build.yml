@@ -120,6 +120,11 @@ jobs:
           if [ ! -f .env ] && [ -f .env.example ]; then
             cp .env.example .env
           fi
+          # Remove any legacy .webp launcher icons if .png replacements exist (prevents AAPT2 Duplicate resources failure)
+          for dir in app/src/main/res/mipmap-*; do
+            if [ -f "$dir/ic_launcher.png" ]; then rm -f "$dir/ic_launcher.webp"; fi
+            if [ -f "$dir/ic_launcher_round.png" ]; then rm -f "$dir/ic_launcher_round.webp"; fi
+          done
 
           HAS_KS=0; [ -n "$RELEASE_KEYSTORE_BASE64" ] && HAS_KS=1
           HAS_SP=0; [ -n "$STORE_PASSWORD" ] && HAS_SP=1
@@ -168,10 +173,22 @@ jobs:
 
       - name: Run Android Unit & Robolectric Tests
         run: |
+          set +e
           ./gradlew :app:testDebugUnitTest \
             --no-configuration-cache \
-            --stacktrace \
-            -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
+            --console=plain \
+            --max-workers=2 \
+            -Dorg.gradle.jvmargs="-Xmx5g -XX:MaxMetaspaceSize=1536m -Dfile.encoding=UTF-8" \
+            2>&1 | tee gradle-test.log
+          EXIT_CODE=${PIPESTATUS[0]}
+          set -e
+          if [ "$EXIT_CODE" -ne 0 ]; then
+            echo "================ GRADLE FAILURE SUMMARY ================"
+            grep -n -A 12 "FAILURE:" gradle-test.log | tail -n 30 || true
+            grep -nE "Execution failed|Caused by:|Duplicate resources|OutOfMemoryError|FAILED|^e: |Error:" gradle-test.log | tail -n 40 || true
+            echo "========================================================"
+            exit "$EXIT_CODE"
+          fi
 
       - name: Build Signed Release APK & AAB
         if: steps.signing.outputs.signing_mode == 'release-signed'
@@ -182,16 +199,18 @@ jobs:
         run: |
           ./gradlew :app:assembleRelease :app:bundleRelease \
             --no-configuration-cache \
-            --stacktrace \
-            -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
+            --console=plain \
+            --max-workers=2 \
+            -Dorg.gradle.jvmargs="-Xmx5g -XX:MaxMetaspaceSize=1536m -Dfile.encoding=UTF-8"
 
       - name: Build Debug-Signed APK & AAB (when production keystore secrets are unavailable)
         if: steps.signing.outputs.signing_mode != 'release-signed'
         run: |
           ./gradlew :app:assembleDebug :app:bundleDebug \
             --no-configuration-cache \
-            --stacktrace \
-            -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
+            --console=plain \
+            --max-workers=2 \
+            -Dorg.gradle.jvmargs="-Xmx5g -XX:MaxMetaspaceSize=1536m -Dfile.encoding=UTF-8"
 
       - name: Clean Up Ephemeral Signing Keystore
         if: always()
