@@ -113,12 +113,20 @@ jobs:
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
           REQUIRE_SIGNED: ${{ inputs.require_signed_release }}
         run: |
           sed -i 's/\r$//' gradlew
           chmod +x gradlew
           if [ ! -f .env ] && [ -f .env.example ]; then
             cp .env.example .env
+          fi
+          if [ ! -f app/google-services.json ] && [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
+            echo "$GOOGLE_SERVICES_JSON_BASE64" | base64 -d > app/google-services.json
+            touch .ephemeral-google-services
+            echo "Restored app/google-services.json from GOOGLE_SERVICES_JSON_BASE64 secret."
+          elif [ ! -f app/google-services.json ]; then
+            echo "::warning::app/google-services.json is not present and GOOGLE_SERVICES_JSON_BASE64 is not set. Building with Google Services passthrough; Firebase Google Sign-In requires google-services.json."
           fi
           # Remove any legacy .webp launcher icons if .png replacements exist (prevents AAPT2 Duplicate resources failure)
           for dir in app/src/main/res/mipmap-*; do
@@ -216,6 +224,9 @@ jobs:
         if: always()
         run: |
           rm -f my-upload-key.jks
+          if [ -f .ephemeral-google-services ]; then
+            rm -f app/google-services.json .ephemeral-google-services
+          fi
 
       - name: Verify & Stage Android Release Assets
         id: package

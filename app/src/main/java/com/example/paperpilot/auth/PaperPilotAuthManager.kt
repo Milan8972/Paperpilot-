@@ -94,10 +94,26 @@ class PaperPilotAuthManager(private val appContext: Context) {
         _state.update { it.copy(errorMessage = null, infoMessage = null) }
     }
 
-    private fun resolveWebClientId(): String? {
-        return runCatching { appContext.getString(R.string.default_web_client_id) }
-            .getOrNull()
-            ?.takeIf { it.isNotBlank() && !it.startsWith("YOUR_") }
+    @Suppress("DiscouragedApi")
+    internal fun resolveWebClientId(): String? {
+        // Resolve the Google Services-generated `default_web_client_id` resource by name so
+        // builds compile cleanly even in CI environments without a committed google-services.json,
+        // while always loading the real Firebase OAuth Web Client ID whenever bundled.
+        val candidatePackages = listOfNotNull(
+            appContext.packageName,
+            R::class.java.`package`?.name
+        ).distinct()
+        for (pkg in candidatePackages) {
+            val resId = appContext.resources.getIdentifier("default_web_client_id", "string", pkg)
+            if (resId != 0) {
+                val value = runCatching { appContext.getString(resId) }
+                    .getOrNull()
+                    ?.trim()
+                    ?.takeIf { it.isNotBlank() && !it.startsWith("YOUR_") }
+                if (value != null) return value
+            }
+        }
+        return null
     }
 
     /**

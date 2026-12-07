@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
 import androidx.test.core.app.ApplicationProvider
+import com.example.paperpilot.auth.PaperPilotAuthManager
 import com.example.paperpilot.cloud.CloudProviderId
 import com.example.paperpilot.cloud.CloudProvidersRepository
 import com.example.paperpilot.cloud.CloudTokenBundle
@@ -336,5 +337,26 @@ class PaperPilotAdditionalModulesTest {
         assertFalse(PreferencesRepository(context).preferencesFlow.first().showHomePromotions)
         repo1.setShowHomePromotions(true)
         assertTrue(PreferencesRepository(context).preferencesFlow.first().showHomePromotions)
+    }
+
+    @Test
+    fun authManagerResolvesRealGoogleServicesWebClientIdAtRuntime() {
+        val authManager = PaperPilotAuthManager(context)
+        try {
+            val webClientId = authManager.resolveWebClientId()
+            @Suppress("DiscouragedApi")
+            val generatedResId = context.resources.getIdentifier("default_web_client_id", "string", context.packageName)
+            if (generatedResId != 0) {
+                assertNotNull("Expected Google Services default_web_client_id to resolve when google-services.json is bundled", webClientId)
+                assertTrue(
+                    "Expected valid Google OAuth Web Client ID suffix, got: $webClientId",
+                    webClientId!!.endsWith(".apps.googleusercontent.com")
+                )
+            } else {
+                assertNull("Without google-services.json, resolveWebClientId must return null rather than a hardcoded fake ID", webClientId)
+            }
+        } finally {
+            authManager.cleanup()
+        }
     }
 }
