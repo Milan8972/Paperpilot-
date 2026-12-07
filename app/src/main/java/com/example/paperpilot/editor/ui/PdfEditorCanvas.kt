@@ -1,0 +1,1193 @@
+package com.example.paperpilot.editor.ui
+
+import android.graphics.BitmapFactory
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.FormatAlignLeft
+import androidx.compose.material.icons.automirrored.filled.FormatAlignRight
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ChevronLeft
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.FormatAlignCenter
+import androidx.compose.material.icons.filled.FormatBold
+import androidx.compose.material.icons.filled.FormatColorText
+import androidx.compose.material.icons.filled.FormatItalic
+import androidx.compose.material.icons.filled.FormatUnderlined
+import androidx.compose.material.icons.filled.ImageSearch
+import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.RotateRight
+import androidx.compose.material.icons.filled.ZoomIn
+import androidx.compose.material.icons.filled.ZoomOut
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.paperpilot.domain.model.AnnotationTool
+import com.example.paperpilot.editor.model.EditableAnnotation
+import com.example.paperpilot.editor.model.EditableImageObject
+import com.example.paperpilot.editor.model.EditableTextBlock
+import com.example.paperpilot.editor.model.EditorColorPalette
+import com.example.paperpilot.editor.model.EditorTextAlignment
+import com.example.paperpilot.editor.model.EditorToolMode
+import com.example.paperpilot.editor.model.TextBlockOrigin
+import com.example.paperpilot.editor.viewmodel.PdfEditorUiState
+import com.example.paperpilot.engine.PdfEditorAndAnnotator
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+import kotlin.math.sin
+
+/**
+ * Interactive PDF document viewport supporting:
+ * - Clean paper rendering + live annotations canvas + drag-to-draw gestures
+ * - Selectable text blocks with blue handles, live style preview & floating formatting bar
+ * - Independently selectable image objects with red/coral corner handles (never selecting text underneath)
+ * - Floating bottom page nav + zoom capsule
+ */
+@Composable
+fun PdfEditorCanvasWorkspace(
+    state: PdfEditorUiState,
+    onSelectAt: (Float, Float) -> Unit,
+    onSelectText: (String) -> Unit,
+    onSelectImage: (String) -> Unit,
+    onAddTextAt: (Float, Float) -> Unit,
+    onRequestEditSelectedText: () -> Unit,
+    onUpdateTextStyle: (
+        fontChoice: PdfEditorAndAnnotator.FontChoice?,
+        fontSize: Float?,
+        colorArgb: Int?,
+        bold: Boolean?,
+        italic: Boolean?,
+        underline: Boolean?,
+        alignment: EditorTextAlignment?
+    ) -> Unit,
+    onRecordUndoCheckpoint: () -> Unit,
+    onMoveText: (String, Float, Float) -> Unit,
+    onResizeText: (String, Float, Float) -> Unit,
+    onDeleteSelectedText: () -> Unit,
+    onMoveImage: (String, Float, Float) -> Unit,
+    onResizeImage: (String, Float, Float) -> Unit,
+    onRotateSelectedImage: () -> Unit,
+    onToggleImageAspectLock: () -> Unit,
+    onRequestReplaceSelectedImage: () -> Unit,
+    onDeleteSelectedImage: () -> Unit,
+    onCommitAnnotation: (AnnotationTool, Float, Float, Float, Float, String, List<Pair<Float, Float>>) -> Unit,
+    onRequestNoteAnnotation: (AnnotationTool, Float, Float) -> Unit,
+    onDeleteSelectedAnnotation: () -> Unit,
+    onPrevPage: () -> Unit,
+    onNextPage: () -> Unit,
+    onZoomIn: () -> Unit,
+    onZoomOut: () -> Unit,
+    onResetZoom: () -> Unit,
+    onToggleDarkReading: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val cs = MaterialTheme.colorScheme
+    val density = LocalDensity.current
+
+    // Transient drag-to-draw annotation state
+    var dragStartNorm by remember { mutableStateOf<Offset?>(null) }
+    var dragCurrentNorm by remember { mutableStateOf<Offset?>(null) }
+    val liveFreehandPoints = remember { mutableStateListOf<Pair<Float, Float>>() }
+
+    val pageAspect = (state.pageWidthPt / state.pageHeightPt.coerceAtLeast(1f)).coerceIn(0.45f, 1.85f)
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(cs.surfaceContainerHigh.copy(alpha = 0.55f))
+    ) {
+        if (state.pageError != null && state.renderedPage == null) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = cs.errorContainer,
+                    modifier = Modifier.padding(24.dp)
+                ) {
+                    Text(
+                        text = state.pageError,
+                        color = cs.onErrorContainer,
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.padding(18.dp)
+                    )
+                }
+            }
+        } else {
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .horizontalScroll(rememberScrollState())
+                    .padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 92.dp),
+                contentAlignment = Alignment.TopCenter
+            ) {
+                val baseWidthDp = (maxWidth.value.coerceIn(300f, 760f) * state.zoomScale).dp
+                val sheetWidthPx = with(density) { baseWidthDp.toPx() }.coerceAtLeast(1f)
+                val sheetHeightPx = (sheetWidthPx / pageAspect).coerceAtLeast(1f)
+
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    // Floating Contextual Text Formatting Bar (PDNob-inspired) when a text block is selected
+                    state.selectedTextBlock?.let { selText ->
+                        FloatingTextFormattingBar(
+                            block = selText,
+                            onFontChange = { onUpdateTextStyle(it, null, null, null, null, null, null) },
+                            onSizeDelta = { delta -> onUpdateTextStyle(null, selText.fontSize + delta, null, null, null, null, null) },
+                            onColorChange = { onUpdateTextStyle(null, null, it, null, null, null, null) },
+                            onToggleBold = { onUpdateTextStyle(null, null, null, !selText.bold, null, null, null) },
+                            onToggleItalic = { onUpdateTextStyle(null, null, null, null, !selText.italic, null, null) },
+                            onToggleUnderline = { onUpdateTextStyle(null, null, null, null, null, !selText.underline, null) },
+                            onCycleAlignment = {
+                                val next = when (selText.alignment) {
+                                    EditorTextAlignment.LEFT -> EditorTextAlignment.CENTER
+                                    EditorTextAlignment.CENTER -> EditorTextAlignment.RIGHT
+                                    EditorTextAlignment.RIGHT -> EditorTextAlignment.LEFT
+                                }
+                                onUpdateTextStyle(null, null, null, null, null, null, next)
+                            },
+                            onEditText = onRequestEditSelectedText,
+                            onDelete = onDeleteSelectedText
+                        )
+                        Spacer(Modifier.height(8.dp))
+                    }
+
+                    // Floating Contextual Image Action Bar (MobiPDF-inspired) when an image is selected
+                    state.selectedImageObject?.let { selImg ->
+                        FloatingImageActionBar(
+                            image = selImg,
+                            onReplace = onRequestReplaceSelectedImage,
+                            onRotate = onRotateSelectedImage,
+                            onToggleLock = onToggleImageAspectLock,
+                            onDelete = onDeleteSelectedImage
+                        )
+                        Spacer(Modifier.height(8.dp))
+                    }
+
+                    // Floating Annotation Delete Bar when an annotation is selected
+                    state.selectedAnnotation?.let { selAnn ->
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = cs.surface,
+                            shadowElevation = 4.dp,
+                            border = BorderStroke(1.dp, cs.outlineVariant),
+                            modifier = Modifier.padding(bottom = 8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "${selAnn.tool.label} selected",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                IconButton(
+                                    onClick = onDeleteSelectedAnnotation,
+                                    modifier = Modifier.size(32.dp).testTag("delete_selected_annotation")
+                                ) {
+                                    Icon(Icons.Filled.DeleteOutline, contentDescription = "Delete annotation", tint = cs.error)
+                                }
+                            }
+                        }
+                    }
+
+                    // Elevated PDF Page Sheet
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        shadowElevation = 8.dp,
+                        color = Color.White,
+                        border = BorderStroke(1.dp, cs.outlineVariant),
+                        modifier = Modifier
+                            .width(baseWidthDp)
+                            .aspectRatio(pageAspect)
+                            .testTag("pdf_editor_page_sheet")
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .pointerInput(state.toolMode, state.currentPageIndex, sheetWidthPx, sheetHeightPx) {
+                                    detectTapGestures { offset ->
+                                        val nx = (offset.x / sheetWidthPx).coerceIn(0f, 1f)
+                                        val ny = (offset.y / sheetHeightPx).coerceIn(0f, 1f)
+                                        when (state.toolMode) {
+                                            EditorToolMode.ADD_TEXT -> onAddTextAt(nx, ny)
+                                            EditorToolMode.STICKY_NOTE -> onRequestNoteAnnotation(AnnotationTool.STICKY_NOTE, nx, ny)
+                                            EditorToolMode.TEXT_COMMENT -> onRequestNoteAnnotation(AnnotationTool.TEXT_BOX, nx, ny)
+                                            EditorToolMode.STAMP_APPROVED -> onCommitAnnotation(
+                                                AnnotationTool.STAMP_APPROVED, nx, ny, 0.28f, 0.06f, "APPROVED", emptyList()
+                                            )
+                                            EditorToolMode.STAMP_CONFIDENTIAL -> onCommitAnnotation(
+                                                AnnotationTool.STAMP_CONFIDENTIAL, nx, ny, 0.30f, 0.06f, "CONFIDENTIAL", emptyList()
+                                            )
+                                            EditorToolMode.HAND -> Unit
+                                            else -> onSelectAt(nx, ny)
+                                        }
+                                    }
+                                }
+                                .pointerInput(state.toolMode, state.currentPageIndex, sheetWidthPx, sheetHeightPx) {
+                                    if (state.toolMode in setOf(
+                                            EditorToolMode.PEN,
+                                            EditorToolMode.HIGHLIGHT,
+                                            EditorToolMode.UNDERLINE,
+                                            EditorToolMode.STRIKETHROUGH,
+                                            EditorToolMode.RECTANGLE,
+                                            EditorToolMode.ARROW
+                                        )
+                                    ) {
+                                        detectDragGestures(
+                                            onDragStart = { start ->
+                                                val norm = Offset(
+                                                    (start.x / sheetWidthPx).coerceIn(0.01f, 0.99f),
+                                                    (start.y / sheetHeightPx).coerceIn(0.01f, 0.99f)
+                                                )
+                                                dragStartNorm = norm
+                                                dragCurrentNorm = norm
+                                                liveFreehandPoints.clear()
+                                                liveFreehandPoints.add(norm.x to norm.y)
+                                            },
+                                            onDrag = { change, _ ->
+                                                change.consume()
+                                                val norm = Offset(
+                                                    (change.position.x / sheetWidthPx).coerceIn(0.01f, 0.99f),
+                                                    (change.position.y / sheetHeightPx).coerceIn(0.01f, 0.99f)
+                                                )
+                                                dragCurrentNorm = norm
+                                                if (state.toolMode == EditorToolMode.PEN) {
+                                                    liveFreehandPoints.add(norm.x to norm.y)
+                                                }
+                                            },
+                                            onDragEnd = {
+                                                val s = dragStartNorm
+                                                val e = dragCurrentNorm
+                                                if (s != null && e != null) {
+                                                    val minX = min(s.x, e.x)
+                                                    val minY = min(s.y, e.y)
+                                                    val w = max(0.04f, kotlin.math.abs(e.x - s.x))
+                                                    val h = max(0.022f, kotlin.math.abs(e.y - s.y))
+                                                    val annTool = when (state.toolMode) {
+                                                        EditorToolMode.HIGHLIGHT -> AnnotationTool.HIGHLIGHT
+                                                        EditorToolMode.UNDERLINE -> AnnotationTool.UNDERLINE
+                                                        EditorToolMode.STRIKETHROUGH -> AnnotationTool.STRIKETHROUGH
+                                                        EditorToolMode.PEN -> AnnotationTool.FREEHAND
+                                                        EditorToolMode.RECTANGLE -> AnnotationTool.RECTANGLE
+                                                        EditorToolMode.ARROW -> AnnotationTool.ARROW
+                                                        else -> AnnotationTool.HIGHLIGHT
+                                                    }
+                                                    val pts = if (annTool == AnnotationTool.FREEHAND) liveFreehandPoints.toList() else emptyList()
+                                                    onCommitAnnotation(
+                                                        annTool,
+                                                        if (annTool == AnnotationTool.ARROW) s.x else minX,
+                                                        if (annTool == AnnotationTool.ARROW) s.y else minY,
+                                                        if (annTool == AnnotationTool.ARROW) (e.x - s.x).coerceAtLeast(0.05f) else w,
+                                                        if (annTool == AnnotationTool.ARROW) (e.y - s.y).coerceAtLeast(0.02f) else h,
+                                                        "",
+                                                        pts
+                                                    )
+                                                }
+                                                dragStartNorm = null
+                                                dragCurrentNorm = null
+                                                liveFreehandPoints.clear()
+                                            },
+                                            onDragCancel = {
+                                                dragStartNorm = null
+                                                dragCurrentNorm = null
+                                                liveFreehandPoints.clear()
+                                            }
+                                        )
+                                    }
+                                }
+                        ) {
+                            // 1. Rendered base PDF page bitmap
+                            state.renderedPage?.let { bmp ->
+                                Image(
+                                    bitmap = bmp.asImageBitmap(),
+                                    contentDescription = "PDF page ${state.currentPageIndex + 1}",
+                                    contentScale = ContentScale.FillBounds,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
+
+                            // 2. Mask original bounding boxes of deleted or modified native text/images cleanly
+                            Canvas(modifier = Modifier.fillMaxSize()) {
+                                val allTexts = state.textBlocksByPage[state.currentPageIndex].orEmpty()
+                                allTexts.filter { it.origin != TextBlockOrigin.USER_ADDED && (it.isModified || it.isDeleted) }
+                                    .forEach { blk ->
+                                        drawRect(
+                                            color = Color.White,
+                                            topLeft = Offset(blk.origX * size.width - 2f, blk.origY * size.height - 2f),
+                                            size = Size(blk.origWidth * size.width + 4f, blk.origHeight * size.height + 4f)
+                                        )
+                                    }
+
+                                val allImgs = state.imagesByPage[state.currentPageIndex].orEmpty()
+                                allImgs.filter { it.isModified || it.isDeleted }
+                                    .forEach { img ->
+                                        if (img.xObjectName != null) {
+                                            drawRect(
+                                                color = Color.White,
+                                                topLeft = Offset(img.origX * size.width, img.origY * size.height),
+                                                size = Size(img.origWidth * size.width, img.origHeight * size.height)
+                                            )
+                                        }
+                                    }
+
+                                // 3. Draw committed session annotations
+                                state.currentPageAnnotations.forEach { ann ->
+                                    drawAnnotationOverlay(ann, isSelected = ann.id == state.selectedAnnotationId)
+                                }
+
+                                // 4. Draw live in-progress annotation gesture preview
+                                val s = dragStartNorm
+                                val e = dragCurrentNorm
+                                if (s != null && e != null) {
+                                    val liveColor = Color(state.annotationColorArgb)
+                                    val strokePx = (state.annotationStrokeWidthPt * 1.4f).coerceIn(2f, 16f)
+                                    when (state.toolMode) {
+                                        EditorToolMode.HIGHLIGHT -> drawRect(
+                                            color = liveColor.copy(alpha = 0.38f),
+                                            topLeft = Offset(min(s.x, e.x) * size.width, min(s.y, e.y) * size.height),
+                                            size = Size(kotlin.math.abs(e.x - s.x) * size.width, max(16f, kotlin.math.abs(e.y - s.y) * size.height))
+                                        )
+                                        EditorToolMode.UNDERLINE, EditorToolMode.STRIKETHROUGH -> drawLine(
+                                            color = liveColor,
+                                            start = Offset(s.x * size.width, e.y * size.height),
+                                            end = Offset(e.x * size.width, e.y * size.height),
+                                            strokeWidth = strokePx
+                                        )
+                                        EditorToolMode.RECTANGLE -> drawRect(
+                                            color = liveColor,
+                                            topLeft = Offset(min(s.x, e.x) * size.width, min(s.y, e.y) * size.height),
+                                            size = Size(kotlin.math.abs(e.x - s.x) * size.width, kotlin.math.abs(e.y - s.y) * size.height),
+                                            style = Stroke(width = strokePx)
+                                        )
+                                        EditorToolMode.ARROW -> drawArrowShape(
+                                            start = Offset(s.x * size.width, s.y * size.height),
+                                            end = Offset(e.x * size.width, e.y * size.height),
+                                            color = liveColor,
+                                            strokeWidth = strokePx
+                                        )
+                                        EditorToolMode.PEN -> if (liveFreehandPoints.size >= 2) {
+                                            val path = Path().apply {
+                                                liveFreehandPoints.forEachIndexed { idx, (px, py) ->
+                                                    if (idx == 0) moveTo(px * size.width, py * size.height)
+                                                    else lineTo(px * size.width, py * size.height)
+                                                }
+                                            }
+                                            drawPath(path, color = liveColor, style = Stroke(width = strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                                        }
+                                        else -> Unit
+                                    }
+                                }
+                            }
+
+                            // 5. Render interactive Text Block overlays (blue PDNob-style selection box + handles)
+                            state.currentPageTextBlocks.forEach { blk ->
+                                val isSelected = blk.id == state.selectedTextId
+                                val showOutline = isSelected || state.editAllActive || blk.isModified
+                                if (showOutline) {
+                                    InteractiveTextBlockBox(
+                                        block = blk,
+                                        isSelected = isSelected,
+                                        sheetWidthPx = sheetWidthPx,
+                                        sheetHeightPx = sheetHeightPx,
+                                        pageHeightPt = state.pageHeightPt,
+                                        onTap = {
+                                            if (isSelected) onRequestEditSelectedText() else onSelectText(blk.id)
+                                        },
+                                        onDragStart = { onRecordUndoCheckpoint() },
+                                        onDragMove = { dxPx, dyPx ->
+                                            onMoveText(blk.id, blk.x + dxPx / sheetWidthPx, blk.y + dyPx / sheetHeightPx)
+                                        },
+                                        onResizeDrag = { dwPx, dhPx ->
+                                            onResizeText(blk.id, blk.width + dwPx / sheetWidthPx, blk.height + dhPx / sheetHeightPx)
+                                        }
+                                    )
+                                }
+                            }
+
+                            // 6. Render independently selectable Image Object overlays (coral/crimson MobiPDF-style corner handles)
+                            //    Placed ABOVE text blocks in Z-order so image selection never selects underlying text!
+                            state.currentPageImages.forEach { img ->
+                                val isSelected = img.id == state.selectedImageId
+                                val showOverlay = isSelected || state.editAllActive || img.isModified
+                                if (showOverlay) {
+                                    InteractiveImageObjectBox(
+                                        image = img,
+                                        isSelected = isSelected,
+                                        sheetWidthPx = sheetWidthPx,
+                                        sheetHeightPx = sheetHeightPx,
+                                        onSelect = { onSelectImage(img.id) },
+                                        onDragStart = { onRecordUndoCheckpoint() },
+                                        onDragMove = { dxPx, dyPx ->
+                                            onMoveImage(img.id, img.x + dxPx / sheetWidthPx, img.y + dyPx / sheetHeightPx)
+                                        },
+                                        onResizeDrag = { dwPx, dhPx ->
+                                            onResizeImage(img.id, img.width + dwPx / sheetWidthPx, img.height + dhPx / sheetHeightPx)
+                                        }
+                                    )
+                                }
+                            }
+
+                            if (state.isLoadingPage) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(Color.White.copy(alpha = 0.5f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    CircularProgressIndicator()
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Bottom Floating Page Navigation & Zoom Capsule
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = cs.surface.copy(alpha = 0.96f),
+            shadowElevation = 6.dp,
+            border = BorderStroke(1.dp, cs.outlineVariant),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 12.dp, start = 12.dp, end = 12.dp)
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                IconButton(
+                    onClick = onPrevPage,
+                    enabled = state.currentPageIndex > 0,
+                    modifier = Modifier.size(40.dp).testTag("editor_prev_page")
+                ) {
+                    Icon(Icons.Filled.ChevronLeft, contentDescription = "Previous page")
+                }
+                Text(
+                    text = "${state.currentPageIndex + 1} / ${state.totalPages.coerceAtLeast(1)}",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(horizontal = 4.dp)
+                )
+                IconButton(
+                    onClick = onNextPage,
+                    enabled = state.currentPageIndex + 1 < state.totalPages,
+                    modifier = Modifier.size(40.dp).testTag("editor_next_page")
+                ) {
+                    Icon(Icons.Filled.ChevronRight, contentDescription = "Next page")
+                }
+
+                Spacer(Modifier.width(4.dp))
+                Box(Modifier.width(1.dp).height(20.dp).background(cs.outlineVariant))
+                Spacer(Modifier.width(4.dp))
+
+                IconButton(
+                    onClick = onZoomOut,
+                    modifier = Modifier.size(40.dp).testTag("editor_zoom_out")
+                ) {
+                    Icon(Icons.Filled.ZoomOut, contentDescription = "Zoom out")
+                }
+                Text(
+                    text = "${(state.zoomScale * 100).roundToInt()}%",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(onClick = onResetZoom)
+                        .padding(horizontal = 6.dp, vertical = 4.dp)
+                        .testTag("editor_zoom_reset")
+                )
+                IconButton(
+                    onClick = onZoomIn,
+                    modifier = Modifier.size(40.dp).testTag("editor_zoom_in")
+                ) {
+                    Icon(Icons.Filled.ZoomIn, contentDescription = "Zoom in")
+                }
+
+                IconButton(
+                    onClick = onToggleDarkReading,
+                    modifier = Modifier.size(40.dp).testTag("editor_dark_reading_toggle")
+                ) {
+                    Icon(
+                        Icons.Filled.DarkMode,
+                        contentDescription = "Toggle dark reading canvas",
+                        tint = if (state.darkReadingMode) cs.primary else cs.onSurfaceVariant
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun InteractiveTextBlockBox(
+    block: EditableTextBlock,
+    isSelected: Boolean,
+    sheetWidthPx: Float,
+    sheetHeightPx: Float,
+    pageHeightPt: Float,
+    onTap: () -> Unit,
+    onDragStart: () -> Unit,
+    onDragMove: (Float, Float) -> Unit,
+    onResizeDrag: (Float, Float) -> Unit
+) {
+    val density = LocalDensity.current
+    val xPx = (block.x * sheetWidthPx).roundToInt()
+    val yPx = (block.y * sheetHeightPx).roundToInt()
+    val widthDp = with(density) { (block.width * sheetWidthPx).coerceAtLeast(36f).toDp() }
+    val heightDp = with(density) { (block.height * sheetHeightPx).coerceAtLeast(22f).toDp() }
+    val selectionBlue = Color(0xFF2563EB)
+    val ocrTeal = Color(0xFF0D9488)
+    val borderColor = when {
+        isSelected -> selectionBlue
+        block.origin == TextBlockOrigin.OCR_DETECTED -> ocrTeal.copy(alpha = 0.65f)
+        else -> selectionBlue.copy(alpha = 0.35f)
+    }
+
+    val scaledSp = ((block.fontSize / pageHeightPt.coerceAtLeast(400f)) * sheetHeightPx / density.density)
+        .coerceIn(8f, 34f).sp
+
+    Box(
+        modifier = Modifier
+            .offset { IntOffset(xPx, yPx) }
+            .width(widthDp)
+            .height(heightDp)
+            .border(
+                width = if (isSelected) 1.8.dp else 1.dp,
+                color = borderColor,
+                shape = RoundedCornerShape(3.dp)
+            )
+            .background(
+                if (block.isModified || block.origin == TextBlockOrigin.USER_ADDED) Color.White.copy(alpha = 0.94f)
+                else if (isSelected) selectionBlue.copy(alpha = 0.08f)
+                else Color.Transparent
+            )
+            .pointerInput(block.id, isSelected) {
+                detectTapGestures(onTap = { onTap() })
+            }
+            .pointerInput(block.id, isSelected) {
+                if (isSelected) {
+                    detectDragGestures(
+                        onDragStart = { onDragStart() },
+                        onDrag = { change, dragAmount ->
+                            change.consume()
+                            onDragMove(dragAmount.x, dragAmount.y)
+                        }
+                    )
+                }
+            }
+            .testTag("editable_text_block_${block.id}")
+    ) {
+        if (block.isModified || block.origin == TextBlockOrigin.USER_ADDED || block.origin == TextBlockOrigin.OCR_DETECTED) {
+            Text(
+                text = block.text,
+                color = Color(block.colorArgb),
+                fontSize = scaledSp,
+                fontFamily = when (block.fontChoice) {
+                    PdfEditorAndAnnotator.FontChoice.TIMES -> FontFamily.Serif
+                    PdfEditorAndAnnotator.FontChoice.COURIER -> FontFamily.Monospace
+                    PdfEditorAndAnnotator.FontChoice.HELVETICA -> FontFamily.SansSerif
+                },
+                fontWeight = if (block.bold) FontWeight.Bold else FontWeight.Normal,
+                fontStyle = if (block.italic) FontStyle.Italic else FontStyle.Normal,
+                textDecoration = if (block.underline) TextDecoration.Underline else TextDecoration.None,
+                textAlign = when (block.alignment) {
+                    EditorTextAlignment.LEFT -> TextAlign.Start
+                    EditorTextAlignment.CENTER -> TextAlign.Center
+                    EditorTextAlignment.RIGHT -> TextAlign.End
+                },
+                lineHeight = scaledSp * 1.2f,
+                overflow = TextOverflow.Clip,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 2.dp, vertical = 1.dp)
+            )
+        }
+
+        // Origin badge ("PDF Text" vs "OCR Text") when selected
+        if (isSelected) {
+            Surface(
+                shape = RoundedCornerShape(4.dp),
+                color = if (block.origin == TextBlockOrigin.OCR_DETECTED) ocrTeal else selectionBlue,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .offset(y = (-16).dp)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Text(
+                        text = block.origin.badge,
+                        color = Color.White,
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    if (block.hyperlinkUrl.isNotBlank()) {
+                        Icon(
+                            Icons.Filled.Link,
+                            contentDescription = "Has hyperlink",
+                            tint = Color.White,
+                            modifier = Modifier.size(10.dp)
+                        )
+                    }
+                }
+            }
+
+            // Corner & edge selection handles (PDNob reference style)
+            SelectionHandleDot(Modifier.align(Alignment.TopStart).offset((-4).dp, (-4).dp), selectionBlue)
+            SelectionHandleDot(Modifier.align(Alignment.TopEnd).offset(4.dp, (-4).dp), selectionBlue)
+            SelectionHandleDot(Modifier.align(Alignment.BottomStart).offset((-4).dp, 4.dp), selectionBlue)
+            // Draggable Bottom-Right resize handle
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .offset(6.dp, 6.dp)
+                    .size(16.dp)
+                    .clip(CircleShape)
+                    .background(selectionBlue)
+                    .border(2.dp, Color.White, CircleShape)
+                    .pointerInput(block.id) {
+                        detectDragGestures(
+                            onDragStart = { onDragStart() },
+                            onDrag = { change, dragAmount ->
+                                change.consume()
+                                onResizeDrag(dragAmount.x, dragAmount.y)
+                            }
+                        )
+                    }
+                    .testTag("resize_text_handle_${block.id}")
+            )
+        }
+    }
+}
+
+@Composable
+private fun InteractiveImageObjectBox(
+    image: EditableImageObject,
+    isSelected: Boolean,
+    sheetWidthPx: Float,
+    sheetHeightPx: Float,
+    onSelect: () -> Unit,
+    onDragStart: () -> Unit,
+    onDragMove: (Float, Float) -> Unit,
+    onResizeDrag: (Float, Float) -> Unit
+) {
+    val density = LocalDensity.current
+    val xPx = (image.x * sheetWidthPx).roundToInt()
+    val yPx = (image.y * sheetHeightPx).roundToInt()
+    val widthDp = with(density) { (image.width * sheetWidthPx).coerceAtLeast(32f).toDp() }
+    val heightDp = with(density) { (image.height * sheetHeightPx).coerceAtLeast(32f).toDp() }
+    val imageAccent = Color(0xFFE11D48) // Crisp MobiPDF-inspired crimson handles distinguishing images from text
+
+    val previewBitmap = remember(image.replacementImagePath) {
+        image.replacementImagePath?.let { path -> runCatching { BitmapFactory.decodeFile(path) }.getOrNull() }
+    }
+
+    Box(
+        modifier = Modifier
+            .offset { IntOffset(xPx, yPx) }
+            .width(widthDp)
+            .height(heightDp)
+            .border(
+                width = if (isSelected) 2.2.dp else 1.2.dp,
+                color = if (isSelected) imageAccent else imageAccent.copy(alpha = 0.45f),
+                shape = RoundedCornerShape(3.dp)
+            )
+            .pointerInput(image.id, isSelected) {
+                detectTapGestures(onTap = { onSelect() })
+            }
+            .pointerInput(image.id, isSelected) {
+                if (isSelected) {
+                    detectDragGestures(
+                        onDragStart = { onDragStart() },
+                        onDrag = { change, dragAmount ->
+                            change.consume()
+                            onDragMove(dragAmount.x, dragAmount.y)
+                        }
+                    )
+                }
+            }
+            .testTag("editable_image_box_${image.id}")
+    ) {
+        if ((image.isModified || image.xObjectName == null) && previewBitmap != null) {
+            Image(
+                bitmap = previewBitmap.asImageBitmap(),
+                contentDescription = image.origin.badge,
+                contentScale = ContentScale.FillBounds,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .rotate(image.rotationDeg)
+            )
+        }
+
+        if (isSelected) {
+            Surface(
+                shape = RoundedCornerShape(4.dp),
+                color = imageAccent,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .offset(y = (-16).dp)
+            ) {
+                Text(
+                    text = "${image.origin.badge} ${image.rotationDeg.toInt()}°",
+                    color = Color.White,
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                )
+            }
+
+            SelectionHandleDot(Modifier.align(Alignment.TopStart).offset((-5).dp, (-5).dp), imageAccent, sizeDp = 11)
+            SelectionHandleDot(Modifier.align(Alignment.TopEnd).offset(5.dp, (-5).dp), imageAccent, sizeDp = 11)
+            SelectionHandleDot(Modifier.align(Alignment.BottomStart).offset((-5).dp, 5.dp), imageAccent, sizeDp = 11)
+            // Draggable Bottom-Right image resize handle
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .offset(7.dp, 7.dp)
+                    .size(18.dp)
+                    .clip(CircleShape)
+                    .background(imageAccent)
+                    .border(2.dp, Color.White, CircleShape)
+                    .pointerInput(image.id) {
+                        detectDragGestures(
+                            onDragStart = { onDragStart() },
+                            onDrag = { change, dragAmount ->
+                                change.consume()
+                                onResizeDrag(dragAmount.x, dragAmount.y)
+                            }
+                        )
+                    }
+                    .testTag("resize_image_handle_${image.id}")
+            )
+        }
+    }
+}
+
+@Composable
+private fun SelectionHandleDot(modifier: Modifier, color: Color, sizeDp: Int = 9) {
+    Box(
+        modifier = modifier
+            .size(sizeDp.dp)
+            .clip(CircleShape)
+            .background(Color.White)
+            .border(1.8.dp, color, CircleShape)
+    )
+}
+
+/**
+ * Floating Contextual Text Formatting Bar inspired by the PDNob reference screenshot:
+ * Font Family | Font Size -/+ | Text Color Swatch Popover | B | I | U | Align | Edit Text | Delete
+ */
+@Composable
+private fun FloatingTextFormattingBar(
+    block: EditableTextBlock,
+    onFontChange: (PdfEditorAndAnnotator.FontChoice) -> Unit,
+    onSizeDelta: (Float) -> Unit,
+    onColorChange: (Int) -> Unit,
+    onToggleBold: () -> Unit,
+    onToggleItalic: () -> Unit,
+    onToggleUnderline: () -> Unit,
+    onCycleAlignment: () -> Unit,
+    onEditText: () -> Unit,
+    onDelete: () -> Unit
+) {
+    val cs = MaterialTheme.colorScheme
+    var showFontMenu by remember { mutableStateOf(false) }
+    var showColorRow by remember { mutableStateOf(false) }
+
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = cs.surface,
+            shadowElevation = 6.dp,
+            border = BorderStroke(1.dp, cs.outlineVariant),
+            modifier = Modifier.testTag("floating_text_format_bar")
+        ) {
+            Row(
+                modifier = Modifier
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                // Font selector
+                Box {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = cs.surfaceContainerLow,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { showFontMenu = true }
+                            .padding(horizontal = 8.dp, vertical = 6.dp)
+                            .testTag("format_font_dropdown")
+                    ) {
+                        Text(
+                            text = block.fontChoice.label,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    DropdownMenu(expanded = showFontMenu, onDismissRequest = { showFontMenu = false }) {
+                        PdfEditorAndAnnotator.FontChoice.entries.forEach { choice ->
+                            DropdownMenuItem(
+                                text = { Text(choice.label) },
+                                onClick = {
+                                    onFontChange(choice)
+                                    showFontMenu = false
+                                }
+                            )
+                        }
+                    }
+                }
+
+                // Font size stepper
+                IconButton(onClick = { onSizeDelta(-2f) }, modifier = Modifier.size(34.dp).testTag("format_size_minus")) {
+                    Icon(Icons.Filled.Remove, contentDescription = "Decrease font size", modifier = Modifier.size(16.dp))
+                }
+                Text(
+                    text = "${block.fontSize.roundToInt()}",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                IconButton(onClick = { onSizeDelta(2f) }, modifier = Modifier.size(34.dp).testTag("format_size_plus")) {
+                    Icon(Icons.Filled.Add, contentDescription = "Increase font size", modifier = Modifier.size(16.dp))
+                }
+
+                // Color picker toggle
+                IconButton(
+                    onClick = { showColorRow = !showColorRow },
+                    modifier = Modifier.size(36.dp).testTag("format_color_picker")
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(Icons.Filled.FormatColorText, contentDescription = "Text color", modifier = Modifier.size(16.dp))
+                        Box(Modifier.width(14.dp).height(3.dp).background(Color(block.colorArgb)))
+                    }
+                }
+
+                FormatToggleIcon(Icons.Filled.FormatBold, "Bold", block.bold, "format_bold", onToggleBold)
+                FormatToggleIcon(Icons.Filled.FormatItalic, "Italic", block.italic, "format_italic", onToggleItalic)
+                FormatToggleIcon(Icons.Filled.FormatUnderlined, "Underline", block.underline, "format_underline", onToggleUnderline)
+
+                val alignIcon = when (block.alignment) {
+                    EditorTextAlignment.LEFT -> Icons.AutoMirrored.Filled.FormatAlignLeft
+                    EditorTextAlignment.CENTER -> Icons.Filled.FormatAlignCenter
+                    EditorTextAlignment.RIGHT -> Icons.AutoMirrored.Filled.FormatAlignRight
+                }
+                IconButton(onClick = onCycleAlignment, modifier = Modifier.size(36.dp).testTag("format_align")) {
+                    Icon(alignIcon, contentDescription = "Alignment: ${block.alignment.label}", modifier = Modifier.size(18.dp))
+                }
+
+                // Edit text content button
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = cs.primaryContainer,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(onClick = onEditText)
+                        .testTag("format_edit_text_content")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(Icons.Filled.Edit, contentDescription = "Edit text", tint = cs.primary, modifier = Modifier.size(14.dp))
+                        Text("Edit", style = MaterialTheme.typography.labelMedium, color = cs.primary, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+
+                IconButton(onClick = onDelete, modifier = Modifier.size(36.dp).testTag("format_delete_text")) {
+                    Icon(Icons.Filled.DeleteOutline, contentDescription = "Delete text block", tint = cs.error, modifier = Modifier.size(18.dp))
+                }
+            }
+        }
+
+        // Floating Color Swatch Popover (PDNob reference style)
+        if (showColorRow) {
+            Spacer(Modifier.height(6.dp))
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = cs.surface,
+                shadowElevation = 6.dp,
+                border = BorderStroke(1.dp, cs.outlineVariant)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    EditorColorPalette.textColors.forEach { (name, argb) ->
+                        val selected = block.colorArgb == argb
+                        Box(
+                            modifier = Modifier
+                                .size(24.dp)
+                                .clip(CircleShape)
+                                .background(Color(argb))
+                                .border(
+                                    width = if (selected) 2.5.dp else 1.dp,
+                                    color = if (selected) cs.primary else cs.outlineVariant,
+                                    shape = CircleShape
+                                )
+                                .clickable {
+                                    onColorChange(argb)
+                                    showColorRow = false
+                                }
+                                .testTag("text_color_${name.lowercase().replace(" ", "_")}")
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FloatingImageActionBar(
+    image: EditableImageObject,
+    onReplace: () -> Unit,
+    onRotate: () -> Unit,
+    onToggleLock: () -> Unit,
+    onDelete: () -> Unit
+) {
+    val cs = MaterialTheme.colorScheme
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = cs.surface,
+        shadowElevation = 6.dp,
+        border = BorderStroke(1.dp, cs.outlineVariant),
+        modifier = Modifier.testTag("floating_image_action_bar")
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = cs.primaryContainer,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(onClick = onReplace)
+                    .testTag("image_replace_button")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(Icons.Filled.ImageSearch, contentDescription = "Replace image", tint = cs.primary, modifier = Modifier.size(16.dp))
+                    Text("Replace", style = MaterialTheme.typography.labelMedium, color = cs.primary, fontWeight = FontWeight.SemiBold)
+                }
+            }
+            IconButton(onClick = onRotate, modifier = Modifier.size(36.dp).testTag("image_rotate_button")) {
+                Icon(Icons.Filled.RotateRight, contentDescription = "Rotate image 90 degrees", modifier = Modifier.size(18.dp))
+            }
+            IconButton(onClick = onToggleLock, modifier = Modifier.size(36.dp).testTag("image_aspect_lock_button")) {
+                Icon(
+                    if (image.lockAspectRatio) Icons.Filled.Lock else Icons.Filled.LockOpen,
+                    contentDescription = if (image.lockAspectRatio) "Aspect ratio locked" else "Aspect ratio unlocked",
+                    tint = if (image.lockAspectRatio) cs.primary else cs.onSurfaceVariant,
+                    modifier = Modifier.size(17.dp)
+                )
+            }
+            IconButton(onClick = onDelete, modifier = Modifier.size(36.dp).testTag("image_delete_button")) {
+                Icon(Icons.Filled.DeleteOutline, contentDescription = "Delete image", tint = cs.error, modifier = Modifier.size(18.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun FormatToggleIcon(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    description: String,
+    active: Boolean,
+    testTag: String,
+    onClick: () -> Unit
+) {
+    val cs = MaterialTheme.colorScheme
+    Box(
+        modifier = Modifier
+            .size(34.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (active) cs.primaryContainer else Color.Transparent)
+            .clickable(onClick = onClick)
+            .testTag(testTag),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = description,
+            tint = if (active) cs.primary else cs.onSurface,
+            modifier = Modifier.size(18.dp)
+        )
+    }
+}
+
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawAnnotationOverlay(
+    ann: EditableAnnotation,
+    isSelected: Boolean
+) {
+    val color = Color(ann.colorArgb)
+    val x = ann.x * size.width
+    val y = ann.y * size.height
+    val w = (ann.width * size.width).coerceAtLeast(24f)
+    val h = (ann.height * size.height).coerceAtLeast(14f)
+    val strokePx = (ann.strokeWidthPt * 1.4f).coerceIn(2f, 16f)
+
+    when (ann.tool) {
+        AnnotationTool.HIGHLIGHT -> drawRect(
+            color = color.copy(alpha = 0.36f),
+            topLeft = Offset(x, y),
+            size = Size(w, h)
+        )
+        AnnotationTool.UNDERLINE -> drawLine(
+            color = color,
+            start = Offset(x, y + h),
+            end = Offset(x + w, y + h),
+            strokeWidth = strokePx
+        )
+        AnnotationTool.STRIKETHROUGH -> drawLine(
+            color = color,
+            start = Offset(x, y + h / 2f),
+            end = Offset(x + w, y + h / 2f),
+            strokeWidth = strokePx
+        )
+        AnnotationTool.FREEHAND -> {
+            if (ann.freehandPoints.size >= 2) {
+                val path = Path().apply {
+                    ann.freehandPoints.forEachIndexed { idx, (px, py) ->
+                        if (idx == 0) moveTo(px * size.width, py * size.height)
+                        else lineTo(px * size.width, py * size.height)
+                    }
+                }
+                drawPath(path, color = color, style = Stroke(width = strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round))
+            }
+        }
+        AnnotationTool.RECTANGLE -> drawRect(
+            color = color,
+            topLeft = Offset(x, y),
+            size = Size(w, h.coerceAtLeast(28f)),
+            style = Stroke(width = strokePx)
+        )
+        AnnotationTool.ARROW -> drawArrowShape(
+            start = Offset(x, y),
+            end = Offset((x + w).coerceAtMost(size.width - 8f), (y + h).coerceAtMost(size.height - 8f)),
+            color = color,
+            strokeWidth = strokePx
+        )
+        AnnotationTool.STICKY_NOTE -> {
+            drawRect(color = color, topLeft = Offset(x, y), size = Size(26f, 26f))
+            drawRect(color = Color(0xFF78350F), topLeft = Offset(x, y), size = Size(26f, 26f), style = Stroke(2f))
+        }
+        AnnotationTool.TEXT_BOX -> {
+            drawRect(color = Color(0xFFF8FAFC), topLeft = Offset(x, y), size = Size(w.coerceAtLeast(110f), h.coerceAtLeast(28f)))
+            drawRect(color = color, topLeft = Offset(x, y), size = Size(w.coerceAtLeast(110f), h.coerceAtLeast(28f)), style = Stroke(2f))
+        }
+        AnnotationTool.STAMP_APPROVED -> {
+            drawRect(color = Color(0xFF16A34A), topLeft = Offset(x, y), size = Size(w.coerceAtLeast(110f), 32f), style = Stroke(3f))
+        }
+        AnnotationTool.STAMP_CONFIDENTIAL -> {
+            drawRect(color = Color(0xFFDC2626), topLeft = Offset(x, y), size = Size(w.coerceAtLeast(126f), 32f), style = Stroke(3f))
+        }
+    }
+
+    if (isSelected) {
+        drawRect(
+            color = Color(0xFF5146C7),
+            topLeft = Offset(x - 3f, y - 3f),
+            size = Size(w + 6f, h + 6f),
+            style = Stroke(width = 2f)
+        )
+    }
+}
+
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawArrowShape(
+    start: Offset,
+    end: Offset,
+    color: Color,
+    strokeWidth: Float
+) {
+    drawLine(color = color, start = start, end = end, strokeWidth = strokeWidth, cap = StrokeCap.Round)
+    val angle = atan2((end.y - start.y).toDouble(), (end.x - start.x).toDouble())
+    val head = 14f + strokeWidth * 1.4f
+    val left = Offset(end.x - (head * cos(angle - 0.48)).toFloat(), end.y - (head * sin(angle - 0.48)).toFloat())
+    val right = Offset(end.x - (head * cos(angle + 0.48)).toFloat(), end.y - (head * sin(angle + 0.48)).toFloat())
+    drawLine(color = color, start = end, end = left, strokeWidth = strokeWidth, cap = StrokeCap.Round)
+    drawLine(color = color, start = end, end = right, strokeWidth = strokeWidth, cap = StrokeCap.Round)
+}

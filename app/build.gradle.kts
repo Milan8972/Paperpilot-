@@ -20,6 +20,14 @@ android {
     versionName = "1.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    val subscriptionApiBaseUrl = System.getenv("SUBSCRIPTION_API_BASE_URL") ?: ""
+    val googleDriveClientId = System.getenv("GOOGLE_DRIVE_CLIENT_ID") ?: ""
+    val oneDriveClientId = System.getenv("ONEDRIVE_CLIENT_ID") ?: ""
+    val dropboxAppKey = System.getenv("DROPBOX_APP_KEY") ?: ""
+    buildConfigField("String", "SUBSCRIPTION_API_BASE_URL", "\"$subscriptionApiBaseUrl\"")
+    buildConfigField("String", "GOOGLE_DRIVE_CLIENT_ID", "\"$googleDriveClientId\"")
+    buildConfigField("String", "ONEDRIVE_CLIENT_ID", "\"$oneDriveClientId\"")
+    buildConfigField("String", "DROPBOX_APP_KEY", "\"$dropboxAppKey\"")
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
@@ -119,11 +127,12 @@ dependencies {
   implementation(libs.coil.compose)
   // implementation(libs.converter.moshi)
   implementation(libs.firebase.ai)
-  // implementation(libs.firebase.firestore)
-  // implementation(libs.firebase.auth)
-  // implementation(libs.androidx.credentials)
-  // implementation(libs.androidx.credentials.play.services)
-  // implementation(libs.googleid)
+  implementation(libs.firebase.firestore)
+  implementation(libs.firebase.auth)
+  implementation(libs.billing.ktx)
+  implementation(libs.androidx.credentials)
+  implementation(libs.androidx.credentials.play.services)
+  implementation(libs.googleid)
   implementation(libs.firebase.appcheck.recaptcha)
   implementation(libs.firebase.appcheck.debug)
   implementation(libs.kotlinx.coroutines.android)
@@ -135,7 +144,7 @@ dependencies {
   // implementation(libs.user.messaging.platform)
   // implementation(libs.logging.interceptor)
   // implementation(libs.moshi.kotlin)
-  // implementation(libs.okhttp)
+  implementation(libs.okhttp)
   // implementation(libs.play.services.location)
   // implementation(libs.retrofit)
   testImplementation(libs.androidx.compose.ui.test.junit4)

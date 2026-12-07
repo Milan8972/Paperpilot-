@@ -80,7 +80,8 @@ object ConversionAndImageEngine {
     suspend fun imagesToPdf(
         context: Context,
         bitmaps: List<Bitmap>,
-        outputBaseName: String = "Images_to_PDF"
+        outputBaseName: String = "Images_to_PDF",
+        preserveQuality: Boolean = true
     ): ProcessingOutcome = PdfEngineCore.runSafePdfPipeline(
         context = context,
         operationName = "Images to PDF",
@@ -104,10 +105,14 @@ object ConversionAndImageEngine {
                 val x = (box.width - drawW) / 2f
                 val y = (box.height - drawH) / 2f
 
-                val pdImage = if (bmp.hasAlpha()) {
-                    LosslessFactory.createFromImage(doc, bmp)
+                val pdImage = if (bmp.hasAlpha() || preserveQuality) {
+                    if (bmp.hasAlpha()) {
+                        LosslessFactory.createFromImage(doc, bmp)
+                    } else {
+                        JPEGFactory.createFromImage(doc, bmp, 0.96f)
+                    }
                 } else {
-                    JPEGFactory.createFromImage(doc, bmp, 0.88f)
+                    JPEGFactory.createFromImage(doc, bmp, 0.82f)
                 }
                 PDPageContentStream(doc, page).use { cs ->
                     cs.drawImage(pdImage, x, y, drawW, drawH)
@@ -121,7 +126,7 @@ object ConversionAndImageEngine {
             operationName = "Images to PDF",
             outputFile = outFile,
             outputBytes = outFile.length(),
-            message = "Created ${outFile.name} with $pages page(s) from images.",
+            message = "Created ${outFile.name} with $pages page(s) (${if (preserveQuality) "original quality preserved" else "compact size"}).",
             verified = true
         )
     }

@@ -45,6 +45,7 @@ mlkitTextRecognition = "16.0.1"
 kotlinxCoroutinesPlayServices = "1.10.2"
 playServicesAds = "23.6.0"
 userMessagingPlatform = "3.1.0"
+playBilling = "7.1.1"
 
 
 
@@ -106,6 +107,7 @@ kotlinx-coroutines-play-services = { group = "org.jetbrains.kotlinx", name = "ko
 androidx-compose-material3-window-size = { group = "androidx.compose.material3", name = "material3-window-size-class" }
 play-services-ads = { group = "com.google.android.gms", name = "play-services-ads", version.ref = "playServicesAds" }
 user-messaging-platform = { group = "com.google.android.ump", name = "user-messaging-platform", version.ref = "userMessagingPlatform" }
+billing-ktx = { group = "com.android.billingclient", name = "billing-ktx", version.ref = "playBilling" }
 
 
 

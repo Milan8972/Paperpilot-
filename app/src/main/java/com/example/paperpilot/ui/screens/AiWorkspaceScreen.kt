@@ -34,7 +34,9 @@ import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Lightbulb
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Summarize
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material3.Button
@@ -93,7 +95,10 @@ fun AiWorkspaceScreen(
     workspace: WorkspaceUiState,
     aiState: AiUiState,
     isOnline: Boolean,
+    generativeAiEnabled: Boolean = true,
+    studentExperienceEnabled: Boolean = false,
     onBack: () -> Unit,
+    onOpenPreferences: () -> Unit = {},
     onGrantConsent: (String) -> Unit,
     onRunOfflineAnalysis: (String, String) -> Unit,
     onRunAiAction: (String, AiWorkspaceAction, String, String) -> Unit,
@@ -103,7 +108,9 @@ fun AiWorkspaceScreen(
     var selectedDoc by remember(documents, workspace.activeDocPath) {
         mutableStateOf(documents.firstOrNull { it.filePath == workspace.activeDocPath } ?: documents.firstOrNull())
     }
-    var aiModeTab by remember(isOnline) { mutableIntStateOf(if (isOnline) 0 else 1) } // 0: Online AI Chat, 1: Offline Local Analyzer
+    var aiModeTab by remember(isOnline, generativeAiEnabled) {
+        mutableIntStateOf(if (isOnline && generativeAiEnabled) 0 else 1)
+    } // 0: Online AI Chat, 1: Offline Local Analyzer
     var selectedAction by remember { mutableStateOf(AiWorkspaceAction.CHAT) }
     var lastSubmittedPrompt by remember { mutableStateOf("Summarize the key findings of this document.") }
     var userQuestion by remember { mutableStateOf("") }
@@ -116,6 +123,7 @@ fun AiWorkspaceScreen(
     val languages = listOf("Spanish", "French", "German", "Japanese", "Arabic", "Portuguese", "Hindi")
 
     fun triggerOnlineAction(action: AiWorkspaceAction, promptText: String) {
+        if (!generativeAiEnabled) return
         val doc = selectedDoc ?: return
         selectedAction = action
         lastSubmittedPrompt = promptText.ifBlank { "${action.label}: ${doc.displayName}" }
@@ -195,19 +203,148 @@ fun AiWorkspaceScreen(
             item {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(
-                        selected = aiModeTab == 0,
-                        onClick = { aiModeTab = 0 },
-                        label = { Text(if (isOnline) "Online AI Chat" else "Online AI (Offline)") },
+                        selected = aiModeTab == 0 && generativeAiEnabled,
+                        enabled = generativeAiEnabled,
+                        onClick = { if (generativeAiEnabled) aiModeTab = 0 },
+                        label = {
+                            Text(
+                                when {
+                                    !generativeAiEnabled -> "Online AI (Disabled)"
+                                    isOnline -> "Online AI Chat"
+                                    else -> "Online AI (Offline)"
+                                }
+                            )
+                        },
                         leadingIcon = { Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp)) },
                         modifier = Modifier.testTag("tab_online_ai")
                     )
                     FilterChip(
-                        selected = aiModeTab == 1,
+                        selected = aiModeTab == 1 || !generativeAiEnabled,
                         onClick = { aiModeTab = 1 },
                         label = { Text("Offline Analyzer") },
                         leadingIcon = { Icon(Icons.Filled.Analytics, contentDescription = null, modifier = Modifier.size(16.dp)) },
                         modifier = Modifier.testTag("tab_offline_ai")
                     )
+                }
+            }
+
+            if (!generativeAiEnabled) {
+                item {
+                    Surface(
+                        color = StatusAmber.copy(alpha = 0.12f),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, StatusAmber.copy(alpha = 0.4f)),
+                        modifier = Modifier.fillMaxWidth().testTag("ai_disabled_notice")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(Icons.Filled.Security, contentDescription = null, tint = StatusAmber)
+                                Text(
+                                    "Generative AI is disabled in Preferences",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            Text(
+                                "No document content is sent to cloud AI services while disabled. You can continue using the 100% on-device Offline Analyzer below or re-enable Generative AI in Preferences.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            OutlinedButton(
+                                onClick = onOpenPreferences,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.testTag("ai_open_preferences_button")
+                            ) {
+                                Icon(Icons.Filled.Settings, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Open Preferences")
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (studentExperienceEnabled) {
+                item {
+                    Card(
+                        shape = RoundedCornerShape(14.dp),
+                        colors = CardDefaults.cardColors(containerColor = PaperIndigo.copy(alpha = 0.08f)),
+                        border = BorderStroke(1.dp, PaperIndigo.copy(alpha = 0.30f)),
+                        modifier = Modifier.fillMaxWidth().testTag("student_experience_card")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(Icons.Filled.School, contentDescription = null, tint = PaperIndigo, modifier = Modifier.size(20.dp))
+                                Text(
+                                    "Student Experience Active",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = PaperIndigo
+                                )
+                            }
+                            Text(
+                                "Generate structured study guides, key topics, concise summaries, and exam flashcards from the active PDF.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                FilterChip(
+                                    selected = false,
+                                    enabled = selectedDoc != null,
+                                    onClick = {
+                                        if (generativeAiEnabled && isOnline && aiModeTab == 0) {
+                                            triggerOnlineAction(AiWorkspaceAction.NOTES, "Create a structured student study guide with key definitions, main themes, and review questions.")
+                                        } else {
+                                            selectedDoc?.let { onRunOfflineAnalysis(it.filePath, "key concepts definitions summary") }
+                                        }
+                                    },
+                                    label = { Text("Study Guide") },
+                                    modifier = Modifier.testTag("student_study_guide_chip")
+                                )
+                                FilterChip(
+                                    selected = false,
+                                    enabled = selectedDoc != null,
+                                    onClick = {
+                                        if (generativeAiEnabled && isOnline && aiModeTab == 0) {
+                                            triggerOnlineAction(AiWorkspaceAction.EXTRACT_POINTS, "Extract the top key topics and learning objectives from this PDF.")
+                                        } else {
+                                            selectedDoc?.let { onRunOfflineAnalysis(it.filePath, "main topics key points") }
+                                        }
+                                    },
+                                    label = { Text("Key Topics") },
+                                    modifier = Modifier.testTag("student_key_topics_chip")
+                                )
+                                FilterChip(
+                                    selected = false,
+                                    enabled = selectedDoc != null,
+                                    onClick = {
+                                        if (generativeAiEnabled && isOnline && aiModeTab == 0) {
+                                            triggerOnlineAction(AiWorkspaceAction.FLASHCARDS, "Generate study flashcards (Q&A) for exam review.")
+                                        } else {
+                                            selectedDoc?.let { onRunOfflineAnalysis(it.filePath, "important facts formulas terms") }
+                                        }
+                                    },
+                                    label = { Text("Flashcards") },
+                                    modifier = Modifier.testTag("student_flashcards_chip")
+                                )
+                            }
+                        }
+                    }
                 }
             }
 
@@ -259,7 +396,7 @@ fun AiWorkspaceScreen(
                 }
             }
 
-            if (aiModeTab == 1) {
+            if (aiModeTab == 1 || !generativeAiEnabled) {
                 // 100% OFFLINE LOCAL DOCUMENT ANALYZER
                 item {
                     Surface(
@@ -577,10 +714,10 @@ fun AiWorkspaceScreen(
                 modifier = Modifier
                     .size(46.dp)
                     .clip(CircleShape)
-                    .background(if (selectedDoc != null && (aiModeTab == 1 || isOnline)) PaperIndigo else Color.Gray)
-                    .clickable(enabled = selectedDoc != null && (aiModeTab == 1 || isOnline)) {
+                    .background(if (selectedDoc != null && (aiModeTab == 1 || !generativeAiEnabled || isOnline)) PaperIndigo else Color.Gray)
+                    .clickable(enabled = selectedDoc != null && (aiModeTab == 1 || !generativeAiEnabled || isOnline)) {
                         val prompt = userQuestion.trim()
-                        if (aiModeTab == 1) {
+                        if (aiModeTab == 1 || !generativeAiEnabled) {
                             selectedDoc?.let { onRunOfflineAnalysis(it.filePath, prompt) }
                         } else {
                             triggerOnlineAction(AiWorkspaceAction.CHAT, prompt.ifBlank { "Summarize the key findings of this document." })

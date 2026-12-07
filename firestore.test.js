@@ -223,3 +223,125 @@ test("Team workspaces: owner create, filtered query, and future timestamp reject
     })
   );
 });
+
+test("Memberships: owner read-only allowed; cross-user read, list, and client Pro spoofing denied", async () => {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("memberships").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      purchaseTokenHash: "sha256_hash_abc123",
+      productId: "paperpilot_pro_subscription",
+      basePlanId: "yearly-base",
+      status: "PRO_ACTIVE",
+      purchaseTimeMillis: Date.now() - 86400000,
+      expirationTimeMillis: Date.now() + 86400000 * 364,
+      autoRenewing: true,
+      inFreeTrial: false,
+      verifiedAtMillis: Date.now(),
+      lastSyncedAtMillis: Date.now(),
+    });
+  });
+
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+
+  // Owner can read own server-verified membership
+  await assertSucceeds(aliceDb.collection("memberships").doc(ALICE_UID).get());
+
+  // Cross-user read, collection list, and unauth read denied
+  await assertFails(bobDb.collection("memberships").doc(ALICE_UID).get());
+  await assertFails(aliceDb.collection("memberships").get());
+  await assertFails(unauthDb.collection("memberships").doc(ALICE_UID).get());
+
+  // Client MUST NEVER be allowed to spoof or mutate PRO_ACTIVE directly
+  await assertFails(
+    bobDb.collection("memberships").doc(BOB_UID).set({
+      userId: BOB_UID,
+      status: "PRO_ACTIVE",
+      expirationTimeMillis: Date.now() + 86400000 * 365,
+      verifiedAtMillis: Date.now(),
+      lastSyncedAtMillis: Date.now(),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("memberships").doc(ALICE_UID).update({
+      expirationTimeMillis: Date.now() + 86400000 * 999,
+    })
+  );
+  await assertFails(aliceDb.collection("memberships").doc(ALICE_UID).delete());
+});
+
+test("Support tickets & feature requests: owner create/query allowed; cross-user, unauth, and response tampering denied", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const now = new Date(Date.now() - 2000);
+
+  // Support ticket create succeeds for owner
+  await assertSucceeds(
+    aliceDb.collection("support_tickets").doc("tk_1001").set({
+      ownerId: ALICE_UID,
+      subject: "OCR output spacing",
+      category: "PDF_TOOLS",
+      description: "Scanned receipt OCR misses line breaks on narrow receipts.",
+      includeDiagnostics: true,
+      diagnosticSummary: "PaperPilot v1.0 (SDK 36)",
+      attachmentName: "receipt_sample.png",
+      status: "OPEN",
+      latestResponse: "",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Scoped owner list succeeds; unfiltered list and cross-user get fail
+  await assertSucceeds(
+    aliceDb.collection("support_tickets").where("ownerId", "==", ALICE_UID).get()
+  );
+  await assertFails(aliceDb.collection("support_tickets").get());
+  await assertFails(bobDb.collection("support_tickets").doc("tk_1001").get());
+  await assertFails(unauthDb.collection("support_tickets").doc("tk_1001").get());
+
+  // Client cannot forge support staff response
+  await assertFails(
+    aliceDb.collection("support_tickets").doc("tk_1001").update({
+      latestResponse: "Forged staff reply",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Owner can close own ticket
+  await assertSucceeds(
+    aliceDb.collection("support_tickets").doc("tk_1001").update({
+      status: "CLOSED",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Feature request create succeeds for owner; update/delete and cross-user denied
+  await assertSucceeds(
+    aliceDb.collection("feature_requests").doc("fr_abcdef123456").set({
+      ownerId: ALICE_UID,
+      title: "Dark sepia reading theme",
+      category: "PREFERENCES",
+      description: "Add a warm sepia paper tint option inside the PDF reader.",
+      attachmentName: "",
+      fingerprint: "abcdef1234567890",
+      status: "SUBMITTED",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("feature_requests").where("ownerId", "==", ALICE_UID).get()
+  );
+  await assertFails(bobDb.collection("feature_requests").doc("fr_abcdef123456").get());
+  await assertFails(
+    aliceDb.collection("feature_requests").doc("fr_abcdef123456").update({
+      status: "SHIPPED",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+});
+

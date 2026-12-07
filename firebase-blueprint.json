@@ -78,12 +78,74 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["ownerId", "name", "description", "memberUids", "createdAt", "updatedAt"]
+    },
+    "MembershipRecord": {
+      "title": "MembershipRecord",
+      "description": "Server-verified PaperPilot Pro subscription entitlement (read-only for authenticated owner).",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "purchaseTokenHash": { "type": "string" },
+        "productId": { "type": "string" },
+        "basePlanId": { "type": "string" },
+        "status": {
+          "type": "string",
+          "enum": ["FREE", "PRO_ACTIVE", "PRO_EXPIRED", "PRO_CANCELLED", "PAYMENT_PENDING", "PAYMENT_FAILED"]
+        },
+        "purchaseTimeMillis": { "type": "integer" },
+        "expirationTimeMillis": { "type": "integer" },
+        "autoRenewing": { "type": "boolean" },
+        "inFreeTrial": { "type": "boolean" },
+        "verifiedAtMillis": { "type": "integer" },
+        "lastSyncedAtMillis": { "type": "integer" }
+      },
+      "required": ["userId", "status", "verifiedAtMillis", "lastSyncedAtMillis"]
+    },
+    "SupportTicket": {
+      "title": "SupportTicket",
+      "description": "User support request submitted from Help & Support -> Ask Our Experts.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string" },
+        "subject": { "type": "string" },
+        "category": { "type": "string", "enum": ["PDF_TOOLS", "SUBSCRIPTION", "ACCOUNT", "CLOUD_SYNC", "BUG_REPORT", "OTHER"] },
+        "description": { "type": "string" },
+        "includeDiagnostics": { "type": "boolean" },
+        "diagnosticSummary": { "type": "string" },
+        "attachmentName": { "type": "string" },
+        "status": { "type": "string", "enum": ["OPEN", "IN_PROGRESS", "ANSWERED", "CLOSED"] },
+        "latestResponse": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "subject", "category", "description", "includeDiagnostics", "diagnosticSummary", "attachmentName", "status", "latestResponse", "createdAt", "updatedAt"]
+    },
+    "FeatureRequest": {
+      "title": "FeatureRequest",
+      "description": "User feature request with duplicate-prevention fingerprint.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string" },
+        "title": { "type": "string" },
+        "category": { "type": "string", "enum": ["EDITOR", "FILES_CLOUD", "SCANNER_OCR", "AI_STUDY", "PREFERENCES", "PERFORMANCE", "OTHER"] },
+        "description": { "type": "string" },
+        "attachmentName": { "type": "string" },
+        "fingerprint": { "type": "string" },
+        "status": { "type": "string", "enum": ["SUBMITTED", "UNDER_REVIEW", "PLANNED", "SHIPPED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "title", "category", "description", "attachmentName", "fingerprint", "status", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserProfile" },
       "description": "Per-user profile and preference settings"
+    },
+    "/memberships/{userId}": {
+      "schema": { "$ref": "#/entities/MembershipRecord" },
+      "description": "Server-verified PaperPilot Pro subscription entitlements (client read-only)"
     },
     "/shared_documents/{docId}": {
       "schema": { "$ref": "#/entities/SharedDocument" },
@@ -100,6 +162,14 @@
     "/workspaces/{workspaceId}": {
       "schema": { "$ref": "#/entities/TeamWorkspace" },
       "description": "Collaborative team workspaces"
+    },
+    "/support_tickets/{ticketId}": {
+      "schema": { "$ref": "#/entities/SupportTicket" },
+      "description": "User support requests and ticket status tracking"
+    },
+    "/feature_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/FeatureRequest" },
+      "description": "Deduplicated user feature requests"
     }
   }
 }

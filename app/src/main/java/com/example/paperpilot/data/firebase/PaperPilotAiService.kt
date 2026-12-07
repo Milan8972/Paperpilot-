@@ -136,4 +136,33 @@ class PaperPilotAiService {
             accumulated.toString()
         }
     }
+
+    /**
+     * Generates a clean structured document draft (Heading / Subheading / Body) for the Create Studio
+     * using Firebase AI Logic with automatic model failover.
+     */
+    suspend fun generateCreativeDraft(userPrompt: String): Triple<String, String, String> {
+        val prompt = """
+            Create a polished, ready-to-print document for this request: "$userPrompt".
+            Format your response strictly in three sections separated by the exact markers below (no markdown fences):
+            HEADING: <short uppercase title>
+            SUBHEADING: <one concise subtitle line>
+            BODY:
+            <clean structured multi-line body ready for a PDF template>
+        """.trimIndent()
+        val raw = runWithFallback { model ->
+            model.generateContent(prompt).text.orEmpty()
+        }
+        val heading = Regex("HEADING:\\s*(.+)").find(raw)?.groupValues?.getOrNull(1)?.trim()
+            ?.takeIf { it.isNotBlank() } ?: userPrompt.uppercase().take(48)
+        val subheading = Regex("SUBHEADING:\\s*(.+)").find(raw)?.groupValues?.getOrNull(1)?.trim()
+            ?.takeIf { it.isNotBlank() } ?: "Created with PaperPilot Studio"
+        val bodyIdx = raw.indexOf("BODY:")
+        val body = if (bodyIdx >= 0) {
+            raw.substring(bodyIdx + 5).trim()
+        } else {
+            raw.trim().ifBlank { "Generated document draft for: $userPrompt" }
+        }
+        return Triple(heading, subheading, body)
+    }
 }

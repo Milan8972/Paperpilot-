@@ -2,42 +2,44 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// PaperPilot Brand Identity Tokens
-val PaperIndigo = Color(0xFF5146C7)
-val PaperAccent = Color(0xFF7467E8)
-val PaperDeepNavy = Color(0xFF17113F)
-val PaperLightBg = Color(0xFFF4F5F9)
-val PaperDarkBg = Color(0xFF151923)
+// Mr PaperPilot Official Brand & Action Palette
+val PaperIndigo = Color(0xFF0866E8)        // Blue accent (#0866E8) for selected navigation, FAB, and primary actions
+val PaperAccent = Color(0xFF2B7EF2)        // Soft bright blue accent
+val PaperCrimson = Color(0xFFE52432)       // Official Mr PaperPilot primary red (#E52432)
+val PaperDeepNavy = Color(0xFF171717)      // Crisp black primary ink (#171717)
+val PaperLightBg = Color(0xFFFFFFFF)       // Pure crisp white background (#FFFFFF)
+val PaperDarkBg = Color(0xFF11141C)        // Clean dark mode canvas
+val ProCrownPurple = Color(0xFF6E38F7)     // Premium crown badge accent
 
 // Light Theme Surfaces & Inks
 val LightSurface = Color(0xFFFFFFFF)
-val LightSurfaceVariant = Color(0xFFECEEF6)
-val LightSurfaceContainerLow = Color(0xFFF8F9FC)
-val LightSurfaceContainerHigh = Color(0xFFE6E8F2)
-val LightOnSurface = Color(0xFF141726)
-val LightOnSurfaceVariant = Color(0xFF555B73)
-val LightOutline = Color(0xFFD6DAE8)
-val LightOutlineVariant = Color(0xFFE5E8F2)
-val LightPrimaryContainer = Color(0xFFE6E3FF)
-val LightOnPrimaryContainer = Color(0xFF17113F)
-val LightSecondaryContainer = Color(0xFFEDE9FE)
-val LightOnSecondaryContainer = Color(0xFF281F78)
+val LightSurfaceVariant = Color(0xFFF7F7F7)
+val LightSurfaceContainerLow = Color(0xFFF7F7F7)
+val LightSurfaceContainerHigh = Color(0xFFEEEEEE)
+val LightOnSurface = Color(0xFF171717)
+val LightOnSurfaceVariant = Color(0xFF777777)
+val LightOutline = Color(0xFFD6D8DC)
+val LightOutlineVariant = Color(0xFFEAECEF)
+val LightPrimaryContainer = Color(0xFFE8F1FD)
+val LightOnPrimaryContainer = Color(0xFF0866E8)
+val LightSecondaryContainer = Color(0xFFF7F7F7)
+val LightOnSecondaryContainer = Color(0xFF171717)
 
 // Dark Theme Surfaces & Inks
-val DarkSurface = Color(0xFF1D2230)
-val DarkSurfaceVariant = Color(0xFF262D40)
-val DarkSurfaceContainerLow = Color(0xFF191E2B)
-val DarkSurfaceContainerHigh = Color(0xFF2C344A)
-val DarkOnSurface = Color(0xFFF1F3FA)
-val DarkOnSurfaceVariant = Color(0xFFA3ACC4)
-val DarkOutline = Color(0xFF39425C)
-val DarkOutlineVariant = Color(0xFF2A3146)
-val DarkPrimaryContainer = Color(0xFF2F287A)
-val DarkOnPrimaryContainer = Color(0xFFE7E4FF)
-val DarkSecondaryContainer = Color(0xFF342C6E)
-val DarkOnSecondaryContainer = Color(0xFFEAE6FF)
+val DarkSurface = Color(0xFF1A1E29)
+val DarkSurfaceVariant = Color(0xFF242A38)
+val DarkSurfaceContainerLow = Color(0xFF161A24)
+val DarkSurfaceContainerHigh = Color(0xFF2A3142)
+val DarkOnSurface = Color(0xFFF3F4F6)
+val DarkOnSurfaceVariant = Color(0xFF9CA3AF)
+val DarkOutline = Color(0xFF374151)
+val DarkOutlineVariant = Color(0xFF2B3242)
+val DarkPrimaryContainer = Color(0xFF1E3A8A)
+val DarkOnPrimaryContainer = Color(0xFFDBEAFE)
+val DarkSecondaryContainer = Color(0xFF272E3F)
+val DarkOnSecondaryContainer = Color(0xFFE5E7EB)
 
-// Semantic Status & Tool Category Accents
+// Semantic Status & Pastel Square Tool Tints
 val StatusEmerald = Color(0xFF16A34A)
 val StatusEmeraldContainer = Color(0xFFDCFCE7)
 val StatusAmber = Color(0xFFD97706)
@@ -48,3 +50,13 @@ val ToolCyan = Color(0xFF0284C7)
 val ToolTeal = Color(0xFF0D9488)
 val ToolRose = Color(0xFFE11D48)
 val ToolViolet = Color(0xFF7C3AED)
+
+// Pastel Icon Tile Backgrounds (matching clean minimal square tool icons)
+val PastelBlueBg = Color(0xFFEFF6FF)
+val PastelMintBg = Color(0xFFECFDF5)
+val PastelPurpleBg = Color(0xFFF5F3FF)
+val PastelRoseBg = Color(0xFFFFF1F2)
+val PastelAmberBg = Color(0xFFFFFBEB)
+val PastelSkyBg = Color(0xFFF0F9FF)
+val PastelIndigoBg = Color(0xFFEEF2FF)
+val PastelTealBg = Color(0xFFF0FDFA)

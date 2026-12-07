@@ -89,6 +89,32 @@ service cloud.firestore {
              isValidTimestamp(data.updatedAt);
     }
 
+    function isValidSupportTicket(data) {
+      return data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+             data.subject is string && data.subject.size() >= 3 && data.subject.size() <= 120 &&
+             data.category in ['PDF_TOOLS', 'SUBSCRIPTION', 'ACCOUNT', 'CLOUD_SYNC', 'BUG_REPORT', 'OTHER'] &&
+             data.description is string && data.description.size() >= 5 && data.description.size() <= 2000 &&
+             data.includeDiagnostics is bool &&
+             data.diagnosticSummary is string && data.diagnosticSummary.size() <= 1000 &&
+             data.attachmentName is string && data.attachmentName.size() <= 160 &&
+             data.status in ['OPEN', 'IN_PROGRESS', 'ANSWERED', 'CLOSED'] &&
+             data.latestResponse is string && data.latestResponse.size() <= 2000 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidFeatureRequest(data) {
+      return data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+             data.title is string && data.title.size() >= 3 && data.title.size() <= 120 &&
+             data.category in ['EDITOR', 'FILES_CLOUD', 'SCANNER_OCR', 'AI_STUDY', 'PREFERENCES', 'PERFORMANCE', 'OTHER'] &&
+             data.description is string && data.description.size() >= 5 && data.description.size() <= 2000 &&
+             data.attachmentName is string && data.attachmentName.size() <= 160 &&
+             data.fingerprint is string && data.fingerprint.size() >= 8 && data.fingerprint.size() <= 64 &&
+             data.status in ['SUBMITTED', 'UNDER_REVIEW', 'PLANNED', 'SHIPPED'] &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
     // 1. User profiles (owner-only isolation)
     match /users/{userId} {
       allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
@@ -209,6 +235,52 @@ service cloud.firestore {
                        incoming().createdAt == existing().createdAt &&
                        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'memberUids', 'updatedAt']);
       allow delete: if isSignedIn() && isValidId(workspaceId) && existing().ownerId == request.auth.uid;
+    }
+
+    // 5. Verified PaperPilot Pro Memberships (owner read-only; writes strictly server Admin SDK only)
+    match /memberships/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow list: if false;
+      allow create, update, delete: if false;
+    }
+
+    // 6. Help & Support Tickets (owner isolated; server writes latestResponse)
+    match /support_tickets/{ticketId} {
+      allow get: if isSignedIn() && isValidId(ticketId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isSignedIn() &&
+                       isValidId(ticketId) &&
+                       incoming().ownerId == request.auth.uid &&
+                       incoming().status == 'OPEN' &&
+                       incoming().latestResponse == '' &&
+                       incoming().keys().hasAll(['ownerId', 'subject', 'category', 'description', 'includeDiagnostics', 'diagnosticSummary', 'attachmentName', 'status', 'latestResponse', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['ownerId', 'subject', 'category', 'description', 'includeDiagnostics', 'diagnosticSummary', 'attachmentName', 'status', 'latestResponse', 'createdAt', 'updatedAt']) &&
+                       isValidSupportTicket(incoming());
+      allow update: if isSignedIn() &&
+                       isValidId(ticketId) &&
+                       existing().ownerId == request.auth.uid &&
+                       existing().status != 'CLOSED' &&
+                       isValidSupportTicket(incoming()) &&
+                       incoming().ownerId == existing().ownerId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().latestResponse == existing().latestResponse &&
+                       incoming().status in ['OPEN', 'CLOSED'] &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['description', 'status', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // 7. Deduplicated Feature Requests (owner isolated; immutable after submission)
+    match /feature_requests/{requestId} {
+      allow get: if isSignedIn() && isValidId(requestId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isSignedIn() &&
+                       isValidId(requestId) &&
+                       incoming().ownerId == request.auth.uid &&
+                       incoming().status == 'SUBMITTED' &&
+                       incoming().keys().hasAll(['ownerId', 'title', 'category', 'description', 'attachmentName', 'fingerprint', 'status', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['ownerId', 'title', 'category', 'description', 'attachmentName', 'fingerprint', 'status', 'createdAt', 'updatedAt']) &&
+                       isValidFeatureRequest(incoming());
+      allow update, delete: if false;
     }
   }
 }

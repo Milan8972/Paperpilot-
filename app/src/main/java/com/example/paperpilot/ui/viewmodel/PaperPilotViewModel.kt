@@ -1,5 +1,6 @@
 package com.example.paperpilot.ui.viewmodel
 
+import android.app.Activity
 import android.app.Application
 import android.content.Context
 import android.content.Intent
@@ -18,13 +19,30 @@ import android.util.Log
 import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.paperpilot.auth.AuthUiState
+import com.example.paperpilot.auth.PaperPilotAuthManager
+import com.example.paperpilot.cloud.CloudFileItem
+import com.example.paperpilot.cloud.CloudProviderConnectionStatus
+import com.example.paperpilot.cloud.CloudProviderId
+import com.example.paperpilot.cloud.CloudProvidersRepository
+import com.example.paperpilot.data.firebase.FeatureCategory
+import com.example.paperpilot.data.firebase.FeatureRequestRecord
 import com.example.paperpilot.data.firebase.PaperPilotAiService
+import com.example.paperpilot.data.firebase.SupportCategory
+import com.example.paperpilot.data.firebase.SupportRepository
+import com.example.paperpilot.data.firebase.SupportTicketRecord
 import com.example.paperpilot.data.local.BookmarkEntity
+import com.example.paperpilot.data.local.CrashReportMode
 import com.example.paperpilot.data.local.LocalDocumentEntity
 import com.example.paperpilot.data.local.PaperPilotDatabase
 import com.example.paperpilot.data.local.PreferencesRepository
 import com.example.paperpilot.data.local.ProcessingJobEntity
+import com.example.paperpilot.data.local.StarredFileLocation
 import com.example.paperpilot.data.local.UserPreferences
+import com.example.paperpilot.ui.screens.PdfSpaceCollection
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.UUID
 import com.example.paperpilot.domain.model.AiWorkspaceAction
 import com.example.paperpilot.domain.model.AnnotationTool
 import com.example.paperpilot.domain.model.BatchItemReport
@@ -54,6 +72,12 @@ import com.example.paperpilot.engine.PdfSecurityAndFormsEngine
 import com.example.paperpilot.engine.LocalAnalysisReport
 import com.example.paperpilot.engine.LocalDocumentAnalyzer
 import com.example.paperpilot.engine.TemplateAndBatchEngine
+import com.example.paperpilot.subscription.AndroidMembershipStore
+import com.example.paperpilot.subscription.GooglePlayBillingGateway
+import com.example.paperpilot.subscription.HttpsSubscriptionVerificationClient
+import com.example.paperpilot.subscription.PaperPilotSubscriptionController
+import com.example.paperpilot.subscription.SubscriptionPlanType
+import com.example.paperpilot.subscription.SubscriptionUiState
 import com.example.paperpilot.util.NetworkMonitor
 import com.example.ui.theme.ThemeMode
 import kotlinx.coroutines.CancellationException
@@ -120,6 +144,20 @@ class PaperPilotViewModel(application: Application) : AndroidViewModel(applicati
     private val historyDao = db.historyDao()
     private val prefsRepo = PreferencesRepository(appContext)
     private val aiService = PaperPilotAiService()
+    private val authManager = PaperPilotAuthManager(appContext)
+    private val cloudRepo = CloudProvidersRepository(appContext)
+    private val supportRepo = SupportRepository(appContext)
+    private val spacesPrefs = appContext.getSharedPreferences("paperpilot_pdf_spaces", Context.MODE_PRIVATE)
+    private val subscriptionController = PaperPilotSubscriptionController(
+        packageName = appContext.packageName,
+        billingGateway = GooglePlayBillingGateway(appContext),
+        verificationApi = HttpsSubscriptionVerificationClient(),
+        membershipStore = AndroidMembershipStore(appContext),
+        scope = viewModelScope
+    )
+
+    val authState: StateFlow<AuthUiState> = authManager.state
+    val subscriptionState: StateFlow<SubscriptionUiState> = subscriptionController.state
 
     val documents: StateFlow<List<LocalDocumentEntity>> = docDao.observeAllDocuments()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
@@ -145,6 +183,31 @@ class PaperPilotViewModel(application: Application) : AndroidViewModel(applicati
     private val _aiState = MutableStateFlow<AiUiState>(AiUiState.Idle)
     val aiState: StateFlow<AiUiState> = _aiState.asStateFlow()
 
+    private val _cloudStatuses = MutableStateFlow<Map<CloudProviderId, CloudProviderConnectionStatus>>(emptyMap())
+    val cloudStatuses: StateFlow<Map<CloudProviderId, CloudProviderConnectionStatus>> = _cloudStatuses.asStateFlow()
+
+    private val _cloudItems = MutableStateFlow<List<CloudFileItem>>(emptyList())
+    val cloudItems: StateFlow<List<CloudFileItem>> = _cloudItems.asStateFlow()
+
+    private val _isCloudLoading = MutableStateFlow(false)
+    val isCloudLoading: StateFlow<Boolean> = _isCloudLoading.asStateFlow()
+
+    private val _cloudError = MutableStateFlow<String?>(null)
+    val cloudError: StateFlow<String?> = _cloudError.asStateFlow()
+
+    private val _pdfSpaces = MutableStateFlow<List<PdfSpaceCollection>>(emptyList())
+    val pdfSpaces: StateFlow<List<PdfSpaceCollection>> = _pdfSpaces.asStateFlow()
+
+    @Suppress("OPT_IN_USAGE")
+    val supportTickets: StateFlow<List<SupportTicketRecord>> = authState
+        .flatMapLatest { auth -> supportRepo.observeSupportTickets(auth.user?.uid) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    @Suppress("OPT_IN_USAGE")
+    val featureRequests: StateFlow<List<FeatureRequestRecord>> = authState
+        .flatMapLatest { auth -> supportRepo.observeFeatureRequests(auth.user?.uid) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
     @Suppress("OPT_IN_USAGE")
     val activeBookmarks: StateFlow<List<BookmarkEntity>> = _workspace
         .flatMapLatest { state ->
@@ -165,6 +228,48 @@ class PaperPilotViewModel(application: Application) : AndroidViewModel(applicati
         PdfEngineCore.ensureInitialized(appContext)
         initializeTts()
         seedAndIndexLocalWorkspace()
+        refreshCloudStatuses()
+        loadPdfSpaces()
+        viewModelScope.launch {
+            authState.collect { auth ->
+                subscriptionController.onAuthUserChanged(auth.user?.uid)
+                refreshCloudStatuses()
+            }
+        }
+        viewModelScope.launch {
+            subscriptionController.refreshCatalog()
+        }
+    }
+
+    // --- PAPERPILOT PRO SUBSCRIPTIONS ---
+
+    fun selectSubscriptionPlan(planType: SubscriptionPlanType) {
+        subscriptionController.selectPlan(planType)
+    }
+
+    fun refreshSubscriptionCatalog() {
+        viewModelScope.launch { subscriptionController.refreshCatalog() }
+    }
+
+    fun startProSubscriptionPurchase(activity: Activity, planType: SubscriptionPlanType) {
+        subscriptionController.startPurchase(activity, planType)
+    }
+
+    fun restoreProPurchases() {
+        viewModelScope.launch {
+            val res = subscriptionController.restorePurchases()
+            res.onFailure { err ->
+                _workspace.update { it.copy(statusBanner = err.localizedMessage ?: "Restore failed.") }
+            }
+        }
+    }
+
+    fun evaluateSubscriptionExpiration() {
+        subscriptionController.evaluateExpiration()
+    }
+
+    fun clearSubscriptionMessages() {
+        subscriptionController.clearMessages()
     }
 
     private fun initializeTts() {
@@ -251,6 +356,455 @@ class PaperPilotViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch { prefsRepo.setDefaultSaveLocation(location) }
     }
 
+    fun setScanQuality(quality: String) {
+        viewModelScope.launch { prefsRepo.setScanQuality(quality) }
+    }
+
+    fun setOcrLanguage(language: String) {
+        viewModelScope.launch { prefsRepo.setOcrLanguage(language) }
+    }
+
+    fun setCompressionQuality(quality: String) {
+        viewModelScope.launch { prefsRepo.setCompressionQuality(quality) }
+    }
+
+    fun setSavedSignatureDefaults(signature: String, initials: String) {
+        viewModelScope.launch { prefsRepo.setSavedSignature(signature, initials) }
+    }
+
+    // --- MODULE 3: COMPLETE PREFERENCES CONTROLS ---
+
+    fun setProcessingNotificationsEnabled(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setProcessingNotificationsEnabled(enabled) }
+    }
+
+    fun setCloudUploadNotificationsEnabled(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setCloudUploadNotificationsEnabled(enabled) }
+    }
+
+    fun setGenerativeAiEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsRepo.setGenerativeAiEnabled(enabled)
+            if (!enabled) {
+                _aiState.value = AiUiState.Idle
+            }
+        }
+    }
+
+    fun setStudentExperienceEnabled(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setStudentExperienceEnabled(enabled) }
+    }
+
+    fun setOpenImagesInEditor(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setOpenImagesInEditor(enabled) }
+    }
+
+    fun setPreviewScreenshotsInPaperPilot(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setPreviewScreenshotsInPaperPilot(enabled) }
+    }
+
+    fun setSnippetSharingEnabled(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setSnippetSharingEnabled(enabled) }
+    }
+
+    fun setSendUsageInfo(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setSendUsageInfo(enabled) }
+    }
+
+    fun setCrashReportMode(mode: CrashReportMode) {
+        viewModelScope.launch { prefsRepo.setCrashReportMode(mode) }
+    }
+
+    fun setAutoLiquidMode(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setAutoLiquidMode(enabled) }
+    }
+
+    fun setLiquidModeWifiOnly(wifiOnly: Boolean) {
+        viewModelScope.launch { prefsRepo.setLiquidModeWifiOnly(wifiOnly) }
+    }
+
+    fun setStarredFileLocation(location: StarredFileLocation, customUri: String? = null, customLabel: String? = null) {
+        viewModelScope.launch { prefsRepo.setStarredFileLocation(location, customUri, customLabel) }
+    }
+
+    fun setFormAutoSuggestionsEnabled(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setFormAutoSuggestionsEnabled(enabled) }
+    }
+
+    fun recordFormSuggestions(words: Collection<String>) {
+        viewModelScope.launch { prefsRepo.recordFormSuggestions(words) }
+    }
+
+    fun clearFormSuggestions() {
+        viewModelScope.launch {
+            prefsRepo.clearFormSuggestions()
+            _workspace.update { it.copy(statusBanner = "Saved form auto-suggestions cleared.") }
+        }
+    }
+
+    fun setAuthorName(name: String) {
+        viewModelScope.launch { prefsRepo.setAuthorName(name) }
+    }
+
+    fun setScreenBrightnessLock(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setScreenBrightnessLock(enabled) }
+    }
+
+    fun setDoNotSellOrSharePersonalInfo(optOut: Boolean) {
+        viewModelScope.launch {
+            prefsRepo.setDoNotSellOrSharePersonalInfo(optOut)
+            _workspace.update {
+                it.copy(
+                    statusBanner = if (optOut) {
+                        "Privacy preference saved: Personal info sharing opted out."
+                    } else {
+                        "Privacy preference updated."
+                    }
+                )
+            }
+        }
+    }
+
+    fun setShowHomePromotions(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setShowHomePromotions(enabled) }
+    }
+
+    fun clearCloudAndTempCache(): Long {
+        val cleared = CloudProvidersRepository.clearCloudAndTempCache(appContext)
+        _workspace.update {
+            it.copy(
+                statusBanner = "Cleared ${PdfEngineCore.formatBytes(cleared)} of cloud & temporary cache. Your PDFs were preserved."
+            )
+        }
+        return cleared
+    }
+
+    // --- MODULE 1: CLOUD STORAGE & GMAIL ATTACHMENTS ---
+
+    fun refreshCloudStatuses() {
+        _cloudStatuses.value = CloudProviderId.entries.associateWith { cloudRepo.getConnectionStatus(it) }
+    }
+
+    fun buildCloudOAuthUri(provider: CloudProviderId): Result<Uri> {
+        return cloudRepo.buildOAuthAuthorizationUri(provider)
+    }
+
+    fun handleCloudOAuthRedirect(uri: Uri) {
+        viewModelScope.launch {
+            _isCloudLoading.value = true
+            _cloudError.value = null
+            cloudRepo.handleOAuthRedirect(uri).fold(
+                onSuccess = { provider ->
+                    refreshCloudStatuses()
+                    _isCloudLoading.value = false
+                    _workspace.update { it.copy(statusBanner = "${provider.displayName} connected securely.") }
+                    refreshCloudFiles(provider)
+                },
+                onFailure = { err ->
+                    _isCloudLoading.value = false
+                    _cloudError.value = err.localizedMessage ?: "OAuth sign-in failed."
+                    _workspace.update { it.copy(statusBanner = _cloudError.value) }
+                }
+            )
+        }
+    }
+
+    fun disconnectCloudProvider(provider: CloudProviderId) {
+        viewModelScope.launch {
+            cloudRepo.disconnectAndRevoke(provider)
+            refreshCloudStatuses()
+            _cloudItems.value = emptyList()
+            _cloudError.value = null
+            _workspace.update { it.copy(statusBanner = "${provider.displayName} disconnected and local tokens revoked.") }
+        }
+    }
+
+    fun revokeAllCloudAccounts() {
+        viewModelScope.launch {
+            CloudProviderId.entries
+                .filter { it != CloudProviderId.PAPERPILOT_CLOUD }
+                .forEach { cloudRepo.disconnectAndRevoke(it) }
+            refreshCloudStatuses()
+            _cloudItems.value = emptyList()
+            _workspace.update { it.copy(statusBanner = "All connected cloud OAuth accounts have been revoked.") }
+        }
+    }
+
+    fun refreshCloudFiles(provider: CloudProviderId, query: String = "", folderPathOrId: String = "") {
+        viewModelScope.launch {
+            _isCloudLoading.value = true
+            _cloudError.value = null
+            cloudRepo.listFiles(provider, query, folderPathOrId).fold(
+                onSuccess = { list ->
+                    _cloudItems.value = list
+                    _isCloudLoading.value = false
+                    refreshCloudStatuses()
+                },
+                onFailure = { err ->
+                    _cloudItems.value = emptyList()
+                    _isCloudLoading.value = false
+                    _cloudError.value = err.localizedMessage ?: "Unable to load files from ${provider.displayName}."
+                    refreshCloudStatuses()
+                }
+            )
+        }
+    }
+
+    fun downloadAndOpenCloudFile(item: CloudFileItem, onOpened: (String) -> Unit) {
+        viewModelScope.launch {
+            _workspace.update { it.copy(isProcessing = true, processingProgress = 0.35f, processingLabel = "Downloading ${item.name}…") }
+            cloudRepo.downloadFileToWorkspace(item).fold(
+                onSuccess = { file ->
+                    indexFileInRoom(file)
+                    openDocument(file.absolutePath)
+                    _workspace.update {
+                        it.copy(
+                            isProcessing = false,
+                            processingProgress = 0f,
+                            statusBanner = "Downloaded '${file.name}' from ${item.provider.displayName}."
+                        )
+                    }
+                    onOpened(file.absolutePath)
+                },
+                onFailure = { err ->
+                    _workspace.update {
+                        it.copy(
+                            isProcessing = false,
+                            processingProgress = 0f,
+                            statusBanner = err.localizedMessage ?: "Download failed."
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun uploadLocalPdfToCloud(provider: CloudProviderId, doc: LocalDocumentEntity) {
+        viewModelScope.launch {
+            _workspace.update { it.copy(isProcessing = true, processingProgress = 0.4f, processingLabel = "Uploading ${doc.displayName} to ${provider.displayName}…") }
+            cloudRepo.uploadPdf(provider, File(doc.filePath), doc.displayName).fold(
+                onSuccess = { msg ->
+                    _workspace.update { it.copy(isProcessing = false, processingProgress = 0f, statusBanner = msg) }
+                    refreshCloudFiles(provider)
+                },
+                onFailure = { err ->
+                    _workspace.update {
+                        it.copy(
+                            isProcessing = false,
+                            processingProgress = 0f,
+                            statusBanner = err.localizedMessage ?: "Upload to ${provider.displayName} failed."
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    // --- MODULE 4: HELP & SUPPORT (FIRESTORE) ---
+
+    fun submitSupportTicket(
+        subject: String,
+        category: SupportCategory,
+        description: String,
+        includeDiagnostics: Boolean,
+        attachmentName: String,
+        onResult: (Result<String>) -> Unit
+    ) {
+        viewModelScope.launch {
+            val res = supportRepo.submitSupportTicket(subject, category, description, includeDiagnostics, attachmentName)
+            res.onSuccess { id ->
+                _workspace.update { it.copy(statusBanner = "Support ticket #$id submitted.") }
+            }
+            onResult(res)
+        }
+    }
+
+    fun submitFeatureRequest(
+        title: String,
+        category: FeatureCategory,
+        description: String,
+        attachmentName: String,
+        onResult: (Result<String>) -> Unit
+    ) {
+        viewModelScope.launch {
+            val res = supportRepo.submitFeatureRequest(title, category, description, attachmentName)
+            res.onSuccess { id ->
+                _workspace.update { it.copy(statusBanner = "Feature request #$id submitted.") }
+            }
+            onResult(res)
+        }
+    }
+
+    // --- MODULE 5: PDF SPACES ---
+
+    private fun loadPdfSpaces() {
+        val raw = spacesPrefs.getString("spaces_json", null).orEmpty()
+        if (raw.isBlank()) {
+            _pdfSpaces.value = emptyList()
+            return
+        }
+        runCatching {
+            val arr = JSONArray(raw)
+            val parsed = buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.getJSONObject(i)
+                    val docsArr = obj.optJSONArray("docs") ?: JSONArray()
+                    val docPaths = buildList {
+                        for (j in 0 until docsArr.length()) add(docsArr.getString(j))
+                    }
+                    add(
+                        PdfSpaceCollection(
+                            id = obj.getString("id"),
+                            name = obj.getString("name"),
+                            description = obj.optString("description", ""),
+                            documentPaths = docPaths,
+                            createdAt = obj.optLong("createdAt", System.currentTimeMillis())
+                        )
+                    )
+                }
+            }
+            _pdfSpaces.value = parsed
+        }
+    }
+
+    private fun persistPdfSpaces(list: List<PdfSpaceCollection>) {
+        _pdfSpaces.value = list
+        val arr = JSONArray()
+        list.forEach { sp ->
+            val obj = JSONObject()
+                .put("id", sp.id)
+                .put("name", sp.name)
+                .put("description", sp.description)
+                .put("createdAt", sp.createdAt)
+                .put("docs", JSONArray(sp.documentPaths))
+            arr.put(obj)
+        }
+        spacesPrefs.edit().putString("spaces_json", arr.toString()).apply()
+    }
+
+    fun createPdfSpace(name: String, description: String, docPaths: List<String>) {
+        val cleanName = name.trim()
+        if (cleanName.isBlank()) return
+        val newSpace = PdfSpaceCollection(
+            id = "sp_${UUID.randomUUID().toString().replace("-", "").take(10)}",
+            name = cleanName,
+            description = description.trim(),
+            documentPaths = docPaths.distinct()
+        )
+        persistPdfSpaces(listOf(newSpace) + _pdfSpaces.value)
+        _workspace.update { it.copy(statusBanner = "Created PDF Space '${newSpace.name}'.") }
+    }
+
+    fun deletePdfSpace(spaceId: String) {
+        persistPdfSpaces(_pdfSpaces.value.filterNot { it.id == spaceId })
+        _workspace.update { it.copy(statusBanner = "Removed PDF Space. Original PDFs remain in your workspace.") }
+    }
+
+    fun addDocumentToSpace(spaceId: String, docPath: String) {
+        val updated = _pdfSpaces.value.map { sp ->
+            if (sp.id == spaceId) sp.copy(documentPaths = (sp.documentPaths + docPath).distinct()) else sp
+        }
+        persistPdfSpaces(updated)
+    }
+
+    fun removeDocumentFromSpace(spaceId: String, docPath: String) {
+        val updated = _pdfSpaces.value.map { sp ->
+            if (sp.id == spaceId) sp.copy(documentPaths = sp.documentPaths.filterNot { it == docPath }) else sp
+        }
+        persistPdfSpaces(updated)
+    }
+
+    fun attemptSilentGoogleSignIn(activity: Activity) {
+        viewModelScope.launch { authManager.attemptSilentGoogleSignIn(activity) }
+    }
+
+    fun signInWithGoogle(activity: Activity, onSuccess: () -> Unit = {}) {
+        viewModelScope.launch {
+            authManager.signInWithGoogle(activity).onSuccess {
+                prefsRepo.setGuestMode(false)
+                onSuccess()
+            }
+        }
+    }
+
+    fun continueAsGuest() {
+        viewModelScope.launch {
+            prefsRepo.setGuestMode(true)
+            authManager.setGuestModeActive(true)
+        }
+    }
+
+    fun updateDisplayName(newName: String) {
+        viewModelScope.launch { authManager.updateDisplayName(newName) }
+    }
+
+    fun signOut(context: Context) {
+        viewModelScope.launch {
+            authManager.signOut(context)
+            prefsRepo.setGuestMode(true)
+        }
+    }
+
+    fun deleteAccount(context: Context) {
+        viewModelScope.launch {
+            authManager.deleteAccount(context).onSuccess {
+                prefsRepo.setGuestMode(true)
+            }
+        }
+    }
+
+    fun registerAndOpenGeneratedPdf(file: File) {
+        viewModelScope.launch {
+            indexFileInRoom(file)
+            openDocument(file.absolutePath)
+            _workspace.update { it.copy(statusBanner = "Saved '${file.name}' to local workspace.") }
+        }
+    }
+
+    fun showStatusMessage(message: String) {
+        _workspace.update { it.copy(statusBanner = message) }
+    }
+
+    fun generateAiCreativeDraft(
+        prompt: String,
+        onDraftReady: (heading: String, subheading: String, body: String) -> Unit
+    ) {
+        if (!preferences.value.generativeAiEnabled) {
+            _workspace.update {
+                it.copy(statusBanner = "Generative AI is disabled in Preferences. Opening editable offline template.")
+            }
+            onDraftReady(
+                prompt.uppercase().take(48),
+                "Created Offline in PaperPilot Studio",
+                "Draft topic: $prompt\n\nCustomize this template directly and export as PDF or PNG."
+            )
+            return
+        }
+        viewModelScope.launch {
+            _workspace.update { it.copy(isProcessing = true, processingProgress = 0.35f, processingLabel = "Drafting with PaperPilot AI...") }
+            runCatching { aiService.generateCreativeDraft(prompt) }.fold(
+                onSuccess = { (h, sub, body) ->
+                    _workspace.update { it.copy(isProcessing = false, processingProgress = 0f) }
+                    onDraftReady(h, sub, body)
+                },
+                onFailure = { err ->
+                    _workspace.update {
+                        it.copy(
+                            isProcessing = false,
+                            processingProgress = 0f,
+                            statusBanner = err.localizedMessage ?: "Online AI is unavailable right now. Opening editable template instead."
+                        )
+                    }
+                    onDraftReady(
+                        prompt.uppercase().take(48),
+                        "Created in PaperPilot Studio",
+                        "Draft topic: $prompt\n\nCustomize this template directly and export as PDF or PNG."
+                    )
+                }
+            )
+        }
+    }
+
     fun completeOnboarding() {
         viewModelScope.launch { prefsRepo.setOnboardingCompleted() }
     }
@@ -274,6 +828,49 @@ class PaperPilotViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     // --- LOCAL FILE MANAGEMENT (MODULE 18) ---
+
+    fun importMultipleExternalUris(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        if (uris.size == 1) {
+            importExternalUri(uris.first(), openImmediately = true)
+            return
+        }
+        viewModelScope.launch {
+            _workspace.update { it.copy(isProcessing = true, processingProgress = 0.25f, processingLabel = "Importing ${uris.size} files safely...") }
+            var importedCount = 0
+            var lastPdfPath: String? = null
+            uris.forEachIndexed { idx, uri ->
+                _workspace.update {
+                    it.copy(
+                        processingProgress = (idx + 1f) / uris.size.coerceAtLeast(1),
+                        processingLabel = "Importing file ${idx + 1} of ${uris.size}..."
+                    )
+                }
+                PdfEngineCore.importUriToWorkspace(appContext, uri).onSuccess { file ->
+                    importedCount++
+                    if (file.extension.equals("pdf", true)) {
+                        indexFileInRoom(file)
+                        lastPdfPath = file.absolutePath
+                    } else if (file.extension.lowercase() in setOf("txt", "html", "htm")) {
+                        val raw = runCatching { file.readText() }.getOrDefault("")
+                        ConversionAndImageEngine.textOrHtmlToPdf(appContext, file.nameWithoutExtension, raw, file.extension.lowercase() != "txt")
+                            .outputFile?.let { indexFileInRoom(it); lastPdfPath = it.absolutePath }
+                    } else {
+                        ConversionAndImageEngine.officeToPdf(appContext, file)
+                            .outputFile?.let { indexFileInRoom(it); lastPdfPath = it.absolutePath }
+                    }
+                }
+            }
+            _workspace.update {
+                it.copy(
+                    isProcessing = false,
+                    processingProgress = 0f,
+                    statusBanner = "Imported $importedCount of ${uris.size} file(s) into PaperPilot."
+                )
+            }
+            lastPdfPath?.let { openDocument(it) }
+        }
+    }
 
     fun importExternalUri(uri: Uri, openImmediately: Boolean = true) {
         viewModelScope.launch {
@@ -551,6 +1148,22 @@ class PaperPilotViewModel(application: Application) : AndroidViewModel(applicati
             state.copy(openTabPaths = nextTabs, activeDocPath = nextActive)
         }
         renderActivePage()
+    }
+
+    fun onEditorSavedFile(savedFile: File, overwrittenInPlace: Boolean) {
+        viewModelScope.launch {
+            indexFileInRoom(savedFile)
+            openDocument(savedFile.absolutePath, pushUndoPrevious = !overwrittenInPlace)
+            _workspace.update {
+                it.copy(
+                    statusBanner = if (overwrittenInPlace) {
+                        "Saved verified edits to ${savedFile.name}"
+                    } else {
+                        "Saved copy as ${savedFile.name}"
+                    }
+                )
+            }
+        }
     }
 
     fun undoWorkspaceEdit() {
@@ -994,11 +1607,11 @@ class PaperPilotViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    fun convertImageUrisToPdf(uris: List<Uri>, name: String) {
+    fun convertImageUrisToPdf(uris: List<Uri>, name: String, preserveQuality: Boolean = true) {
         launchPdfWork("Converting ${uris.size} image(s) to PDF...") {
             val bmps = uris.mapNotNull { ConversionAndImageEngine.decodeUriBitmap(appContext, it).getOrNull() }
             try {
-                ConversionAndImageEngine.imagesToPdf(appContext, bmps, name)
+                ConversionAndImageEngine.imagesToPdf(appContext, bmps, name, preserveQuality = preserveQuality)
             } finally {
                 bmps.forEach { it.recycle() }
             }
@@ -1081,6 +1694,39 @@ class PaperPilotViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
+    fun createBlankPdf(fileName: String = "Blank_Document", onCreated: (String) -> Unit = {}) {
+        viewModelScope.launch {
+            _workspace.update {
+                it.copy(
+                    isProcessing = true,
+                    processingProgress = 0.45f,
+                    processingLabel = "Creating blank A4 PDF..."
+                )
+            }
+            val outcome = TemplateAndBatchEngine.createBlankPdf(appContext, fileName)
+            val createdFile = outcome.outputFile
+            if (outcome.success && createdFile != null && createdFile.exists()) {
+                indexFileInRoom(createdFile)
+                openDocument(createdFile.absolutePath)
+                _workspace.update {
+                    it.copy(
+                        isProcessing = false,
+                        processingProgress = 1f,
+                        statusBanner = outcome.message
+                    )
+                }
+                onCreated(createdFile.absolutePath)
+            } else {
+                _workspace.update {
+                    it.copy(
+                        isProcessing = false,
+                        statusBanner = outcome.message.ifBlank { "Unable to create blank PDF." }
+                    )
+                }
+            }
+        }
+    }
+
     // --- TOOL 16: AI PDF ASSISTANT (EXPLICIT CONSENT + FIREBASE AI LOGIC) ---
 
     fun grantAiConsentForDocument(path: String) {
@@ -1108,6 +1754,10 @@ class PaperPilotViewModel(application: Application) : AndroidViewModel(applicati
         question: String = "",
         targetLanguage: String = "Spanish"
     ) {
+        if (!preferences.value.generativeAiEnabled) {
+            _aiState.value = AiUiState.Error("Generative AI features are turned off in Preferences. Use Offline Analyzer or re-enable in Preferences.")
+            return
+        }
         if (docPath !in _workspace.value.aiConsentApprovedPaths) {
             _aiState.value = AiUiState.Error("Explicit user upload consent is required before sending document excerpts to AI Workspace.")
             return
@@ -1149,6 +1799,8 @@ class PaperPilotViewModel(application: Application) : AndroidViewModel(applicati
 
     override fun onCleared() {
         super.onCleared()
+        authManager.cleanup()
+        subscriptionController.shutdown()
         tts?.stop()
         tts?.shutdown()
         PdfEngineCore.clearTempFiles(appContext)

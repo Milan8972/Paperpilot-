@@ -77,7 +77,7 @@ fun PaperPilotSplashScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Brush.verticalGradient(listOf(PaperDeepNavy, PaperIndigo)))
+            .background(Color.White)
             .testTag("paperpilot_splash"),
         contentAlignment = Alignment.Center
     ) {
@@ -89,18 +89,18 @@ fun PaperPilotSplashScreen(
             Image(
                 painter = painterResource(R.drawable.ic_paperpilot_official),
                 contentDescription = stringResource(R.string.app_name),
-                modifier = Modifier.size(96.dp).clip(RoundedCornerShape(22.dp))
+                modifier = Modifier.size(104.dp)
             )
             Text(
                 text = stringResource(R.string.app_name),
-                style = MaterialTheme.typography.displaySmall,
+                style = MaterialTheme.typography.headlineMedium,
                 fontWeight = FontWeight.Bold,
-                color = Color.White
+                color = Color(0xFF171717)
             )
             Text(
                 text = stringResource(R.string.app_tagline),
-                style = MaterialTheme.typography.titleMedium,
-                color = Color(0xFFD7D4FF),
+                style = MaterialTheme.typography.bodyMedium,
+                color = Color(0xFF777777),
                 textAlign = TextAlign.Center
             )
         }

@@ -199,6 +199,36 @@ object TemplateAndBatchEngine {
     }
 
     /**
+     * Creates a verified, clean blank A4 PDF ready for text, drawing, form, or signature editing.
+     */
+    suspend fun createBlankPdf(
+        context: Context,
+        fileName: String = "Blank_Document"
+    ): ProcessingOutcome = PdfEngineCore.runSafePdfPipeline(
+        context = context,
+        operationName = "Create Blank PDF",
+        sourceFile = null
+    ) {
+        val outFile = PdfEngineCore.uniqueOutputFile(
+            PdfEngineCore.documentsDir(context),
+            fileName.ifBlank { "Blank_Document" }
+        )
+        PDDocument().use { doc ->
+            doc.addPage(PDPage(PDRectangle.A4))
+            doc.save(outFile)
+        }
+        val pages = PdfEngineCore.verifyOutputPdf(outFile)
+        ProcessingOutcome(
+            success = true,
+            operationName = "Create Blank PDF",
+            outputFile = outFile,
+            outputBytes = outFile.length(),
+            message = "Created blank A4 PDF '${outFile.name}' ($pages page).",
+            verified = true
+        )
+    }
+
+    /**
      * Tool 18: Batch Processing across multiple selected PDFs with per-file progress,
      * error isolation, and sourcePath tracking so failed items can be retried cleanly.
      */

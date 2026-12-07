@@ -1,6 +1,6 @@
 {
-  "name": "PaperPilot",
-  "description": "One Workspace. Every PDF Tool. Complete local-first PDF reading, editing, scanning, OCR, forms, security, AI workspace, and collaboration suite.",
+  "name": "Mr PaperPilot",
+  "description": "Mr PaperPilot PDF Suite — Complete local-first PDF reading, editing, scanning, OCR, forms, security, AI assistant, and cloud files workspace.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }
