@@ -82,35 +82,37 @@ object PaperPilotLegalCatalog {
         OpenSourceLibraryNotice("AndroidX CameraX", "Apache License 2.0", "Camera capture pipeline for the multi-page Document Scanner."),
         OpenSourceLibraryNotice("AndroidX Credentials & Google Identity", "Apache License 2.0", "Secure Google Sign-In via Jetpack Credential Manager."),
         OpenSourceLibraryNotice("Google ML Kit Text Recognition", "Google APIs Terms of Service", "On-device OCR text recognition for scanned documents and images."),
-        OpenSourceLibraryNotice("OkHttp (Square)", "Apache License 2.0", "HTTPS networking for verified Google Play Billing backend and OAuth cloud APIs."),
+        OpenSourceLibraryNotice("OkHttp (Square)", "Apache License 2.0", "HTTPS networking for OAuth cloud APIs."),
         OpenSourceLibraryNotice("Coil Compose", "Apache License 2.0", "Asynchronous image decoding and thumbnails for Photo Picker and avatars."),
         OpenSourceLibraryNotice("Firebase Auth, Firestore & AI Logic SDKs", "Apache License 2.0", "User authentication, encrypted cloud workspace sync, support ticketing, and optional Gemini AI assistance."),
-        OpenSourceLibraryNotice("Google Play Billing Library (billing-ktx)", "Android Software Development Kit License", "In-app PaperPilot Pro subscriptions, trials, and restore workflows."),
+        OpenSourceLibraryNotice("Google Mobile Ads (AdMob) & UMP SDK", "Google APIs Terms of Service", "Non-intrusive ad services and GDPR/CPRA privacy consent that keep all Mr PaperPilot PDF tools 100% free."),
         OpenSourceLibraryNotice("Kotlin Coroutines", "Apache License 2.0", "Structured asynchronous concurrency on Android.")
     )
 
     const val TERMS_OF_USE_TEXT =
-        "PaperPilot Terms of Use (Effective 2026)\n\n" +
+        "Mr PaperPilot Terms of Use (Effective 2026)\n\n" +
             "1. License & Scope\n" +
-            "PaperPilot grants you a personal, non-exclusive, revocable license to use the PaperPilot PDF Suite on Android devices you own or control.\n\n" +
+            "Mr PaperPilot grants you a personal, non-exclusive, revocable license to use the Mr PaperPilot PDF Suite free of charge on Android devices you own or control.\n\n" +
             "2. Local Processing & User Content\n" +
-            "You retain 100% ownership of all PDF files, images, annotations, and scans created or opened in PaperPilot. Core PDF operations run locally on your device.\n\n" +
-            "3. PaperPilot Pro Subscriptions\n" +
-            "Paid subscriptions (Monthly and Yearly) are billed and managed securely through Google Play Billing. Auto-renewal can be managed or cancelled anytime via Google Play. Cancelled plans retain Pro access until the end of the paid period.\n\n" +
+            "You retain 100% ownership of all PDF files, images, annotations, and scans created or opened in Mr PaperPilot. Core PDF operations run locally on your device.\n\n" +
+            "3. Free Access & Advertising\n" +
+            "All Mr PaperPilot PDF tools are provided 100% free with zero paid subscriptions. The app is supported by Google AdMob advertising with privacy consent controls.\n\n" +
             "4. Optional Cloud & Generative AI Services\n" +
             "Cloud connectors (Google Drive, OneDrive, Dropbox, Gmail) operate strictly via user-authorized OAuth 2.0 scopes. Generative AI features require explicit opt-in and can be disabled anytime in Preferences."
 
     const val PRIVACY_POLICY_TEXT =
-        "PaperPilot Privacy Policy (Effective 2026)\n\n" +
+        "Mr PaperPilot Privacy Policy (Effective 2026)\n\n" +
             "1. On-Device First Architecture\n" +
             "PDF viewing, editing, merging, splitting, compression, redaction, password protection, scanning, and ML Kit OCR run directly on your Android device.\n\n" +
             "2. What Data Is Stored\n" +
             "• Local workspace metadata (file names, bookmarks, preferences) stays in app-private Room and DataStore storage.\n" +
-            "• Cloud OAuth tokens are encrypted using Android Keystore AES-256-GCM. PaperPilot never collects or stores cloud passwords.\n" +
-            "• If you sign in with Google, your Firebase Auth profile, verified PaperPilot Pro membership status, and any Support Tickets or Feature Requests you submit are stored securely in Firestore isolated to your account.\n\n" +
-            "3. Optional Generative AI Processing\n" +
+            "• Cloud OAuth tokens are encrypted using Android Keystore AES-256-GCM. Mr PaperPilot never collects or stores cloud passwords.\n" +
+            "• If you sign in with Google, your Firebase Auth profile and any Support Tickets or Feature Requests you submit are stored securely in Firestore isolated to your account.\n\n" +
+            "3. Advertising & Consent\n" +
+            "Google AdMob displays non-intrusive ads so every PDF tool remains 100% free. You can manage ad privacy consent anytime via the User Messaging Platform (UMP) options in Profile.\n\n" +
+            "4. Optional Generative AI Processing\n" +
             "When 'Enable generative AI features' is turned ON and you explicitly approve a document, extracted text excerpts are processed via Firebase AI Logic (Gemini) solely to fulfill your request. Turning AI OFF blocks all external AI transmissions.\n\n" +
-            "4. Diagnostics & Controls\n" +
+            "5. Diagnostics & Controls\n" +
             "You can turn off usage analytics, control crash reporting, clear temporary caches, revoke cloud tokens, or exercise 'Do Not Sell or Share My Personal Information' at any time."
 
     const val COPYRIGHT_STATEMENT =

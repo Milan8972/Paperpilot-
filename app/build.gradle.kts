@@ -24,14 +24,36 @@ android {
     }
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-    val subscriptionApiBaseUrl = System.getenv("SUBSCRIPTION_API_BASE_URL") ?: ""
     val googleDriveClientId = System.getenv("GOOGLE_DRIVE_CLIENT_ID") ?: ""
     val oneDriveClientId = System.getenv("ONEDRIVE_CLIENT_ID") ?: ""
     val dropboxAppKey = System.getenv("DROPBOX_APP_KEY") ?: ""
-    buildConfigField("String", "SUBSCRIPTION_API_BASE_URL", "\"$subscriptionApiBaseUrl\"")
+    // Official Google AdMob test IDs by default so builds never crash; override via CI/Secrets for production.
+    val admobAppId = System.getenv("ADMOB_APP_ID")?.takeIf { it.isNotBlank() }
+      ?: "ca-app-pub-3940256099942544~3347511713"
+    val admobAppOpenId = System.getenv("ADMOB_APP_OPEN_ID")?.takeIf { it.isNotBlank() }
+      ?: "ca-app-pub-3940256099942544/9257395921"
+    val admobBannerId = System.getenv("ADMOB_BANNER_ID")?.takeIf { it.isNotBlank() }
+      ?: "ca-app-pub-3940256099942544/9214589741"
+    val admobInterstitialId = System.getenv("ADMOB_INTERSTITIAL_ID")?.takeIf { it.isNotBlank() }
+      ?: "ca-app-pub-3940256099942544/1033173712"
+    val admobRewardedId = System.getenv("ADMOB_REWARDED_ID")?.takeIf { it.isNotBlank() }
+      ?: "ca-app-pub-3940256099942544/5224354917"
+    val admobRewardedInterstitialId = System.getenv("ADMOB_REWARDED_INTERSTITIAL_ID")?.takeIf { it.isNotBlank() }
+      ?: "ca-app-pub-3940256099942544/5354046379"
+    val admobNativeId = System.getenv("ADMOB_NATIVE_ID")?.takeIf { it.isNotBlank() }
+      ?: "ca-app-pub-3940256099942544/2247696110"
+
+    manifestPlaceholders["ADMOB_APP_ID"] = admobAppId
     buildConfigField("String", "GOOGLE_DRIVE_CLIENT_ID", "\"$googleDriveClientId\"")
     buildConfigField("String", "ONEDRIVE_CLIENT_ID", "\"$oneDriveClientId\"")
     buildConfigField("String", "DROPBOX_APP_KEY", "\"$dropboxAppKey\"")
+    buildConfigField("String", "ADMOB_APP_ID", "\"$admobAppId\"")
+    buildConfigField("String", "ADMOB_APP_OPEN_ID", "\"$admobAppOpenId\"")
+    buildConfigField("String", "ADMOB_BANNER_ID", "\"$admobBannerId\"")
+    buildConfigField("String", "ADMOB_INTERSTITIAL_ID", "\"$admobInterstitialId\"")
+    buildConfigField("String", "ADMOB_REWARDED_ID", "\"$admobRewardedId\"")
+    buildConfigField("String", "ADMOB_REWARDED_INTERSTITIAL_ID", "\"$admobRewardedInterstitialId\"")
+    buildConfigField("String", "ADMOB_NATIVE_ID", "\"$admobNativeId\"")
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
@@ -138,7 +160,7 @@ dependencies {
   implementation(libs.firebase.ai)
   implementation(libs.firebase.firestore)
   implementation(libs.firebase.auth)
-  implementation(libs.billing.ktx)
+  // implementation(libs.billing.ktx)
   implementation(libs.androidx.credentials)
   implementation(libs.androidx.credentials.play.services)
   implementation(libs.googleid)
@@ -149,8 +171,8 @@ dependencies {
   implementation(libs.kotlinx.coroutines.play.services)
   implementation(libs.pdfbox.android)
   implementation(libs.mlkit.text.recognition)
-  // implementation(libs.play.services.ads)
-  // implementation(libs.user.messaging.platform)
+  implementation(libs.play.services.ads)
+  implementation(libs.user.messaging.platform)
   // implementation(libs.logging.interceptor)
   // implementation(libs.moshi.kotlin)
   implementation(libs.okhttp)

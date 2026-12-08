@@ -72,15 +72,10 @@ import com.example.paperpilot.engine.PdfSecurityAndFormsEngine
 import com.example.paperpilot.engine.LocalAnalysisReport
 import com.example.paperpilot.engine.LocalDocumentAnalyzer
 import com.example.paperpilot.engine.TemplateAndBatchEngine
-import com.example.paperpilot.subscription.AndroidMembershipStore
-import com.example.paperpilot.subscription.GooglePlayBillingGateway
-import com.example.paperpilot.subscription.HttpsSubscriptionVerificationClient
-import com.example.paperpilot.subscription.PaperPilotSubscriptionController
-import com.example.paperpilot.subscription.SubscriptionPlanType
-import com.example.paperpilot.subscription.SubscriptionUiState
 import com.example.paperpilot.util.NetworkMonitor
 import com.example.ui.theme.ThemeMode
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -148,16 +143,8 @@ class PaperPilotViewModel(application: Application) : AndroidViewModel(applicati
     private val cloudRepo = CloudProvidersRepository(appContext)
     private val supportRepo = SupportRepository(appContext)
     private val spacesPrefs = appContext.getSharedPreferences("paperpilot_pdf_spaces", Context.MODE_PRIVATE)
-    private val subscriptionController = PaperPilotSubscriptionController(
-        packageName = appContext.packageName,
-        billingGateway = GooglePlayBillingGateway(appContext),
-        verificationApi = HttpsSubscriptionVerificationClient(),
-        membershipStore = AndroidMembershipStore(appContext),
-        scope = viewModelScope
-    )
 
     val authState: StateFlow<AuthUiState> = authManager.state
-    val subscriptionState: StateFlow<SubscriptionUiState> = subscriptionController.state
 
     val documents: StateFlow<List<LocalDocumentEntity>> = docDao.observeAllDocuments()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
@@ -225,77 +212,54 @@ class PaperPilotViewModel(application: Application) : AndroidViewModel(applicati
     private var ttsReady = false
 
     init {
-        PdfEngineCore.ensureInitialized(appContext)
+        runCatching { PdfEngineCore.ensureInitialized(appContext) }
+            .onFailure { Log.w("PaperPilotVM", "PDF engine init deferred", it) }
         initializeTts()
         seedAndIndexLocalWorkspace()
-        refreshCloudStatuses()
-        loadPdfSpaces()
+        runCatching { refreshCloudStatuses() }
+        runCatching { loadPdfSpaces() }
         viewModelScope.launch {
-            authState.collect { auth ->
-                subscriptionController.onAuthUserChanged(auth.user?.uid)
-                refreshCloudStatuses()
+            authState.collect {
+                runCatching { refreshCloudStatuses() }
             }
         }
-        viewModelScope.launch {
-            subscriptionController.refreshCatalog()
-        }
-    }
-
-    // --- PAPERPILOT PRO SUBSCRIPTIONS ---
-
-    fun selectSubscriptionPlan(planType: SubscriptionPlanType) {
-        subscriptionController.selectPlan(planType)
-    }
-
-    fun refreshSubscriptionCatalog() {
-        viewModelScope.launch { subscriptionController.refreshCatalog() }
-    }
-
-    fun startProSubscriptionPurchase(activity: Activity, planType: SubscriptionPlanType) {
-        subscriptionController.startPurchase(activity, planType)
-    }
-
-    fun restoreProPurchases() {
-        viewModelScope.launch {
-            val res = subscriptionController.restorePurchases()
-            res.onFailure { err ->
-                _workspace.update { it.copy(statusBanner = err.localizedMessage ?: "Restore failed.") }
-            }
-        }
-    }
-
-    fun evaluateSubscriptionExpiration() {
-        subscriptionController.evaluateExpiration()
-    }
-
-    fun clearSubscriptionMessages() {
-        subscriptionController.clearMessages()
     }
 
     private fun initializeTts() {
-        tts = TextToSpeech(appContext) { status ->
-            if (status == TextToSpeech.SUCCESS) {
-                tts?.language = Locale.getDefault()
-                ttsReady = true
+        runCatching {
+            tts = TextToSpeech(appContext) { status ->
+                if (status == TextToSpeech.SUCCESS) {
+                    runCatching { tts?.language = Locale.getDefault() }
+                    ttsReady = true
+                }
             }
+        }.onFailure { err ->
+            Log.w("PaperPilotVM", "TTS initialization skipped safely", err)
+            tts = null
+            ttsReady = false
         }
     }
 
     private fun seedAndIndexLocalWorkspace() {
-        viewModelScope.launch {
-            val seeded = TemplateAndBatchEngine.seedInitialWorkspaceDocumentsIfEmpty(appContext)
-            seeded.forEach { file -> indexFileInRoom(file) }
-            val root = PdfEngineCore.documentsDir(appContext)
-            refreshLocalFolders()
-            root.walkTopDown()
-                .filter { it.isFile && it.extension.equals("pdf", true) }
-                .forEach { file -> indexFileInRoom(file) }
-            // Open first document into initial tab silently so Workspace is immediately useful
-            val first = root.listFiles { f -> f.isFile && f.extension.equals("pdf", true) }
-                ?.sortedByDescending { it.lastModified() }
-                ?.firstOrNull()
-            if (first != null && _workspace.value.activeDocPath == null) {
-                openDocument(first.absolutePath)
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                PdfEngineCore.ensureInitialized(appContext)
+                val seeded = TemplateAndBatchEngine.seedInitialWorkspaceDocumentsIfEmpty(appContext)
+                seeded.forEach { file -> indexFileInRoom(file) }
+                val root = PdfEngineCore.documentsDir(appContext)
+                refreshLocalFolders()
+                root.walkTopDown()
+                    .filter { it.isFile && it.extension.equals("pdf", true) }
+                    .forEach { file -> indexFileInRoom(file) }
+                // Open first document into initial tab silently so Workspace is immediately useful
+                val first = root.listFiles { f -> f.isFile && f.extension.equals("pdf", true) }
+                    ?.sortedByDescending { it.lastModified() }
+                    ?.firstOrNull()
+                if (first != null && _workspace.value.activeDocPath == null) {
+                    openDocument(first.absolutePath)
+                }
+            }.onFailure { err ->
+                Log.w("PaperPilotVM", "Workspace seeding encountered a recoverable error", err)
             }
         }
     }
@@ -715,15 +679,54 @@ class PaperPilotViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun attemptSilentGoogleSignIn(activity: Activity) {
-        viewModelScope.launch { authManager.attemptSilentGoogleSignIn(activity) }
+        viewModelScope.launch { runCatching { authManager.attemptSilentGoogleSignIn(activity) } }
     }
 
     fun signInWithGoogle(activity: Activity, onSuccess: () -> Unit = {}) {
         viewModelScope.launch {
-            authManager.signInWithGoogle(activity).onSuccess {
-                prefsRepo.setGuestMode(false)
-                onSuccess()
-            }
+            authManager.signInWithGoogle(activity)
+                .onSuccess {
+                    prefsRepo.setGuestMode(false)
+                    _workspace.update { it.copy(statusBanner = "Signed in with Google successfully.") }
+                    onSuccess()
+                }
+                .onFailure { err ->
+                    _workspace.update {
+                        it.copy(statusBanner = err.localizedMessage ?: "Google Sign-In failed. Please try again.")
+                    }
+                }
+        }
+    }
+
+    fun createLocalProfile(fullName: String, email: String, onSuccess: () -> Unit = {}) {
+        viewModelScope.launch {
+            authManager.createLocalProfile(fullName, email)
+                .onSuccess {
+                    prefsRepo.setGuestMode(false)
+                    _workspace.update { it.copy(statusBanner = "Profile created for ${fullName.trim()}.") }
+                    onSuccess()
+                }
+                .onFailure { err ->
+                    _workspace.update {
+                        it.copy(statusBanner = err.localizedMessage ?: "Could not create profile.")
+                    }
+                }
+        }
+    }
+
+    fun signInLocalProfile(email: String, onSuccess: () -> Unit = {}) {
+        viewModelScope.launch {
+            authManager.signInLocalProfile(email)
+                .onSuccess { user ->
+                    prefsRepo.setGuestMode(false)
+                    _workspace.update { it.copy(statusBanner = "Welcome back, ${user.displayName}.") }
+                    onSuccess()
+                }
+                .onFailure { err ->
+                    _workspace.update {
+                        it.copy(statusBanner = err.localizedMessage ?: "Could not sign in.")
+                    }
+                }
         }
     }
 
@@ -1799,10 +1802,9 @@ class PaperPilotViewModel(application: Application) : AndroidViewModel(applicati
 
     override fun onCleared() {
         super.onCleared()
-        authManager.cleanup()
-        subscriptionController.shutdown()
-        tts?.stop()
-        tts?.shutdown()
-        PdfEngineCore.clearTempFiles(appContext)
+        runCatching { authManager.cleanup() }
+        runCatching { tts?.stop() }
+        runCatching { tts?.shutdown() }
+        runCatching { PdfEngineCore.clearTempFiles(appContext) }
     }
 }

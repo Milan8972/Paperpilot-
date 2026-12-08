@@ -26,7 +26,6 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.CloudQueue
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Email
@@ -34,14 +33,9 @@ import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.HelpOutline
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LinkOff
-import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PersonOutline
-import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material.icons.filled.Visibility
-import androidx.compose.material.icons.filled.VisibilityOff
-import androidx.compose.material.icons.filled.WorkspacePremium
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -73,39 +67,38 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.paperpilot.ads.AdServicesSupportCard
 import com.example.paperpilot.auth.AuthUiState
 import com.example.paperpilot.engine.PdfEngineCore
-import com.example.paperpilot.subscription.SubscriptionUiState
 import com.example.ui.theme.PaperIndigo
 import com.example.ui.theme.StatusAmber
 import com.example.ui.theme.StatusCrimson
 import com.example.ui.theme.StatusEmerald
 
 /**
- * Clean minimal Login & Create Account screen with real Google Sign-In (Credential Manager)
- * and offline Guest Mode so local PDF tools never block the user.
+ * Responsive Sign In & Sign Up screen with:
+ * - Real Google Sign-In / Sign-Up via Jetpack Credential Manager + Firebase Auth
+ * - Instant Mr PaperPilot Local Profile Sign-Up / Sign-In (works offline and online)
+ * - Offline Guest Mode (all 20 PDF tools are 100% free)
  */
 @Composable
 fun AuthScreen(
     authState: AuthUiState,
     onSignInWithGoogle: (Activity) -> Unit,
+    onCreateLocalProfile: (fullName: String, email: String) -> Unit = { _, _ -> },
+    onSignInLocalProfile: (email: String) -> Unit = {},
     onContinueAsGuest: () -> Unit,
     onBack: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val activity = context as? Activity
-    var modeTab by remember { mutableIntStateOf(0) } // 0 = Sign In, 1 = Create Account
+    var modeTab by remember { mutableIntStateOf(0) } // 0 = Sign In, 1 = Sign Up
     var fullName by remember { mutableStateOf("") }
     var email by remember { mutableStateOf("") }
-    var password by remember { mutableStateOf("") }
-    var confirmPassword by remember { mutableStateOf("") }
-    var passwordVisible by remember { mutableStateOf(false) }
     var validationNotice by remember { mutableStateOf<String?>(null) }
 
     LazyColumn(
@@ -146,7 +139,7 @@ fun AuthScreen(
                     textAlign = TextAlign.Center
                 )
                 Text(
-                    text = "Access your workspace, sync preferences, or continue offline with all 20 local PDF tools.",
+                    text = "Sign in with Google or create your profile. All 20 PDF tools are 100% free with zero subscriptions.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center
@@ -190,11 +183,18 @@ fun AuthScreen(
             }
         }
 
-        // Primary Real Google Sign-In CTA
+        // Primary Real Google Sign-In / Sign-Up CTA
         item {
             Button(
-                onClick = { activity?.let(onSignInWithGoogle) },
-                enabled = !authState.isLoading && activity != null,
+                onClick = {
+                    validationNotice = null
+                    if (activity != null) {
+                        onSignInWithGoogle(activity)
+                    } else {
+                        validationNotice = "Unable to launch Google Sign-In from this screen context."
+                    }
+                },
+                enabled = !authState.isLoading,
                 shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = PaperIndigo),
                 modifier = Modifier
@@ -213,21 +213,24 @@ fun AuthScreen(
                 } else {
                     Icon(Icons.Filled.AccountCircle, contentDescription = null, modifier = Modifier.size(20.dp))
                     Spacer(Modifier.width(10.dp))
-                    Text("Continue with Google", fontWeight = FontWeight.SemiBold)
+                    Text(
+                        if (modeTab == 0) "Continue with Google" else "Sign Up with Google",
+                        fontWeight = FontWeight.SemiBold
+                    )
                 }
             }
         }
 
-        // Status / Error Banner
-        val statusMsg = authState.errorMessage ?: authState.infoMessage ?: validationNotice
+        // Status / Error Banner (always visible immediately when Google Sign-In or Profile reports feedback)
+        val statusMsg = validationNotice ?: authState.errorMessage ?: authState.infoMessage
         if (!statusMsg.isNullOrBlank()) {
             item {
-                val isErr = authState.errorMessage != null || validationNotice != null
+                val isErr = validationNotice != null || authState.errorMessage != null
                 Surface(
                     shape = RoundedCornerShape(12.dp),
-                    color = if (isErr) StatusAmber.copy(alpha = 0.12f) else StatusEmerald.copy(alpha = 0.12f),
+                    color = if (isErr) StatusAmber.copy(alpha = 0.14f) else StatusEmerald.copy(alpha = 0.14f),
                     border = BorderStroke(1.dp, if (isErr) StatusAmber.copy(alpha = 0.45f) else StatusEmerald.copy(alpha = 0.45f)),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth().testTag("auth_status_banner")
                 ) {
                     Row(
                         modifier = Modifier.padding(12.dp),
@@ -254,18 +257,25 @@ fun AuthScreen(
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 HorizontalDivider(modifier = Modifier.weight(1f))
-                Text("or use email", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    "or continue with Mr PaperPilot profile",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 HorizontalDivider(modifier = Modifier.weight(1f))
             }
         }
 
-        // Email / Password form (honestly explains Firebase Console setup if attempted)
+        // Working Local Profile Sign-In / Create Account Form
         item {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (modeTab == 1) {
                     OutlinedTextField(
                         value = fullName,
-                        onValueChange = { fullName = it },
+                        onValueChange = {
+                            fullName = it
+                            validationNotice = null
+                        },
                         label = { Text("Full Name") },
                         leadingIcon = { Icon(Icons.Filled.PersonOutline, contentDescription = null) },
                         singleLine = true,
@@ -275,59 +285,44 @@ fun AuthScreen(
                 }
                 OutlinedTextField(
                     value = email,
-                    onValueChange = { email = it },
+                    onValueChange = {
+                        email = it
+                        validationNotice = null
+                    },
                     label = { Text("Email address") },
                     leadingIcon = { Icon(Icons.Filled.Email, contentDescription = null) },
                     singleLine = true,
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth().testTag("auth_email_input")
                 )
-                OutlinedTextField(
-                    value = password,
-                    onValueChange = { password = it },
-                    label = { Text("Password") },
-                    leadingIcon = { Icon(Icons.Filled.Lock, contentDescription = null) },
-                    trailingIcon = {
-                        IconButton(onClick = { passwordVisible = !passwordVisible }) {
-                            Icon(
-                                if (passwordVisible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
-                                contentDescription = "Toggle password visibility"
-                            )
-                        }
-                    },
-                    visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth().testTag("auth_password_input")
-                )
-                if (modeTab == 1) {
-                    OutlinedTextField(
-                        value = confirmPassword,
-                        onValueChange = { confirmPassword = it },
-                        label = { Text("Confirm Password") },
-                        leadingIcon = { Icon(Icons.Filled.Lock, contentDescription = null) },
-                        visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
-                        singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth().testTag("auth_confirm_password_input")
-                    )
-                }
 
                 OutlinedButton(
                     onClick = {
-                        validationNotice = when {
-                            modeTab == 1 && fullName.isBlank() -> "Enter your full name to continue."
-                            email.isBlank() || !email.contains("@") -> "Enter a valid email address."
-                            password.length < 6 -> "Password must be at least 6 characters."
-                            modeTab == 1 && password != confirmPassword -> "Passwords do not match."
-                            else -> "Google Sign-In is active out-of-the-box above. To enable Email/Password sign-in, activate the Email/Password provider in Firebase Console for this project."
+                        val trimmedEmail = email.trim()
+                        val trimmedName = fullName.trim()
+                        if (modeTab == 1) {
+                            if (trimmedName.length < 2) {
+                                validationNotice = "Enter your full name (at least 2 characters)."
+                            } else if (!trimmedEmail.contains("@") || !trimmedEmail.contains(".")) {
+                                validationNotice = "Enter a valid email address."
+                            } else {
+                                validationNotice = null
+                                onCreateLocalProfile(trimmedName, trimmedEmail)
+                            }
+                        } else {
+                            if (!trimmedEmail.contains("@") || !trimmedEmail.contains(".")) {
+                                validationNotice = "Enter a valid email address."
+                            } else {
+                                validationNotice = null
+                                onSignInLocalProfile(trimmedEmail)
+                            }
                         }
                     },
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth().height(48.dp).testTag("email_auth_submit_button")
                 ) {
                     Text(
-                        if (modeTab == 0) "Sign In with Email" else "Create Account with Email",
+                        if (modeTab == 0) "Sign In with Email Profile" else "Create Account Profile",
                         fontWeight = FontWeight.SemiBold
                     )
                 }
@@ -346,13 +341,13 @@ fun AuthScreen(
                     modifier = Modifier.fillMaxWidth().height(48.dp).testTag("continue_as_guest_button")
                 ) {
                     Text(
-                        "Continue as Guest (Use All Offline PDF Tools)",
+                        "Continue as Guest (Use All 20 PDF Tools Free)",
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface
                     )
                 }
                 Text(
-                    "Use basic PDF viewing and local files free offline, or upgrade to PaperPilot Pro anytime.",
+                    "Every Mr PaperPilot tool is completely free with no subscriptions or paywalls.",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center
@@ -363,30 +358,30 @@ fun AuthScreen(
 }
 
 /**
- * Profile Screen accessed from the top-right Profile icon across Home, Create, Files, and Tools.
- * Provides account status, PaperPilot Pro membership & management, Google Sign-In / Sign Out,
- * profile name editing, local workspace stats, account deletion, and direct navigation to Settings.
+ * Profile Screen accessed from the top-right Profile icon across Home, PDF Spaces, Files, and Tools.
+ * Provides account status, Google Sign-In / Sign Out, profile name editing, AdMob support & privacy controls,
+ * local workspace stats, account deletion, and direct navigation to Preferences, Help & About.
  */
 @Composable
 fun ProfileScreen(
     authState: AuthUiState,
-    subscriptionState: SubscriptionUiState = SubscriptionUiState(),
     documentCount: Int,
     totalWorkspaceBytes: Long,
     connectedCloudCount: Int = 0,
     onBack: () -> Unit,
     onOpenAuth: () -> Unit,
-    onOpenProSubscription: () -> Unit = {},
-    onOpenManageSubscription: () -> Unit = {},
     onOpenPreferences: () -> Unit = {},
     onOpenHelpAndSupport: () -> Unit = {},
     onOpenAboutPaperPilot: () -> Unit = {},
     onRevokeAllCloudAccounts: () -> Unit = {},
     onOpenSettings: () -> Unit,
     onUpdateDisplayName: (String) -> Unit,
+    onShowMessage: (String) -> Unit = {},
     onSignOut: () -> Unit,
     onDeleteAccount: () -> Unit
 ) {
+    val context = LocalContext.current
+    val activity = context as? Activity
     var showEditNameDialog by remember { mutableStateOf(false) }
     var nameInput by remember(authState.user?.displayName) {
         mutableStateOf(authState.user?.displayName.orEmpty())
@@ -455,7 +450,7 @@ fun ProfileScreen(
                                 )
                             } else {
                                 Text(
-                                    text = (user?.displayName?.firstOrNull() ?: 'G').uppercase(),
+                                    text = (user?.displayName?.firstOrNull() ?: 'M').uppercase(),
                                     style = MaterialTheme.typography.titleLarge,
                                     fontWeight = FontWeight.Bold,
                                     color = PaperIndigo
@@ -473,12 +468,17 @@ fun ProfileScreen(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                            val badgeLabel = when {
+                                authState.isGoogleSignedIn -> "Google Account Active"
+                                authState.isSignedIn -> "Mr PaperPilot Profile"
+                                else -> "Local Guest Mode"
+                            }
                             Surface(
                                 shape = RoundedCornerShape(6.dp),
                                 color = if (authState.isSignedIn) StatusEmerald.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant
                             ) {
                                 Text(
-                                    text = if (authState.isSignedIn) "Google Account Active" else "Local Guest Mode",
+                                    text = badgeLabel,
                                     style = MaterialTheme.typography.labelSmall,
                                     color = if (authState.isSignedIn) StatusEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
@@ -525,77 +525,15 @@ fun ProfileScreen(
             }
         }
 
-        // PaperPilot Pro Membership Card
+        // 100% Free Ad-Supported Card (Google AdMob Rewarded, Rewarded Interstitial & UMP Privacy Options)
         item {
-            Card(
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = if (subscriptionState.hasProAccess) ProPurpleLight else MaterialTheme.colorScheme.surface
-                ),
-                border = BorderStroke(1.dp, if (subscriptionState.hasProAccess) ProPurpleBorder else MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier.fillMaxWidth().testTag("profile_membership_card")
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Icon(
-                                Icons.Filled.WorkspacePremium,
-                                contentDescription = null,
-                                tint = ProPurple,
-                                modifier = Modifier.size(24.dp)
-                            )
-                            Column {
-                                Text(
-                                    text = subscriptionState.membership.planDisplayName,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    text = "Status: ${subscriptionState.effectiveState.displayLabel}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                        if (!subscriptionState.hasProAccess) {
-                            Button(
-                                onClick = onOpenProSubscription,
-                                shape = RoundedCornerShape(10.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = ProPurple),
-                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                                modifier = Modifier.testTag("profile_upgrade_pro_button")
-                            ) {
-                                Text("Upgrade", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-                            }
-                        }
-                    }
-                    OutlinedButton(
-                        onClick = onOpenManageSubscription,
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, ProPurpleBorder),
-                        modifier = Modifier.fillMaxWidth().testTag("profile_manage_subscription_button")
-                    ) {
-                        Text(
-                            text = if (subscriptionState.hasProAccess) "Manage Subscription" else "Manage / Restore Subscription",
-                            color = ProPurple,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                }
-            }
+            AdServicesSupportCard(
+                activity = activity,
+                onShowMessage = onShowMessage
+            )
         }
 
-        // Profile Menu Items: Account, Subscription, Preferences, Help & Support, About PaperPilot
+        // Profile Menu Items: Account, Preferences, Help & Support, About Mr PaperPilot, Workspace
         item {
             Card(
                 shape = RoundedCornerShape(16.dp),
@@ -610,22 +548,10 @@ fun ProfileScreen(
                         subtitle = if (authState.isSignedIn) {
                             "${authState.user?.email ?: "Signed in"} • Manage account"
                         } else {
-                            "Sign in with Google or manage guest workspace"
+                            "Sign in with Google or create a Mr PaperPilot profile"
                         },
                         onClick = onOpenAuth,
                         testTag = "profile_account_row"
-                    )
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    ProfileActionRow(
-                        icon = Icons.Filled.WorkspacePremium,
-                        title = "Subscription",
-                        subtitle = if (subscriptionState.hasProAccess) {
-                            "${subscriptionState.membership.planDisplayName} • Active"
-                        } else {
-                            "Upgrade to PaperPilot Pro or restore purchases"
-                        },
-                        onClick = if (subscriptionState.hasProAccess) onOpenManageSubscription else onOpenProSubscription,
-                        testTag = "profile_subscription_row"
                     )
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     ProfileActionRow(
@@ -695,7 +621,11 @@ fun ProfileScreen(
                         ProfileActionRow(
                             icon = Icons.Filled.DeleteForever,
                             title = "Delete Account",
-                            subtitle = "Permanently remove your Firebase account authentication",
+                            subtitle = if (authState.isGoogleSignedIn) {
+                                "Permanently remove your Firebase account authentication"
+                            } else {
+                                "Remove your saved Mr PaperPilot profile from this device"
+                            },
                             tint = StatusCrimson,
                             onClick = { showDeleteConfirm = true },
                             testTag = "profile_delete_account_button"
@@ -734,7 +664,7 @@ fun ProfileScreen(
             onDismissRequest = { showDeleteConfirm = false },
             title = { Text("Delete Account?") },
             text = {
-                Text("This permanently deletes your PaperPilot Firebase authentication profile. Your local PDF files on this device will NOT be deleted.")
+                Text("This removes your Mr PaperPilot account profile. Your local PDF files on this device will NOT be deleted.")
             },
             dismissButton = { TextButton(onClick = { showDeleteConfirm = false }) { Text("Cancel") } },
             confirmButton = {

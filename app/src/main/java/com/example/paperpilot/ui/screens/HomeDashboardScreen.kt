@@ -100,9 +100,9 @@ import com.example.paperpilot.ui.components.PaperPilotAppTopBar
 import com.example.paperpilot.ui.components.PdfThumbnailBox
 import com.example.ui.theme.PaperCrimson
 import com.example.ui.theme.PaperIndigo
-import com.example.ui.theme.ProCrownPurple
 import com.example.ui.theme.StatusAmber
 import com.example.ui.theme.StatusCrimson
+import com.example.ui.theme.StatusEmerald
 import com.example.ui.theme.ThemeMode
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -198,7 +198,7 @@ object MrPaperPilotHomeCatalog {
             icon = Icons.Filled.NoteAdd,
             tileBg = Color(0xFFFCEEEB),
             iconTint = Color(0xFFD93831),
-            isPremium = true
+            isPremium = false
         ),
         HomeQuickToolSpec(
             actionId = "EDIT_PDF",
@@ -206,7 +206,7 @@ object MrPaperPilotHomeCatalog {
             icon = Icons.Filled.Edit,
             tileBg = Color(0xFFFCEAF2),
             iconTint = Color(0xFFC2185B),
-            isPremium = true
+            isPremium = false
         ),
         HomeQuickToolSpec(
             actionId = "CREATE_FLASHCARDS",
@@ -230,7 +230,7 @@ object MrPaperPilotHomeCatalog {
             icon = Icons.Filled.IosShare,
             tileBg = Color(0xFFE7F6F4),
             iconTint = Color(0xFF0F766E),
-            isPremium = true
+            isPremium = false
         )
     )
 
@@ -263,7 +263,6 @@ fun HomeDashboardScreen(
     history: List<ProcessingJobEntity>,
     localFolders: List<String> = emptyList(),
     user: PaperPilotUser? = null,
-    hasProAccess: Boolean = false,
     showHomePromotions: Boolean = true,
     themeMode: ThemeMode,
     isOnline: Boolean,
@@ -271,7 +270,6 @@ fun HomeDashboardScreen(
     onOpenSearch: () -> Unit = {},
     onOpenProfile: () -> Unit = {},
     onSetShowHomePromotions: (Boolean) -> Unit = {},
-    onOpenProSubscription: () -> Unit = {},
     onCycleTheme: () -> Unit = {},
     onOpenPickerPdf: () -> Unit,
     onImportImages: () -> Unit = {},
@@ -508,24 +506,6 @@ fun HomeDashboardScreen(
                                         modifier = Modifier.size(26.dp)
                                     )
                                 }
-                                if (tool.isPremium && !hasProAccess) {
-                                    Box(
-                                        modifier = Modifier
-                                            .align(Alignment.TopEnd)
-                                            .offset(x = 2.dp, y = (-2).dp)
-                                            .size(19.dp)
-                                            .clip(CircleShape)
-                                            .background(ProCrownPurple),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.WorkspacePremium,
-                                            contentDescription = "PaperPilot Pro feature",
-                                            tint = Color.White,
-                                            modifier = Modifier.size(12.dp)
-                                        )
-                                    }
-                                }
                             }
                             Text(
                                 text = tool.label,
@@ -625,12 +605,10 @@ fun HomeDashboardScreen(
                 }
             }
 
-            // 6. Configurable Promotional Card Area (dismissible, never blocks documents)
+            // 6. Configurable Quick Discovery Strip (dismissible, 100% free tools)
             if (showHomePromotions) {
                 item {
                     HomePromotionalStrip(
-                        hasProAccess = hasProAccess,
-                        onOpenProSubscription = onOpenProSubscription,
                         onOpenAiAssistant = { onLaunchTool(PdfToolId.AI_ASSISTANT) },
                         onOpenAllTools = onOpenAllTools,
                         onDismissPromotions = { onSetShowHomePromotions(false) }
@@ -828,8 +806,6 @@ fun HomeDashboardScreen(
 
 @Composable
 private fun HomePromotionalStrip(
-    hasProAccess: Boolean,
-    onOpenProSubscription: () -> Unit,
     onOpenAiAssistant: () -> Unit,
     onOpenAllTools: () -> Unit,
     onDismissPromotions: () -> Unit
@@ -839,7 +815,7 @@ private fun HomePromotionalStrip(
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         modifier = Modifier.testTag("home_promo_strip")
     ) {
-        // Card 1: Discover PaperPilot Pro (matching reference blue-purple gradient banner)
+        // Card 1: All 20 PDF Tools — 100% Free
         item {
             Box(
                 modifier = Modifier
@@ -848,12 +824,12 @@ private fun HomePromotionalStrip(
                     .clip(RoundedCornerShape(10.dp))
                     .background(
                         Brush.horizontalGradient(
-                            colors = listOf(PaperIndigo, ProCrownPurple)
+                            colors = listOf(PaperIndigo, StatusEmerald)
                         )
                     )
-                    .clickable(onClick = onOpenProSubscription)
+                    .clickable(onClick = onOpenAllTools)
                     .padding(start = 14.dp, end = 6.dp)
-                    .testTag("home_promo_pro_card")
+                    .testTag("home_promo_free_tools_card")
             ) {
                 Row(
                     modifier = Modifier.fillMaxSize(),
@@ -866,14 +842,14 @@ private fun HomePromotionalStrip(
                         modifier = Modifier.weight(1f)
                     ) {
                         Icon(
-                            Icons.Filled.WorkspacePremium,
+                            Icons.Filled.Build,
                             contentDescription = null,
                             tint = Color.White,
                             modifier = Modifier.size(22.dp)
                         )
                         Column {
                             Text(
-                                text = if (hasProAccess) "PaperPilot Pro Active" else "Discover PaperPilot Pro",
+                                text = "All 20 PDF Tools Free",
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = Color.White,
@@ -881,9 +857,9 @@ private fun HomePromotionalStrip(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = if (hasProAccess) "All premium PDF tools unlocked" else "Try premium PDF tools & editing",
+                                text = "Zero subscriptions • Edit, convert & sign",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = Color.White.copy(alpha = 0.88f),
+                                color = Color.White.copy(alpha = 0.90f),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -897,7 +873,7 @@ private fun HomePromotionalStrip(
                     ) {
                         Icon(
                             Icons.Filled.Close,
-                            contentDescription = "Dismiss promotions",
+                            contentDescription = "Dismiss strip",
                             tint = Color.White.copy(alpha = 0.85f),
                             modifier = Modifier.size(16.dp)
                         )

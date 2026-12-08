@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
@@ -53,11 +54,14 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.paperpilot.ads.PaperPilotAdManager
+import com.example.paperpilot.ads.PaperPilotNativeAdCard
 import com.example.paperpilot.auth.PaperPilotUser
 import com.example.paperpilot.domain.model.ExecutionLocality
 import com.example.paperpilot.domain.model.PdfToolId
 import com.example.paperpilot.domain.model.ToolCategory
-import com.example.paperpilot.subscription.ProFeaturePolicy
 import com.example.paperpilot.ui.components.PaperPilotAppTopBar
 import com.example.paperpilot.ui.components.ToolIconBadge
 import com.example.ui.theme.PaperIndigo
@@ -65,20 +69,18 @@ import com.example.ui.theme.StatusAmber
 import com.example.ui.theme.StatusEmerald
 
 /**
- * Rebuilt Adobe Acrobat-inspired PaperPilot Tools Screen:
- * - Minimal top bar (PaperPilot logo, Search, Profile) + "Tools" heading
+ * Mr PaperPilot Tools Screen (100% Free — zero crowns, zero subscriptions, zero paywalls):
+ * - Minimal top bar (official red M logo, Search, Profile) + bold "Tools" heading
  * - Clean underlined "Search tools" bar with voice mic
- * - Scrollable category tabs with underline indicator:
- *   All | Read & Edit | Organize & Design | Convert, Scan & OCR | Security & Sign | AI Tools
- * - Clean bordered white cards with pastel square top icons for ALL 20 tools individually
- * - Zero crowns, zero subscriptions, zero paywalls
+ * - Scrollable category tabs with underline indicator
+ * - Crisp 3-column (portrait) / 4-column (expanded) bordered cards with pastel square icons
+ * - Optional Google AdMob Native Ad card at the end of the tool grid
  */
 @Composable
 fun AllToolsScreen(
     isExpandedScreen: Boolean,
     isOnline: Boolean,
     user: PaperPilotUser? = null,
-    hasProAccess: Boolean = false,
     onOpenSearch: () -> Unit = {},
     onOpenProfile: () -> Unit = {},
     onLogoClick: () -> Unit = {},
@@ -86,6 +88,7 @@ fun AllToolsScreen(
 ) {
     var selectedCategory by remember { mutableStateOf<ToolCategory?>(null) }
     var searchQuery by remember { mutableStateOf("") }
+    val nativeAd by PaperPilotAdManager.nativeAd.collectAsStateWithLifecycle()
 
     val voiceLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
@@ -108,6 +111,8 @@ fun AllToolsScreen(
         }
     }
 
+    val columnCount = if (isExpandedScreen) 4 else 3
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -121,14 +126,33 @@ fun AllToolsScreen(
             onLogoClick = onLogoClick
         )
 
-        Text(
-            text = "Tools",
-            style = MaterialTheme.typography.headlineMedium,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp)
-        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = "Tools",
+                style = MaterialTheme.typography.headlineMedium,
+                fontWeight = FontWeight.Bold
+            )
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = StatusEmerald.copy(alpha = 0.12f)
+            ) {
+                Text(
+                    text = "All ${PdfToolId.entries.size} Free",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = StatusEmerald,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                )
+            }
+        }
 
-        // Clean underlined "Search tools" bar with mic icon (matching Acrobat Tools reference)
+        // Clean underlined "Search tools" bar with mic icon
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -144,7 +168,7 @@ fun AllToolsScreen(
             TextField(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
-                placeholder = { Text("Search ${PdfToolId.entries.size} tools") },
+                placeholder = { Text("Search tools") },
                 singleLine = true,
                 colors = TextFieldDefaults.colors(
                     focusedContainerColor = Color.Transparent,
@@ -189,7 +213,7 @@ fun AllToolsScreen(
                 ) {
                     Icon(Icons.Filled.CloudOff, contentDescription = null, tint = StatusAmber, modifier = Modifier.size(16.dp))
                     Text(
-                        "Offline — 19 local tools active; Online AI uses offline analysis.",
+                        "Offline — 19 local PDF tools active; Online AI uses offline analysis.",
                         style = MaterialTheme.typography.labelSmall
                     )
                 }
@@ -212,9 +236,11 @@ fun AllToolsScreen(
             }
             items(ToolCategory.entries, key = { it.name }) { cat ->
                 val displayLabel = when (cat) {
-                    ToolCategory.FORMS_SECURITY -> "Security & Sign"
-                    ToolCategory.AI_FILES_BATCH -> "AI Tools"
-                    else -> cat.title
+                    ToolCategory.VIEW_EDIT -> "Read & Edit"
+                    ToolCategory.ORGANIZE -> "Organize"
+                    ToolCategory.CONVERT_SCAN -> "Convert & Scan"
+                    ToolCategory.FORMS_SECURITY -> "Sign & Protect"
+                    ToolCategory.AI_FILES_BATCH -> "AI & Batch"
                 }
                 ToolsCategoryTab(
                     label = displayLabel,
@@ -225,11 +251,11 @@ fun AllToolsScreen(
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-        // Clean bordered white grid cards for all 20 individual tools
+        // Clean 3-column (portrait) / 4-column (expanded) grid of all 20 free PDF tools
         LazyVerticalGrid(
-            columns = GridCells.Fixed(if (isExpandedScreen) 4 else 2),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            columns = GridCells.Fixed(columnCount),
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(9.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
             modifier = Modifier.fillMaxSize()
         ) {
@@ -237,9 +263,17 @@ fun AllToolsScreen(
                 MinimalToolCard(
                     tool = tool,
                     isOnline = isOnline,
-                    showProBadge = !hasProAccess && ProFeaturePolicy.requiresPro(tool),
                     onSelectTool = onSelectTool
                 )
+            }
+
+            if (nativeAd != null) {
+                item(span = { GridItemSpan(columnCount) }) {
+                    PaperPilotNativeAdCard(
+                        nativeAd = nativeAd,
+                        modifier = Modifier.padding(top = 6.dp)
+                    )
+                }
             }
         }
     }
@@ -277,7 +311,6 @@ private fun ToolsCategoryTab(
 private fun MinimalToolCard(
     tool: PdfToolId,
     isOnline: Boolean,
-    showProBadge: Boolean = false,
     onSelectTool: (PdfToolId) -> Unit
 ) {
     val isAi = tool.locality == ExecutionLocality.ONLINE_OPTIONAL
@@ -287,9 +320,9 @@ private fun MinimalToolCard(
         else -> StatusEmerald
     }
     val badgeText = when {
-        isAi && !isOnline -> "Offline Mode"
-        isAi -> "Online AI"
-        else -> "Local"
+        isAi && !isOnline -> "Offline"
+        isAi -> "AI"
+        else -> "Free"
     }
 
     Card(
@@ -303,8 +336,8 @@ private fun MinimalToolCard(
             .testTag("tool_card_${tool.name.lowercase()}")
     ) {
         Column(
-            modifier = Modifier.padding(13.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier.padding(11.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -312,51 +345,32 @@ private fun MinimalToolCard(
                 verticalAlignment = Alignment.Top
             ) {
                 ToolIconBadge(tool)
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = badgeColor.copy(alpha = 0.11f)
                 ) {
-                    if (showProBadge) {
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = ProBadgeBg
-                        ) {
-                            Text(
-                                text = "PRO",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = ProPurple,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
-                        }
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = badgeColor.copy(alpha = 0.11f)
-                    ) {
-                        Text(
-                            text = badgeText,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Medium,
-                            color = badgeColor,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                        )
-                    }
+                    Text(
+                        text = badgeText,
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                        fontWeight = FontWeight.SemiBold,
+                        color = badgeColor,
+                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                    )
                 }
             }
             Text(
                 text = tool.title,
-                style = MaterialTheme.typography.titleSmall,
+                style = MaterialTheme.typography.titleSmall.copy(fontSize = 12.5.sp, lineHeight = 16.sp),
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
             Text(
                 text = tool.subtitle,
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.5.sp, lineHeight = 14.sp),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
+                maxLines = 3,
                 overflow = TextOverflow.Ellipsis
             )
         }

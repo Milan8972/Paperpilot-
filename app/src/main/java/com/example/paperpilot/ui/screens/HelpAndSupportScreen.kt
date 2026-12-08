@@ -85,7 +85,7 @@ data class HelpArticle(
 )
 
 object PaperPilotHelpCatalog {
-    val categories = listOf("All", "PDF Tools", "Subscriptions", "Account & Login", "Cloud & Files", "Troubleshooting")
+    val categories = listOf("All", "PDF Tools", "Account & Login", "Cloud & Files", "Troubleshooting")
 
     val articles: List<HelpArticle> = listOf(
         HelpArticle(
@@ -110,18 +110,18 @@ object PaperPilotHelpCatalog {
             steps = "1. Enable automatic Liquid Mode in Preferences → Liquid Mode, or tap the Liquid Mode button in the PDF Reader.\n2. Adjust reading size smoothly.\n3. Tap Standard PDF View anytime to return. Note: scanned image-only PDFs require OCR before Liquid Mode can reflow text."
         ),
         HelpArticle(
-            id = "pro_subscription",
-            category = "Subscriptions",
-            title = "Manage, restore, or cancel PaperPilot Pro",
-            summary = "Everything about Google Play Billing, 50% offers, and 7-day trials.",
-            steps = "1. Open Profile → Manage Subscription.\n2. Tap Restore Purchases after reinstalling or switching Android devices.\n3. To cancel or change plans, tap Manage on Google Play. Cancelled subscriptions remain active until the end of your paid period, and your PDF files are never deleted."
+            id = "free_all_tools",
+            category = "PDF Tools",
+            title = "All 20 PDF tools are 100% free",
+            summary = "No paid subscriptions or paywalls — every PDF editor, converter, OCR & security tool is unlocked.",
+            steps = "1. Open the Tools tab in the bottom navigation bar.\n2. Pick any of the 20 PDF tools (Edit, Convert, Merge, Split, Compress, OCR, Protect, Redact, Fill & Sign, AI Assistant, and more).\n3. Mr PaperPilot is kept completely free through non-intrusive Google AdMob ads."
         ),
         HelpArticle(
             id = "account_signin",
             category = "Account & Login",
-            title = "Google Sign-In vs Offline Guest Mode",
-            summary = "How account sync, Pro verification, and local privacy work.",
-            steps = "1. Local PDF tools work offline in Guest Mode without an account.\n2. Signing in with Google syncs your verified PaperPilot Pro membership, PDF Spaces, and Support Tickets across devices.\n3. You can sign out anytime from Profile without losing local PDFs."
+            title = "Google Sign-In, Local Profiles & Offline Guest Mode",
+            summary = "How account sync, local profiles, and device privacy work.",
+            steps = "1. Local PDF tools work offline in Guest Mode without an account.\n2. Sign in with Google or create a Mr PaperPilot profile from Profile → Account.\n3. You can sign out anytime from Profile without losing local PDFs."
         ),
         HelpArticle(
             id = "cloud_oauth",

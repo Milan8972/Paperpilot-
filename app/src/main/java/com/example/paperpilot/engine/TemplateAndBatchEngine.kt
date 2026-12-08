@@ -341,103 +341,107 @@ object TemplateAndBatchEngine {
      * allowing immediate testing of every PDF engine tool without external files.
      */
     suspend fun seedInitialWorkspaceDocumentsIfEmpty(context: Context): List<File> = withContext(Dispatchers.IO) {
-        PdfEngineCore.ensureInitialized(context)
-        val docsDir = PdfEngineCore.documentsDir(context)
-        val existing = docsDir.listFiles { f -> f.extension.equals("pdf", true) }.orEmpty()
-        if (existing.isNotEmpty()) return@withContext existing.toList()
+        runCatching {
+            PdfEngineCore.ensureInitialized(context)
+            val docsDir = PdfEngineCore.documentsDir(context)
+            val existing = docsDir.listFiles { f -> f.extension.equals("pdf", true) }.orEmpty()
+            if (existing.isNotEmpty()) return@runCatching existing.toList()
 
-        val created = mutableListOf<File>()
-        val guideFile = File(docsDir, "PaperPilot_Workspace_Guide.pdf")
-        PDDocument().use { doc ->
-            // Page 1
-            val p1 = PDPage(PDRectangle.A4)
-            doc.addPage(p1)
-            PDPageContentStream(doc, p1).use { cs ->
-                cs.setNonStrokingColor(23, 17, 63)
-                cs.addRect(0f, p1.mediaBox.height - 92f, p1.mediaBox.width, 92f)
-                cs.fill()
+            val created = mutableListOf<File>()
+            val guideFile = File(docsDir, "PaperPilot_Workspace_Guide.pdf")
+            PDDocument().use { doc ->
+                // Page 1
+                val p1 = PDPage(PDRectangle.A4)
+                doc.addPage(p1)
+                PDPageContentStream(doc, p1).use { cs ->
+                    cs.setNonStrokingColor(23, 17, 63)
+                    cs.addRect(0f, p1.mediaBox.height - 92f, p1.mediaBox.width, 92f)
+                    cs.fill()
 
-                cs.setNonStrokingColor(255, 255, 255)
-                cs.beginText()
-                cs.setFont(PDType1Font.HELVETICA_BOLD, 22f)
-                cs.newLineAtOffset(42f, p1.mediaBox.height - 48f)
-                cs.showText("PaperPilot")
-                cs.endText()
-
-                cs.setNonStrokingColor(199, 195, 255)
-                cs.beginText()
-                cs.setFont(PDType1Font.HELVETICA, 11f)
-                cs.newLineAtOffset(42f, p1.mediaBox.height - 70f)
-                cs.showText("One Workspace. Every PDF Tool.  |  100% Free Local-First PDF Suite")
-                cs.endText()
-
-                val lines = listOf(
-                    "1. Architecture Overview",
-                    "PaperPilot executes PDF reading, editing, page organization, compression, conversion,",
-                    "scanning, OCR, interactive forms, AES encryption, and verified redaction locally on device.",
-                    "",
-                    "2. Verified Permanent Redaction",
-                    "Try redacting the test token: CONFIDENTIAL-ACCOUNT-9941 from this document.",
-                    "PaperPilot strips the underlying text stream, scrubs metadata, and verifies zero matches remain.",
-                    "",
-                    "3. Opt-In Online AI Assistant",
-                    "Use the AI Assistant to summarize this document, extract key facts, or ask questions",
-                    "with page citations. Nothing is transmitted until you explicitly confirm consent."
-                )
-                var y = p1.mediaBox.height - 132f
-                cs.setNonStrokingColor(24, 28, 42)
-                lines.forEach { line ->
-                    val isHeading = line.startsWith("1.") || line.startsWith("2.") || line.startsWith("3.")
+                    cs.setNonStrokingColor(255, 255, 255)
                     cs.beginText()
-                    cs.setFont(if (isHeading) PDType1Font.HELVETICA_BOLD else PDType1Font.HELVETICA, if (isHeading) 12.5f else 10.5f)
-                    cs.newLineAtOffset(42f, y)
-                    cs.showText(line)
+                    cs.setFont(PDType1Font.HELVETICA_BOLD, 22f)
+                    cs.newLineAtOffset(42f, p1.mediaBox.height - 48f)
+                    cs.showText("Mr PaperPilot")
                     cs.endText()
-                    y -= if (isHeading) 20f else 16f
-                }
-            }
-            // Page 2
-            val p2 = PDPage(PDRectangle.A4)
-            doc.addPage(p2)
-            PDPageContentStream(doc, p2).use { cs ->
-                cs.setNonStrokingColor(81, 70, 199)
-                cs.beginText()
-                cs.setFont(PDType1Font.HELVETICA_BOLD, 16f)
-                cs.newLineAtOffset(42f, p2.mediaBox.height - 54f)
-                cs.showText("Page 2 — Reliability & Privacy Specification")
-                cs.endText()
 
-                val bullets = listOf(
-                    "- Original files are preserved non-destructively unless explicitly overwritten.",
-                    "- Every workflow validates input headers, reports progress, verifies output, and cleans temp files.",
-                    "- Guest Mode enables full offline local PDF productivity with zero mandatory sign-in.",
-                    "- Quarterly Review Budget: $48,500 | Release Target: Q1 2027 | Status: Approved."
-                )
-                var y = p2.mediaBox.height - 94f
-                cs.setNonStrokingColor(24, 28, 42)
-                bullets.forEach { b ->
+                    cs.setNonStrokingColor(199, 195, 255)
                     cs.beginText()
-                    cs.setFont(PDType1Font.HELVETICA, 10.5f)
-                    cs.newLineAtOffset(42f, y)
-                    cs.showText(b)
+                    cs.setFont(PDType1Font.HELVETICA, 11f)
+                    cs.newLineAtOffset(42f, p1.mediaBox.height - 70f)
+                    cs.showText("One Workspace. Every PDF Tool.  |  100% Free Local-First PDF Suite")
                     cs.endText()
-                    y -= 20f
-                }
-            }
-            doc.documentInformation.title = "PaperPilot Workspace Guide"
-            doc.documentInformation.author = "PaperPilot Engineering"
-            doc.save(guideFile)
-        }
-        created.add(guideFile)
 
-        val ndaResult = generateFromTemplate(
-            context = context,
-            template = builtInTemplates[2],
-            customHeading = builtInTemplates[2].defaultHeading,
-            customBody = builtInTemplates[2].defaultBody,
-            fileName = "Sample_Service_Agreement_Fillable"
-        )
-        ndaResult.outputFile?.let { created.add(it) }
-        created
+                    val lines = listOf(
+                        "1. Architecture Overview",
+                        "PaperPilot executes PDF reading, editing, page organization, compression, conversion,",
+                        "scanning, OCR, interactive forms, AES encryption, and verified redaction locally on device.",
+                        "",
+                        "2. Verified Permanent Redaction",
+                        "Try redacting the test token: CONFIDENTIAL-ACCOUNT-9941 from this document.",
+                        "PaperPilot strips the underlying text stream, scrubs metadata, and verifies zero matches remain.",
+                        "",
+                        "3. Opt-In Online AI Assistant",
+                        "Use the AI Assistant to summarize this document, extract key facts, or ask questions",
+                        "with page citations. Nothing is transmitted until you explicitly confirm consent."
+                    )
+                    var y = p1.mediaBox.height - 132f
+                    cs.setNonStrokingColor(24, 28, 42)
+                    lines.forEach { line ->
+                        val isHeading = line.startsWith("1.") || line.startsWith("2.") || line.startsWith("3.")
+                        cs.beginText()
+                        cs.setFont(if (isHeading) PDType1Font.HELVETICA_BOLD else PDType1Font.HELVETICA, if (isHeading) 12.5f else 10.5f)
+                        cs.newLineAtOffset(42f, y)
+                        cs.showText(line)
+                        cs.endText()
+                        y -= if (isHeading) 20f else 16f
+                    }
+                }
+                // Page 2
+                val p2 = PDPage(PDRectangle.A4)
+                doc.addPage(p2)
+                PDPageContentStream(doc, p2).use { cs ->
+                    cs.setNonStrokingColor(81, 70, 199)
+                    cs.beginText()
+                    cs.setFont(PDType1Font.HELVETICA_BOLD, 16f)
+                    cs.newLineAtOffset(42f, p2.mediaBox.height - 54f)
+                    cs.showText("Page 2 - Reliability & Privacy Specification")
+                    cs.endText()
+
+                    val bullets = listOf(
+                        "- Original files are preserved non-destructively unless explicitly overwritten.",
+                        "- Every workflow validates input headers, reports progress, verifies output, and cleans temp files.",
+                        "- Guest Mode enables full offline local PDF productivity with zero mandatory sign-in.",
+                        "- Quarterly Review Budget: $48,500 | Release Target: Q1 2027 | Status: Approved."
+                    )
+                    var y = p2.mediaBox.height - 94f
+                    cs.setNonStrokingColor(24, 28, 42)
+                    bullets.forEach { b ->
+                        cs.beginText()
+                        cs.setFont(PDType1Font.HELVETICA, 10.5f)
+                        cs.newLineAtOffset(42f, y)
+                        cs.showText(b)
+                        cs.endText()
+                        y -= 20f
+                    }
+                }
+                doc.documentInformation.title = "PaperPilot Workspace Guide"
+                doc.documentInformation.author = "Mr PaperPilot Engineering"
+                doc.save(guideFile)
+            }
+            created.add(guideFile)
+
+            val ndaResult = runCatching {
+                generateFromTemplate(
+                    context = context,
+                    template = builtInTemplates[2],
+                    customHeading = builtInTemplates[2].defaultHeading,
+                    customBody = builtInTemplates[2].defaultBody,
+                    fileName = "Sample_Service_Agreement_Fillable"
+                )
+            }.getOrNull()
+            ndaResult?.outputFile?.let { created.add(it) }
+            created
+        }.getOrDefault(emptyList())
     }
 }

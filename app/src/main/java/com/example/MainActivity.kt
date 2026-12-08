@@ -22,9 +22,11 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Workspaces
 import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Workspaces
 import androidx.compose.material3.HorizontalDivider
@@ -67,6 +69,8 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.example.paperpilot.ads.PaperPilotAdManager
+import com.example.paperpilot.ads.PaperPilotBannerAd
 import com.example.paperpilot.data.firebase.configureAppCheck
 import com.example.paperpilot.domain.model.PdfToolId
 import com.example.paperpilot.domain.model.WorkspaceMode
@@ -88,15 +92,12 @@ import com.example.paperpilot.ui.screens.FilesScreen
 import com.example.paperpilot.ui.screens.GlobalSearchScreen
 import com.example.paperpilot.ui.screens.HelpAndSupportScreen
 import com.example.paperpilot.ui.screens.HomeDashboardScreen
-import com.example.paperpilot.subscription.ProFeaturePolicy
-import com.example.paperpilot.ui.screens.ManageSubscriptionScreen
 import com.example.paperpilot.ui.screens.PaperPilotSplashScreen
 import com.example.paperpilot.ui.screens.PdfSpacesScreen
 import com.example.paperpilot.ui.screens.PreferencesScreen
 import com.example.paperpilot.ui.screens.ProfileScreen
 import com.example.paperpilot.ui.screens.ScannerScreen
 import com.example.paperpilot.ui.screens.StudioTemplatePreset
-import com.example.paperpilot.ui.screens.SubscriptionScreen
 import com.example.paperpilot.ui.screens.TemplateStudioEditorScreen
 import com.example.paperpilot.ui.screens.ToolsWorkflowScreen
 import com.example.paperpilot.ui.screens.bulksign.BulkSignatureStudioScreen
@@ -119,8 +120,6 @@ object PaperPilotRoutes {
     const val PREFERENCES = "preferences"
     const val HELP_SUPPORT = "help_support"
     const val ABOUT = "about"
-    const val SUBSCRIPTION = "subscription"
-    const val MANAGE_SUBSCRIPTION = "manage_subscription"
     const val SCANNER = "scanner"
     const val AI = "ai"
     const val WORKSPACE = "workspace"
@@ -137,13 +136,15 @@ data class PaperPilotBottomTab(
 )
 
 /**
- * Global 3-tab bottom navigation (Home | PDF Spaces | Files).
+ * Global 4-tab bottom navigation (Home | PDF Spaces | Files | Tools).
+ * Create stays accessible from Home, Files, and Tools while remaining removed from bottom navigation.
  */
 object PaperPilotNavigationSpec {
     val bottomTabs: List<PaperPilotBottomTab> = listOf(
         PaperPilotBottomTab(PaperPilotRoutes.HOME, "Home", Icons.Filled.Home, Icons.Outlined.Home),
         PaperPilotBottomTab(PaperPilotRoutes.SPACES, "PDF Spaces", Icons.Filled.Workspaces, Icons.Outlined.Workspaces),
-        PaperPilotBottomTab(PaperPilotRoutes.FILES, "Files", Icons.Filled.Folder, Icons.Outlined.Folder)
+        PaperPilotBottomTab(PaperPilotRoutes.FILES, "Files", Icons.Filled.Folder, Icons.Outlined.Folder),
+        PaperPilotBottomTab(PaperPilotRoutes.TOOLS, "Tools", Icons.Filled.GridView, Icons.Outlined.GridView)
     )
 }
 
@@ -155,8 +156,10 @@ class MainActivity : ComponentActivity() {
     @OptIn(ExperimentalMaterial3WindowSizeClassApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // CRITICAL: Configure Firebase App Check BEFORE Compose UI, ViewModels, or Firebase calls.
-        configureAppCheck(this, intent)
+        // Configure Firebase App Check safely (no-op if FirebaseApp is not configured in CI builds).
+        runCatching { configureAppCheck(this, intent) }
+        // Initialize Google UMP consent + all Google AdMob services on a background thread.
+        runCatching { PaperPilotAdManager.initializeWithConsent(this) }
         enableEdgeToEdge()
         routeIncomingIntent(intent)
 
@@ -171,6 +174,11 @@ class MainActivity : ComponentActivity() {
                 onIncomingOAuthHandled = { incomingOAuthRedirectUri = null }
             )
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        runCatching { PaperPilotAdManager.showAppOpenAdOnForegroundIfReady(this) }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -225,7 +233,6 @@ private fun PaperPilotRootApp(
     val localFolders by viewModel.localFolders.collectAsStateWithLifecycle()
     val preferences by viewModel.preferences.collectAsStateWithLifecycle()
     val authState by viewModel.authState.collectAsStateWithLifecycle()
-    val subscriptionState by viewModel.subscriptionState.collectAsStateWithLifecycle()
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
     val workspace by viewModel.workspace.collectAsStateWithLifecycle()
     val bookmarks by viewModel.activeBookmarks.collectAsStateWithLifecycle()
@@ -245,15 +252,10 @@ private fun PaperPilotRootApp(
     var pendingToolForFileSelection by remember { mutableStateOf<PdfToolId?>(null) }
     var pendingSafTargetTool by remember { mutableStateOf<PdfToolId?>(null) }
     var filesInitialLocalBrowser by remember { mutableStateOf(false) }
-    var pendingProLockedTool by remember { mutableStateOf<PdfToolId?>(null) }
-    var pendingProSkipPicker by remember { mutableStateOf(false) }
-    var lockedFeatureTitle by remember { mutableStateOf<String?>(null) }
-    var lockedFeatureReason by remember { mutableStateOf<String?>(null) }
     var pendingPhotoComposerUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
 
-    // Attempt silent Google Sign-In once at launch and evaluate subscription expiration
+    // Attempt silent Google Sign-In once at launch
     LaunchedEffect(Unit) {
-        viewModel.evaluateSubscriptionExpiration()
         activity?.let { viewModel.attemptSilentGoogleSignIn(it) }
     }
 
@@ -338,50 +340,16 @@ private fun PaperPilotRootApp(
         }
     }
 
-    fun openPaywallForFeature(title: String? = null, reason: String? = null, tool: PdfToolId? = null, skipPicker: Boolean = false) {
-        lockedFeatureTitle = title
-        lockedFeatureReason = reason
-        pendingProLockedTool = tool
-        pendingProSkipPicker = skipPicker
-        navController.navigate(PaperPilotRoutes.SUBSCRIPTION)
-    }
-
     /**
-     * Enforces PaperPilot Pro entitlement checks before launching Pro-locked tools,
-     * plus the Universal Manual File Selection Workflow for all PDF-dependent tools.
+     * Launches any of the 20 free PDF tools directly with the Universal Manual File Selection Workflow.
+     * Zero subscriptions or paywalls — every single tool is 100% free.
      */
     fun launchTool(tool: PdfToolId, skipPickerBecauseAlreadyOpen: Boolean = false) {
-        viewModel.evaluateSubscriptionExpiration()
-        if (ProFeaturePolicy.requiresPro(tool) && !subscriptionState.hasProAccess) {
-            openPaywallForFeature(
-                title = ProFeaturePolicy.featureTitleFor(tool),
-                reason = ProFeaturePolicy.featureReasonFor(tool),
-                tool = tool,
-                skipPicker = skipPickerBecauseAlreadyOpen
-            )
-            return
-        }
         val req = ToolFileSelectionPolicy.requirementFor(tool)
         if (req == ToolSelectionRequirement.DIRECT_LAUNCH || skipPickerBecauseAlreadyOpen) {
             executeToolWithSelection(tool, emptyList())
         } else {
             pendingToolForFileSelection = tool
-        }
-    }
-
-    // Automatically unlock and launch the requested Pro tool once server-verified Pro activates
-    LaunchedEffect(subscriptionState.hasProAccess) {
-        val unlockedTool = pendingProLockedTool
-        if (subscriptionState.hasProAccess && unlockedTool != null) {
-            val skip = pendingProSkipPicker
-            pendingProLockedTool = null
-            pendingProSkipPicker = false
-            lockedFeatureTitle = null
-            lockedFeatureReason = null
-            if (navController.currentDestination?.route == PaperPilotRoutes.SUBSCRIPTION) {
-                navController.popBackStack()
-            }
-            launchTool(unlockedTool, skipPickerBecauseAlreadyOpen = skip)
         }
     }
 
@@ -448,7 +416,12 @@ private fun PaperPilotRootApp(
         workspace.lastOutcome?.let { outcome ->
             OutcomeSummaryDialog(
                 outcome = outcome,
-                onDismiss = { viewModel.dismissOutcome() },
+                onDismiss = {
+                    viewModel.dismissOutcome()
+                    if (outcome.success && activity != null) {
+                        PaperPilotAdManager.showInterstitialIfEligible(activity)
+                    }
+                },
                 onShareFile = { shareFile(it) }
             )
         }
@@ -497,6 +470,7 @@ private fun PaperPilotRootApp(
             bottomBar = {
                 if (!isExpandedScreen && showBottomNavigation) {
                     Column {
+                        PaperPilotBannerAd()
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         NavigationBar(
                             containerColor = MaterialTheme.colorScheme.surface,
@@ -593,7 +567,6 @@ private fun PaperPilotRootApp(
                                 history = history,
                                 localFolders = localFolders,
                                 user = authState.user,
-                                hasProAccess = subscriptionState.hasProAccess,
                                 showHomePromotions = preferences.showHomePromotions,
                                 themeMode = preferences.themeMode,
                                 isOnline = isOnline,
@@ -601,7 +574,6 @@ private fun PaperPilotRootApp(
                                 onOpenSearch = { navController.navigate(PaperPilotRoutes.SEARCH) },
                                 onOpenProfile = { navController.navigate(PaperPilotRoutes.PROFILE) },
                                 onSetShowHomePromotions = { viewModel.setShowHomePromotions(it) },
-                                onOpenProSubscription = { openPaywallForFeature() },
                                 onCycleTheme = {
                                     val next = when (preferences.themeMode) {
                                         ThemeMode.SYSTEM -> ThemeMode.DARK
@@ -798,13 +770,12 @@ private fun PaperPilotRootApp(
                             )
                         }
 
-                        // TAB 5: TOOLS
+                        // TAB 4: TOOLS (All 20 Free PDF Tools + AdMob Native Ad)
                         composable(PaperPilotRoutes.TOOLS) {
                             AllToolsScreen(
                                 isExpandedScreen = isExpandedScreen,
                                 isOnline = isOnline,
                                 user = authState.user,
-                                hasProAccess = subscriptionState.hasProAccess,
                                 onOpenSearch = { navController.navigate(PaperPilotRoutes.SEARCH) },
                                 onOpenProfile = { navController.navigate(PaperPilotRoutes.PROFILE) },
                                 onLogoClick = { navigateTopLevel(PaperPilotRoutes.HOME) },
@@ -830,12 +801,22 @@ private fun PaperPilotRootApp(
                             )
                         }
 
-                        // LOGIN & SIGNUP
+                        // LOGIN & SIGNUP (Google Sign-In + Local Profile Sign-Up/Sign-In + Guest Mode)
                         composable(PaperPilotRoutes.AUTH) {
                             AuthScreen(
                                 authState = authState,
                                 onSignInWithGoogle = { act ->
                                     viewModel.signInWithGoogle(act) {
+                                        navController.popBackStack()
+                                    }
+                                },
+                                onCreateLocalProfile = { fullName, email ->
+                                    viewModel.createLocalProfile(fullName, email) {
+                                        navController.popBackStack()
+                                    }
+                                },
+                                onSignInLocalProfile = { email ->
+                                    viewModel.signInLocalProfile(email) {
                                         navController.popBackStack()
                                     }
                                 },
@@ -847,19 +828,16 @@ private fun PaperPilotRootApp(
                             )
                         }
 
-                        // PROFILE (accessed via top-right Profile icon)
+                        // PROFILE (accessed via top-right Profile icon — 100% Free + Google AdMob Ad Services)
                         composable(PaperPilotRoutes.PROFILE) {
                             val connectedClouds = cloudStatuses.values.count { it.isConnected && it.provider != com.example.paperpilot.cloud.CloudProviderId.PAPERPILOT_CLOUD }
                             ProfileScreen(
                                 authState = authState,
-                                subscriptionState = subscriptionState,
                                 documentCount = documents.size,
                                 totalWorkspaceBytes = documents.sumOf { it.fileSizeBytes.coerceAtLeast(0L) },
                                 connectedCloudCount = connectedClouds,
                                 onBack = { navController.popBackStack() },
                                 onOpenAuth = { navController.navigate(PaperPilotRoutes.AUTH) },
-                                onOpenProSubscription = { openPaywallForFeature() },
-                                onOpenManageSubscription = { navController.navigate(PaperPilotRoutes.MANAGE_SUBSCRIPTION) },
                                 onOpenPreferences = { navController.navigate(PaperPilotRoutes.PREFERENCES) },
                                 onOpenHelpAndSupport = { navController.navigate(PaperPilotRoutes.HELP_SUPPORT) },
                                 onOpenAboutPaperPilot = { navController.navigate(PaperPilotRoutes.ABOUT) },
@@ -867,7 +845,8 @@ private fun PaperPilotRootApp(
                                 onOpenSettings = { navController.navigate(PaperPilotRoutes.SETTINGS) },
                                 onUpdateDisplayName = { viewModel.updateDisplayName(it) },
                                 onSignOut = { viewModel.signOut(context) },
-                                onDeleteAccount = { viewModel.deleteAccount(context) }
+                                onDeleteAccount = { viewModel.deleteAccount(context) },
+                                onShowMessage = { viewModel.showStatusMessage(it) }
                             )
                         }
 
@@ -924,46 +903,6 @@ private fun PaperPilotRootApp(
                                 doNotSellPersonalInfo = preferences.doNotSellOrSharePersonalInfo,
                                 onSetDoNotSellPersonalInfo = { viewModel.setDoNotSellOrSharePersonalInfo(it) },
                                 onBack = { navController.popBackStack() }
-                            )
-                        }
-
-                        // PAPERPILOT PRO SUBSCRIPTION SCREEN
-                        composable(PaperPilotRoutes.SUBSCRIPTION) {
-                            SubscriptionScreen(
-                                uiState = subscriptionState,
-                                lockedFeatureTitle = lockedFeatureTitle,
-                                lockedFeatureReason = lockedFeatureReason,
-                                isSignedIn = authState.isSignedIn,
-                                onClose = {
-                                    pendingProLockedTool = null
-                                    lockedFeatureTitle = null
-                                    lockedFeatureReason = null
-                                    navController.popBackStack()
-                                },
-                                onSelectPlan = { viewModel.selectSubscriptionPlan(it) },
-                                onRefreshCatalog = { viewModel.refreshSubscriptionCatalog() },
-                                onSubscribeClick = { act, plan ->
-                                    viewModel.startProSubscriptionPurchase(act, plan)
-                                },
-                                onRestorePurchases = { viewModel.restoreProPurchases() },
-                                onOpenManageSubscription = {
-                                    navController.navigate(PaperPilotRoutes.MANAGE_SUBSCRIPTION)
-                                },
-                                onOpenSignIn = { navController.navigate(PaperPilotRoutes.AUTH) }
-                            )
-                        }
-
-                        // MANAGE SUBSCRIPTION SCREEN
-                        composable(PaperPilotRoutes.MANAGE_SUBSCRIPTION) {
-                            ManageSubscriptionScreen(
-                                uiState = subscriptionState,
-                                onBack = { navController.popBackStack() },
-                                onOpenUpgradePaywall = { openPaywallForFeature() },
-                                onRestorePurchases = { viewModel.restoreProPurchases() },
-                                onRefreshStatus = {
-                                    viewModel.evaluateSubscriptionExpiration()
-                                    viewModel.restoreProPurchases()
-                                }
                             )
                         }
 
@@ -1092,67 +1031,39 @@ private fun PaperPilotRootApp(
                                     viewModel.setSavedSignatureDefaults(sig, init)
                                 },
                                 onConvertActivePdf = { path, fmt ->
-                                    if (!subscriptionState.hasProAccess) {
-                                        openPaywallForFeature("PDF Conversion", ProFeaturePolicy.featureReasonFor(PdfToolId.CONVERT_PDF), PdfToolId.CONVERT_PDF, skipPicker = true)
-                                    } else {
-                                        viewModel.convertPdfToOfficeOrFormat(path, fmt)
-                                    }
+                                    viewModel.convertPdfToOfficeOrFormat(path, fmt)
                                 },
                                 onOpenOrganizePages = {
                                     launchTool(PdfToolId.ORGANIZE_PAGES, skipPickerBecauseAlreadyOpen = true)
                                 },
                                 onApplyPageDesign = { wm, pgNum, hdr, ftr ->
-                                    if (!subscriptionState.hasProAccess) {
-                                        openPaywallForFeature("Watermark & Page Design", ProFeaturePolicy.featureReasonFor(PdfToolId.WATERMARK_DESIGN), PdfToolId.WATERMARK_DESIGN, skipPicker = true)
-                                    } else {
-                                        viewModel.applyPageDesignToActiveDoc(
-                                            watermarkText = wm,
-                                            opacity = 0.16f,
-                                            size = 42f,
-                                            addPageNumbers = pgNum,
-                                            batesPrefix = "",
-                                            batesStart = 1,
-                                            header = hdr,
-                                            footer = ftr,
-                                            border = false,
-                                            tintBg = false
-                                        )
-                                    }
+                                    viewModel.applyPageDesignToActiveDoc(
+                                        watermarkText = wm,
+                                        opacity = 0.16f,
+                                        size = 42f,
+                                        addPageNumbers = pgNum,
+                                        batesPrefix = "",
+                                        batesStart = 1,
+                                        header = hdr,
+                                        footer = ftr,
+                                        border = false,
+                                        tintBg = false
+                                    )
                                 },
                                 onProtectPdf = { path, u, o, p, c, m, s256 ->
-                                    if (!subscriptionState.hasProAccess) {
-                                        openPaywallForFeature("PDF Protection", ProFeaturePolicy.featureReasonFor(PdfToolId.PROTECT_PDF), PdfToolId.PROTECT_PDF, skipPicker = true)
-                                    } else {
-                                        viewModel.protectDocument(path, u, o, p, c, m, s256)
-                                    }
+                                    viewModel.protectDocument(path, u, o, p, c, m, s256)
                                 },
                                 onUnlockPdf = { path, pass ->
-                                    if (!subscriptionState.hasProAccess) {
-                                        openPaywallForFeature("PDF Unlock", ProFeaturePolicy.featureReasonFor(PdfToolId.PROTECT_PDF), PdfToolId.PROTECT_PDF, skipPicker = true)
-                                    } else {
-                                        viewModel.unlockDocument(path, pass)
-                                    }
+                                    viewModel.unlockDocument(path, pass)
                                 },
                                 onRedactPdf = { path, terms, scrub ->
-                                    if (!subscriptionState.hasProAccess) {
-                                        openPaywallForFeature("PDF Redaction", ProFeaturePolicy.featureReasonFor(PdfToolId.REDACT_PDF), PdfToolId.REDACT_PDF, skipPicker = true)
-                                    } else {
-                                        viewModel.runPermanentRedaction(path, terms.joinToString(","), scrub)
-                                    }
+                                    viewModel.runPermanentRedaction(path, terms.joinToString(","), scrub)
                                 },
                                 onScrubMetadata = { path ->
-                                    if (!subscriptionState.hasProAccess) {
-                                        openPaywallForFeature("PDF Security", ProFeaturePolicy.featureReasonFor(PdfToolId.PROTECT_PDF), PdfToolId.PROTECT_PDF, skipPicker = true)
-                                    } else {
-                                        viewModel.scrubMetadata(path)
-                                    }
+                                    viewModel.scrubMetadata(path)
                                 },
                                 onAddFormField = { name, type, x, y, req, defVal, opts ->
-                                    if (!subscriptionState.hasProAccess) {
-                                        openPaywallForFeature("Fillable Forms", ProFeaturePolicy.featureReasonFor(PdfToolId.CREATE_FORM), PdfToolId.CREATE_FORM, skipPicker = true)
-                                    } else {
-                                        viewModel.addFormFieldToActivePage(name, type, x, y, req, defVal, opts)
-                                    }
+                                    viewModel.addFormFieldToActivePage(name, type, x, y, req, defVal, opts)
                                 },
                                 onFillFormFields = { vals -> viewModel.fillFormFieldsActiveDocument(vals) },
                                 onLaunchToolAction = { action ->
@@ -1162,13 +1073,7 @@ private fun PaperPilotRootApp(
                                         "COMPRESS" -> launchTool(PdfToolId.COMPRESS_PDF, skipPickerBecauseAlreadyOpen = true)
                                         "OCR" -> launchTool(PdfToolId.OCR_PDF, skipPickerBecauseAlreadyOpen = true)
                                         "COMPARE" -> launchTool(PdfToolId.COMPARE_PDF)
-                                        "REPAIR" -> {
-                                            if (!subscriptionState.hasProAccess) {
-                                                openPaywallForFeature("PDF Repair", "Repairing and validating PDFs requires PaperPilot Pro.")
-                                            } else {
-                                                workspace.activeDocPath?.let { viewModel.repairAndValidateDocument(it) }
-                                            }
-                                        }
+                                        "REPAIR" -> workspace.activeDocPath?.let { viewModel.repairAndValidateDocument(it) }
                                         "BULK_SIGN" -> launchTool(PdfToolId.BULK_SIGN_PDF)
                                         "ASK_AI" -> launchTool(PdfToolId.AI_ASSISTANT, skipPickerBecauseAlreadyOpen = true)
                                     }

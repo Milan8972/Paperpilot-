@@ -16,19 +16,27 @@ private const val DEBUG_SECRET_KEY = "com.google.firebase.appcheck.debug.DEBUG_S
 private const val RECAPTCHA_SITE_KEY_RES = "recaptcha_site_key"
 
 /**
- * Configures Firebase App Check before Compose UI, ViewModels, or Firebase operations.
- * Uses synchronous SharedPreferences.commit() in debug builds to prevent race conditions.
+ * Configures Firebase App Check safely before Compose UI, ViewModels, or Firebase operations.
+ * Guards against missing google-services.json (e.g. CI builds without Firebase config)
+ * and catches any Throwable so launch never crashes on Android 15 devices.
  */
 fun configureAppCheck(context: Context, intent: Intent?) {
     try {
-        if (FirebaseApp.getApps(context).isEmpty()) {
-            FirebaseApp.initializeApp(context)
+        val appContext = context.applicationContext
+        if (FirebaseApp.getApps(appContext).isEmpty()) {
+            FirebaseApp.initializeApp(appContext)
         }
+        // If Firebase could not initialize (e.g., no google-services.json bundled), skip App Check cleanly.
+        if (FirebaseApp.getApps(appContext).isEmpty()) {
+            Log.i(APP_CHECK_TAG, "FirebaseApp not configured in this build; skipping App Check setup.")
+            return
+        }
+
         if (BuildConfig.DEBUG) {
             val debugToken = intent?.getStringExtra(DEBUG_TOKEN_EXTRA)
             if (!debugToken.isNullOrEmpty()) {
                 val persistenceKey = FirebaseApp.getInstance().persistenceKey
-                val prefs = context.getSharedPreferences(
+                val prefs = appContext.getSharedPreferences(
                     "$DEBUG_STORE_PREFIX$persistenceKey",
                     Context.MODE_PRIVATE
                 )
@@ -44,22 +52,23 @@ fun configureAppCheck(context: Context, intent: Intent?) {
             )
             Log.d(APP_CHECK_TAG, "DebugAppCheckProviderFactory installed.")
         } else {
-            val resId = context.resources.getIdentifier(RECAPTCHA_SITE_KEY_RES, "string", context.packageName)
+            @Suppress("DiscouragedApi")
+            val resId = appContext.resources.getIdentifier(RECAPTCHA_SITE_KEY_RES, "string", appContext.packageName)
             if (resId != 0) {
-                val siteKey = context.getString(resId)
+                val siteKey = appContext.getString(resId)
                 if (siteKey.isNotBlank()) {
                     FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
                         RecaptchaAppCheckProviderFactory.getInstance(siteKey)
                     )
                     Log.d(APP_CHECK_TAG, "RecaptchaAppCheckProviderFactory installed.")
                 } else {
-                    Log.e(APP_CHECK_TAG, "recaptcha_site_key resource string is blank.")
+                    Log.w(APP_CHECK_TAG, "recaptcha_site_key resource string is blank.")
                 }
             } else {
-                Log.e(APP_CHECK_TAG, "recaptcha_site_key string resource not found.")
+                Log.w(APP_CHECK_TAG, "recaptcha_site_key string resource not found.")
             }
         }
-    } catch (e: Exception) {
-        Log.e(APP_CHECK_TAG, "Failed to initialize Firebase App Check", e)
+    } catch (t: Throwable) {
+        Log.e(APP_CHECK_TAG, "Failed to initialize Firebase App Check safely", t)
     }
 }

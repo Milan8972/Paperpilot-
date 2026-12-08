@@ -6,6 +6,7 @@ import android.util.Log
 import androidx.annotation.Keep
 import com.example.BuildConfig
 import com.example.R
+import com.google.firebase.FirebaseApp
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.DocumentId
@@ -26,7 +27,6 @@ import java.util.UUID
 
 enum class SupportCategory(val code: String, val label: String) {
     PDF_TOOLS("PDF_TOOLS", "PDF Tools & Editing"),
-    SUBSCRIPTION("SUBSCRIPTION", "PaperPilot Pro & Billing"),
     ACCOUNT("ACCOUNT", "Account & Sign-In"),
     CLOUD_SYNC("CLOUD_SYNC", "Cloud Storage & Email Import"),
     BUG_REPORT("BUG_REPORT", "Bug Report"),
@@ -84,12 +84,18 @@ class SupportRepository(private val context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences("paperpilot_support_dedup", Context.MODE_PRIVATE)
 
     private fun getFirestore(): FirebaseFirestore {
+        check(FirebaseApp.getApps(context.applicationContext).isNotEmpty()) {
+            "Cloud support is unavailable because Firebase is not configured in this build."
+        }
         val dbId = context.getString(R.string.firestore_database_id)
         return FirebaseFirestore.getInstance(dbId)
     }
 
     private fun requireUserId(): String {
-        val uid = runCatching { FirebaseAuth.getInstance().currentUser?.uid }.getOrNull()
+        val uid = runCatching {
+            if (FirebaseApp.getApps(context.applicationContext).isEmpty()) null
+            else FirebaseAuth.getInstance().currentUser?.uid
+        }.getOrNull()
         require(!uid.isNullOrBlank()) { "Please sign in with Google to submit and track requests in your account." }
         return uid
     }
