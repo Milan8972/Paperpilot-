@@ -21,14 +21,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AddBox
 import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Workspaces
-import androidx.compose.material.icons.outlined.AddBox
 import androidx.compose.material.icons.outlined.Folder
-import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Workspaces
 import androidx.compose.material3.HorizontalDivider
@@ -141,15 +137,13 @@ data class PaperPilotBottomTab(
 )
 
 /**
- * MODULE 5: Global 5-tab bottom navigation (Home | Create | PDF Spaces | Files | Tools).
+ * Global 3-tab bottom navigation (Home | PDF Spaces | Files).
  */
 object PaperPilotNavigationSpec {
     val bottomTabs: List<PaperPilotBottomTab> = listOf(
         PaperPilotBottomTab(PaperPilotRoutes.HOME, "Home", Icons.Filled.Home, Icons.Outlined.Home),
-        PaperPilotBottomTab(PaperPilotRoutes.CREATE, "Create", Icons.Filled.AddBox, Icons.Outlined.AddBox),
         PaperPilotBottomTab(PaperPilotRoutes.SPACES, "PDF Spaces", Icons.Filled.Workspaces, Icons.Outlined.Workspaces),
-        PaperPilotBottomTab(PaperPilotRoutes.FILES, "Files", Icons.Filled.Folder, Icons.Outlined.Folder),
-        PaperPilotBottomTab(PaperPilotRoutes.TOOLS, "Tools", Icons.Filled.GridView, Icons.Outlined.GridView)
+        PaperPilotBottomTab(PaperPilotRoutes.FILES, "Files", Icons.Filled.Folder, Icons.Outlined.Folder)
     )
 }
 
@@ -338,7 +332,7 @@ private fun PaperPilotRootApp(
                 filesInitialLocalBrowser = true
                 navigateTopLevel(PaperPilotRoutes.FILES)
             }
-            PdfToolId.PDF_TEMPLATES -> navigateTopLevel(PaperPilotRoutes.CREATE)
+            PdfToolId.PDF_TEMPLATES -> navController.navigate(PaperPilotRoutes.CREATE)
             PdfToolId.BULK_SIGN_PDF -> navController.navigate(PaperPilotRoutes.BULK_SIGN)
             else -> navController.navigate("tool/${tool.name}")
         }
@@ -656,12 +650,12 @@ private fun PaperPilotRootApp(
                                 onDeleteDocument = { viewModel.deleteDocument(it) },
                                 onShareDocument = { shareFile(it) },
                                 onLaunchTool = { launchTool(it) },
-                                onOpenCreateTab = { navigateTopLevel(PaperPilotRoutes.CREATE) },
+                                onOpenCreateTab = { navController.navigate(PaperPilotRoutes.CREATE) },
                                 onOpenCreateTemplate = { cat ->
                                     activeTemplatePreset = CreateTemplateCatalog.firstInCategory(cat)
                                     navController.navigate(PaperPilotRoutes.TEMPLATE_EDITOR)
                                 },
-                                onOpenAllTools = { navigateTopLevel(PaperPilotRoutes.TOOLS) },
+                                onOpenAllTools = { navController.navigate(PaperPilotRoutes.TOOLS) },
                                 onOpenSettings = { navController.navigate(PaperPilotRoutes.SETTINGS) }
                             )
                         }
@@ -762,7 +756,7 @@ private fun PaperPilotRootApp(
                                 onBrowseExternalStorageSaf = {
                                     importAnyLauncher.launch(arrayOf("application/pdf"))
                                 },
-                                onOpenCreatePdf = { navigateTopLevel(PaperPilotRoutes.CREATE) },
+                                onOpenCreatePdf = { navController.navigate(PaperPilotRoutes.CREATE) },
                                 onOpenScanDocument = { navController.navigate(PaperPilotRoutes.SCANNER) },
                                 onConnectCloudOAuth = { provider ->
                                     viewModel.buildCloudOAuthUri(provider).fold(

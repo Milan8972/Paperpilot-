@@ -39,7 +39,7 @@ import java.io.File
 
 /**
  * Automated verification suite for the rebuilt PaperPilot Android application:
- * - Strictly 4 bottom navigation tabs (Home, Create, Files, Tools)
+ * - Strictly 3 bottom navigation tabs (Home, PDF Spaces, Files) without Create tab
  * - Universal manual PDF file selection policy for all PDF-dependent tools
  * - Complete 20-tool catalog across categories
  * - Create Template Studio catalog (9 categories) + real PDF and PNG rendering
@@ -62,21 +62,22 @@ class PaperPilotRebuildVerificationTest {
     }
 
     @Test
-    fun `bottom navigation has exact five tabs Home Create PDF Spaces Files Tools`() {
+    fun `bottom navigation has exact three tabs Home PDF Spaces Files without Create`() {
         val tabs = PaperPilotNavigationSpec.bottomTabs
-        assertEquals("Bottom bar must contain exactly 5 tabs", 5, tabs.size)
-        assertEquals(listOf("Home", "Create", "PDF Spaces", "Files", "Tools"), tabs.map { it.label })
+        assertEquals("Bottom bar must contain exactly 3 tabs", 3, tabs.size)
+        assertEquals(listOf("Home", "PDF Spaces", "Files"), tabs.map { it.label })
         assertEquals(
             listOf(
                 PaperPilotRoutes.HOME,
-                PaperPilotRoutes.CREATE,
                 PaperPilotRoutes.SPACES,
-                PaperPilotRoutes.FILES,
-                PaperPilotRoutes.TOOLS
+                PaperPilotRoutes.FILES
             ),
             tabs.map { it.route }
         )
+        assertFalse("Create tab must be removed from bottom navigation", tabs.any { it.label.equals("Create", ignoreCase = true) })
+        assertFalse("Create route must not be in bottom navigation", tabs.any { it.route == PaperPilotRoutes.CREATE })
         assertFalse(tabs.any { it.label.contains("Settings", ignoreCase = true) })
+        assertEquals("Create screen route must remain preserved for existing PDF creation entry points", "create", PaperPilotRoutes.CREATE)
     }
 
     @Test

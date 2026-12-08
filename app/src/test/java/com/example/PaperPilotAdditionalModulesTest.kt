@@ -21,6 +21,7 @@ import com.example.paperpilot.engine.LiquidModeReflowEngine
 import com.example.paperpilot.engine.PdfEngineCore
 import com.example.paperpilot.engine.PdfReaderRenderer
 import com.example.paperpilot.engine.TemplateAndBatchEngine
+import com.example.paperpilot.ui.screens.CreateTemplateCatalog
 import com.example.paperpilot.ui.screens.MrPaperPilotHomeCatalog
 import com.example.paperpilot.ui.screens.PaperPilotHelpCatalog
 import com.example.paperpilot.ui.screens.PaperPilotLegalCatalog
@@ -50,12 +51,26 @@ class PaperPilotAdditionalModulesTest {
         PdfEngineCore.ensureInitialized(context)
     }
 
-    // --- MODULE 5: GLOBAL 5-TAB NAVIGATION ---
+    // --- GLOBAL 3-TAB NAVIGATION (Home | PDF Spaces | Files) ---
 
     @Test
-    fun globalNavigationSpecHasExactFiveRequiredTabs() {
+    fun globalNavigationSpecHasExactThreeRequiredTabsAndPreservesPdfCreationRoutes() {
         val labels = PaperPilotNavigationSpec.bottomTabs.map { it.label }
-        assertEquals(listOf("Home", "Create", "PDF Spaces", "Files", "Tools"), labels)
+        val routes = PaperPilotNavigationSpec.bottomTabs.map { it.route }
+        assertEquals(listOf("Home", "PDF Spaces", "Files"), labels)
+        assertEquals(
+            listOf(PaperPilotRoutes.HOME, PaperPilotRoutes.SPACES, PaperPilotRoutes.FILES),
+            routes
+        )
+        assertFalse("Create must not appear in bottom navigation", labels.any { it.equals("Create", ignoreCase = true) })
+        assertFalse("Create route must not be a bottom navigation tab", PaperPilotRoutes.CREATE in routes)
+
+        // Verify all existing PDF creation entry points, routes, and templates remain completely intact
+        assertEquals("create", PaperPilotRoutes.CREATE)
+        assertTrue(CreateTemplateCatalog.presets.isNotEmpty())
+        assertTrue(MrPaperPilotHomeCatalog.quickTools.any { it.actionId == "CREATE_PDF" })
+        assertTrue(MrPaperPilotHomeCatalog.fabActions.any { it.id == "create_pdf" })
+        assertTrue(MrPaperPilotHomeCatalog.fabActions.any { it.id == "create_blank_pdf" })
     }
 
     // --- MODULE 1: FILES, MULTI-PHOTO QUALITY PDF, ENCRYPTED OAUTH TOKENS & SAFE CACHE ---

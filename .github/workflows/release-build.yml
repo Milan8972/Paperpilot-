@@ -161,8 +161,8 @@ jobs:
             echo "ERROR: Signed production Android build requested (or partial secrets provided), but RELEASE_KEYSTORE_BASE64, STORE_PASSWORD, and KEY_PASSWORD are not all configured."
             exit 1
           else
-            echo "signing_mode=debug-signed" >> "$GITHUB_OUTPUT"
-            echo "::warning::Android production signing secrets (RELEASE_KEYSTORE_BASE64, STORE_PASSWORD, KEY_PASSWORD) are not configured. Building clearly labeled debug-signed APK & AAB."
+            echo "signing_mode=debug-keystore-signed" >> "$GITHUB_OUTPUT"
+            echo "::warning::Android production signing secrets (RELEASE_KEYSTORE_BASE64, STORE_PASSWORD, KEY_PASSWORD) are not configured. Building non-debuggable universal release APK & AAB signed with the project debug keystore."
             if [ -f debug.keystore.base64 ] && [ ! -f debug.keystore ]; then
               base64 -d debug.keystore.base64 > debug.keystore
             fi
@@ -177,6 +177,14 @@ jobs:
                 -validity 10000 \
                 -dname "CN=Android Debug,O=Android,C=US"
             fi
+            cp debug.keystore my-upload-key.jks
+            keytool -changealias -noprompt \
+              -keystore my-upload-key.jks \
+              -alias androiddebugkey \
+              -destalias upload \
+              -storepass android \
+              -keypass android >/dev/null 2>&1
+            keytool -list -keystore my-upload-key.jks -alias upload -storepass android >/dev/null 2>&1
           fi
 
       - name: Run Android Unit & Robolectric Tests
@@ -198,27 +206,57 @@ jobs:
             exit "$EXIT_CODE"
           fi
 
-      - name: Build Signed Release APK & AAB
-        if: steps.signing.outputs.signing_mode == 'release-signed'
+      - name: Build, Align, Sign (v1+v2+v3) & Validate Universal Release APK & AAB
         env:
+          SIGNING_MODE: ${{ steps.signing.outputs.signing_mode }}
           KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
-          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          SECRET_STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          SECRET_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          ANDROID_VERSION_CODE: ${{ github.run_number }}
+          ANDROID_VERSION_NAME: ${{ steps.meta.outputs.version }}
         run: |
+          if [ "$SIGNING_MODE" = "release-signed" ]; then
+            export STORE_PASSWORD="$SECRET_STORE_PASSWORD"
+            export KEY_PASSWORD="$SECRET_KEY_PASSWORD"
+          else
+            export STORE_PASSWORD="android"
+            export KEY_PASSWORD="android"
+          fi
+
           ./gradlew :app:assembleRelease :app:bundleRelease \
             --no-configuration-cache \
             --console=plain \
             --max-workers=2 \
             -Dorg.gradle.jvmargs="-Xmx5g -XX:MaxMetaspaceSize=1536m -Dfile.encoding=UTF-8"
 
-      - name: Build Debug-Signed APK & AAB (when production keystore secrets are unavailable)
-        if: steps.signing.outputs.signing_mode != 'release-signed'
-        run: |
-          ./gradlew :app:assembleDebug :app:bundleDebug \
-            --no-configuration-cache \
-            --console=plain \
-            --max-workers=2 \
-            -Dorg.gradle.jvmargs="-Xmx5g -XX:MaxMetaspaceSize=1536m -Dfile.encoding=UTF-8"
+          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          BUILD_TOOLS=$(ls -d "$SDK_ROOT"/build-tools/* 2>/dev/null | sort -V | tail -n 1)
+          APK_RAW="app/build/outputs/apk/release/app-release.apk"
+          APK_ALIGNED="app/build/outputs/apk/release/app-release-aligned.apk"
+          APK_SIGNED="app/build/outputs/apk/release/app-release-v123.apk"
+
+          "$BUILD_TOOLS/zipalign" -P 16 -f 4 "$APK_RAW" "$APK_ALIGNED"
+          "$BUILD_TOOLS/apksigner" sign \
+            --ks "$KEYSTORE_PATH" \
+            --ks-key-alias upload \
+            --ks-pass env:STORE_PASSWORD \
+            --key-pass env:KEY_PASSWORD \
+            --v1-signing-enabled true \
+            --v2-signing-enabled true \
+            --v3-signing-enabled true \
+            --min-sdk-version 24 \
+            --out "$APK_SIGNED" \
+            "$APK_ALIGNED"
+          mv "$APK_SIGNED" "$APK_RAW"
+          rm -f "$APK_ALIGNED" "${APK_RAW}.idsig"
+
+          bash scripts/validate_android_apk.sh "$APK_RAW" --require-release
+
+          AAB_SRC="app/build/outputs/bundle/release/app-release.aab"
+          test -s "$AAB_SRC" || { echo "ERROR: Missing or empty AAB at $AAB_SRC"; exit 1; }
+          unzip -tq "$AAB_SRC"
+          AAB_ENTRIES=$(unzip -Z1 "$AAB_SRC")
+          grep -q "^base/lib/arm64-v8a/" <<< "$AAB_ENTRIES" || { echo "ERROR: AAB missing arm64-v8a libraries."; exit 1; }
 
       - name: Clean Up Ephemeral Signing Keystore
         if: always()
@@ -233,25 +271,24 @@ jobs:
         run: |
           VERSION="${{ steps.meta.outputs.version }}"
           mkdir -p release-assets/android
+          APK_SRC="app/build/outputs/apk/release/app-release.apk"
+          AAB_SRC="app/build/outputs/bundle/release/app-release.aab"
           if [ "${{ steps.signing.outputs.signing_mode }}" = "release-signed" ]; then
-            APK_SRC="app/build/outputs/apk/release/app-release.apk"
-            AAB_SRC="app/build/outputs/bundle/release/app-release.aab"
-            APK_NAME="PaperPilot-${VERSION}-android-release.apk"
+            APK_NAME="PaperPilot-${VERSION}-android-universal-release.apk"
             AAB_NAME="PaperPilot-${VERSION}-android-release.aab"
           else
-            APK_SRC="app/build/outputs/apk/debug/app-debug.apk"
-            AAB_SRC="app/build/outputs/bundle/debug/app-debug.aab"
-            APK_NAME="PaperPilot-${VERSION}-android-debug.apk"
-            AAB_NAME="PaperPilot-${VERSION}-android-debug.aab"
+            APK_NAME="PaperPilot-${VERSION}-android-universal.apk"
+            AAB_NAME="PaperPilot-${VERSION}-android-debug-signed.aab"
           fi
 
           test -s "$APK_SRC" || { echo "ERROR: Missing or empty APK at $APK_SRC"; exit 1; }
           test -s "$AAB_SRC" || { echo "ERROR: Missing or empty AAB at $AAB_SRC"; exit 1; }
-          unzip -tq "$APK_SRC" || { echo "ERROR: APK archive integrity check failed."; exit 1; }
-          unzip -tq "$AAB_SRC" || { echo "ERROR: AAB archive integrity check failed."; exit 1; }
 
           cp "$APK_SRC" "release-assets/android/${APK_NAME}"
           cp "$AAB_SRC" "release-assets/android/${AAB_NAME}"
+
+          bash scripts/validate_android_apk.sh "release-assets/android/${APK_NAME}" --require-release
+          unzip -tq "release-assets/android/${AAB_NAME}"
 
           (cd release-assets/android && sha256sum "${APK_NAME}" "${AAB_NAME}" > SHA256SUMS-android.txt)
           cat release-assets/android/SHA256SUMS-android.txt
@@ -260,14 +297,23 @@ jobs:
           AAB_SIZE=$(du -h "release-assets/android/${AAB_NAME}" | cut -f1)
           {
             echo "## Android Build Summary (${{ steps.meta.outputs.release_tag }})"
-            echo "- **Signing:** \`${{ steps.signing.outputs.signing_mode }}\`"
+            echo "- **Signing:** \`${{ steps.signing.outputs.signing_mode }}\` (v1 + v2 + v3 verified)"
+            echo "- **ABIs:** \`arm64-v8a\`, \`armeabi-v7a\`, \`x86\`, \`x86_64\` (16KB aligned)"
             echo "- **APK:** \`${APK_NAME}\` (${APK_SIZE})"
             echo "- **AAB:** \`${AAB_NAME}\` (${AAB_SIZE})"
-            echo "- **Unit & Robolectric Tests:** PASSED"
+            echo "- **Unit & Robolectric Tests (incl. Android 15 API 35):** PASSED"
           } >> "$GITHUB_STEP_SUMMARY"
 
           echo "apk_name=${APK_NAME}" >> "$GITHUB_OUTPUT"
           echo "aab_name=${AAB_NAME}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload Verified Universal Android APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PaperPilot-Android-Universal-APK
+          path: release-assets/android/*.apk
+          retention-days: 30
+          if-no-files-found: error
 
       - name: Upload Android Release Assets Artifact
         uses: actions/upload-artifact@v4

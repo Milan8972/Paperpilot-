@@ -16,8 +16,12 @@ android {
     applicationId = "com.aistudio.paperpilot.vkmrqx"
     minSdk = 24
     targetSdk = 36
-    versionCode = 1
-    versionName = "1.0"
+    versionCode = System.getenv("ANDROID_VERSION_CODE")?.toIntOrNull()?.takeIf { it >= 1 } ?: 1
+    versionName = System.getenv("ANDROID_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "1.0"
+
+    ndk {
+      abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
+    }
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     val subscriptionApiBaseUrl = System.getenv("SUBSCRIPTION_API_BASE_URL") ?: ""
@@ -80,6 +84,11 @@ android {
           "https://maven-central.storage-download.googleapis.com/maven2"
         )
       }
+    }
+  }
+  packaging {
+    jniLibs {
+      useLegacyPackaging = false
     }
   }
   dependenciesInfo {
