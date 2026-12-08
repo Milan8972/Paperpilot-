@@ -82,43 +82,35 @@ jobs:
             if [ -f "$dir/ic_launcher_round.png" ]; then rm -f "$dir/ic_launcher_round.webp"; fi
           done
 
-      - name: Build, Align, Sign (v1+v2+v3) & Validate Android Debug APK & AAB
+      - name: Build & Validate Android Debug APK (Gradle)
         id: android_build
         env:
           ANDROID_VERSION_CODE: ${{ github.run_number }}
         run: |
-          ./gradlew :app:assembleDebug :app:bundleDebug \
+          ./gradlew :app:assembleDebug \
             --no-configuration-cache \
             --console=plain \
             --max-workers=2 \
             -Dorg.gradle.jvmargs="-Xmx5g -XX:MaxMetaspaceSize=1536m -Dfile.encoding=UTF-8"
-          test -s app/build/outputs/apk/debug/app-debug.apk
-          test -s app/build/outputs/bundle/debug/app-debug.aab
+          APK_SRC="app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$APK_SRC" || { echo "ERROR: Missing or empty Debug APK at $APK_SRC"; exit 1; }
+          bash scripts/validate_android_apk.sh "$APK_SRC"
 
-          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
-          BUILD_TOOLS=$(ls -d "$SDK_ROOT"/build-tools/* 2>/dev/null | sort -V | tail -n 1)
-          APK_RAW="app/build/outputs/apk/debug/app-debug.apk"
-          APK_ALIGNED="app/build/outputs/apk/debug/app-debug-aligned.apk"
-          APK_SIGNED="app/build/outputs/apk/debug/app-debug-v123.apk"
-
-          "$BUILD_TOOLS/zipalign" -P 16 -f 4 "$APK_RAW" "$APK_ALIGNED"
-          "$BUILD_TOOLS/apksigner" sign \
-            --ks debug.keystore \
-            --ks-key-alias androiddebugkey \
-            --ks-pass pass:android \
-            --key-pass pass:android \
-            --v1-signing-enabled true \
-            --v2-signing-enabled true \
-            --v3-signing-enabled true \
-            --min-sdk-version 24 \
-            --out "$APK_SIGNED" \
-            "$APK_ALIGNED"
-          mv "$APK_SIGNED" "$APK_RAW"
-          rm -f "$APK_ALIGNED" "${APK_RAW}.idsig"
-
-          bash scripts/validate_android_apk.sh "$APK_RAW"
-          unzip -tq app/build/outputs/bundle/debug/app-debug.aab
-          AAB_ENTRIES=$(unzip -Z1 app/build/outputs/bundle/debug/app-debug.aab)
+      - name: Build & Validate Android Debug AAB (Gradle — Separate Step)
+        id: android_aab_build
+        env:
+          ANDROID_VERSION_CODE: ${{ github.run_number }}
+        run: |
+          ./gradlew :app:bundleDebug \
+            --no-configuration-cache \
+            --console=plain \
+            --max-workers=2 \
+            -Dorg.gradle.jvmargs="-Xmx5g -XX:MaxMetaspaceSize=1536m -Dfile.encoding=UTF-8"
+          AAB_SRC="app/build/outputs/bundle/debug/app-debug.aab"
+          test -s "$AAB_SRC" || { echo "ERROR: Missing or empty Debug AAB at $AAB_SRC"; exit 1; }
+          unzip -tq "$AAB_SRC"
+          AAB_ENTRIES=$(unzip -Z1 "$AAB_SRC")
+          grep -q "^BundleConfig\.pb$" <<< "$AAB_ENTRIES" || { echo "ERROR: Debug AAB missing BundleConfig.pb."; exit 1; }
           grep -q "^base/lib/arm64-v8a/" <<< "$AAB_ENTRIES" || { echo "ERROR: Debug AAB missing arm64-v8a libraries."; exit 1; }
 
       - name: Run Unit & Robolectric Debug Tests
@@ -161,7 +153,8 @@ jobs:
             echo ""
             echo "| Check | Status |"
             echo "| --- | --- |"
-            echo "| Debug APK & AAB Build | \`${{ steps.android_build.outcome }}\` |"
+            echo "| Debug APK Build | \`${{ steps.android_build.outcome }}\` |"
+            echo "| Debug AAB Build | \`${{ steps.android_aab_build.outcome }}\` |"
             echo "| Unit & Robolectric Tests | \`${{ steps.unit_tests.outcome }}\` |"
             echo "| Android Lint Diagnostics | \`${{ steps.android_lint.outcome }}\` |"
             echo ""
@@ -185,7 +178,7 @@ jobs:
           if-no-files-found: error
 
       - name: Upload Debug AAB
-        if: steps.android_build.outcome == 'success'
+        if: steps.android_aab_build.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
           name: PaperPilot-Android-Debug-AAB

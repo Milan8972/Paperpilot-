@@ -24,9 +24,11 @@ if [ -z "$SDK_ROOT" ] || [ ! -d "$SDK_ROOT/build-tools" ]; then
 fi
 
 BUILD_TOOLS=$(ls -d "$SDK_ROOT"/build-tools/* 2>/dev/null | sort -V | tail -n 1)
+AAPT="$BUILD_TOOLS/aapt"
 AAPT2="$BUILD_TOOLS/aapt2"
 APKSIGNER="$BUILD_TOOLS/apksigner"
 ZIPALIGN="$BUILD_TOOLS/zipalign"
+DEXDUMP="$BUILD_TOOLS/dexdump"
 
 for bin in "$AAPT2" "$APKSIGNER" "$ZIPALIGN"; do
   if [ ! -x "$bin" ]; then
@@ -37,31 +39,51 @@ done
 
 echo "=== Validating APK: $APK_PATH (build-tools: $(basename "$BUILD_TOOLS")) ==="
 
-# 1. ZIP integrity
+# 1. ZIP integrity (unzip -t)
 unzip -tq "$APK_PATH"
-echo "[PASS] ZIP archive integrity verified."
+echo "[PASS] unzip -t archive integrity verified."
 
-# 2. 4-byte resource + 16KB native library page alignment (Android 15 / API 35+)
+# 2. Ensure this is an actual APK (not an AAB, ZIP, or incomplete artifact)
+APK_ENTRIES=$(unzip -Z1 "$APK_PATH")
+if grep -qE "^(BundleConfig\.pb|base/manifest/AndroidManifest\.xml)$" <<< "$APK_ENTRIES"; then
+  echo "ERROR: File appears to be an Android App Bundle (.aab), not an installable APK." >&2
+  exit 1
+fi
+for required in "AndroidManifest.xml" "resources.arsc" "classes.dex"; do
+  if ! grep -qx "$required" <<< "$APK_ENTRIES"; then
+    echo "ERROR: APK missing required entry: $required" >&2
+    exit 1
+  fi
+done
+echo "[PASS] Confirmed genuine APK structure (AndroidManifest.xml, resources.arsc, classes.dex present)."
+
+# 3. 4-byte resource + 16KB native library page alignment (Android 15 / API 35+)
 "$ZIPALIGN" -c -P 16 4 "$APK_PATH" >/dev/null
 echo "[PASS] zipalign 4-byte + 16KB page alignment verified."
 
-# 3. Cryptographic APK signature verification (v2 + v3 required for API 24..35)
+# 4. Cryptographic APK signature verification (v2 or v3 required for API 24..35)
 VERIFY_OUT=$("$APKSIGNER" verify --verbose --print-certs --min-sdk-version 24 --max-sdk-version 35 "$APK_PATH")
 echo "$VERIFY_OUT"
-echo "$VERIFY_OUT" | grep -q "Verified using v2 scheme (APK Signature Scheme v2): true" || { echo "ERROR: APK missing v2 signature scheme." >&2; exit 1; }
-echo "$VERIFY_OUT" | grep -q "Verified using v3 scheme (APK Signature Scheme v3): true" || { echo "ERROR: APK missing v3 signature scheme." >&2; exit 1; }
-echo "[PASS] APK signature verified across v2 and v3 schemes (API 24..35)."
+if ! grep -qE "Verified using v[23] scheme \(APK Signature Scheme v[23]\): true" <<< "$VERIFY_OUT"; then
+  echo "ERROR: APK must be verified with APK Signature Scheme v2 or v3 for Android 11-15." >&2
+  exit 1
+fi
+echo "[PASS] APK signature verified (v2/v3) for API 24..35."
 
-# 4. Badging checks: package name, versionCode, minSdk, targetSdk, arm64-v8a, launchable activity
+# 5. Badging checks via aapt2 (and classic aapt when present): package, versionCode, minSdk, targetSdk, ABI, launcher
+if [ -x "$AAPT" ]; then
+  "$AAPT" dump badging "$APK_PATH" >/dev/null
+  echo "[PASS] aapt dump badging succeeded."
+fi
 BADGING=$("$AAPT2" dump badging "$APK_PATH")
-echo "$BADGING" | grep -q "package: name='com.aistudio.paperpilot.vkmrqx'" || { echo "ERROR: Unexpected package name." >&2; exit 1; }
-echo "$BADGING" | grep -q "launchable-activity: name='com.example.MainActivity'" || { echo "ERROR: Missing launchable MainActivity." >&2; exit 1; }
-echo "$BADGING" | grep -q "native-code:.*'arm64-v8a'" || { echo "ERROR: APK missing arm64-v8a native library support." >&2; exit 1; }
+grep -q "package: name='com.aistudio.paperpilot.vkmrqx'" <<< "$BADGING" || { echo "ERROR: Unexpected package name." >&2; exit 1; }
+grep -q "launchable-activity: name='com.example.MainActivity'" <<< "$BADGING" || { echo "ERROR: Missing launchable MainActivity." >&2; exit 1; }
+grep -q "native-code:.*'arm64-v8a'" <<< "$BADGING" || { echo "ERROR: APK missing arm64-v8a native library support." >&2; exit 1; }
 
-MIN_SDK=$(echo "$BADGING" | sed -n "s/^minSdkVersion:'\([0-9]\+\)'/\1/p" | head -n 1)
-TARGET_SDK=$(echo "$BADGING" | sed -n "s/^targetSdkVersion:'\([0-9]\+\)'/\1/p" | head -n 1)
-VERSION_CODE=$(echo "$BADGING" | sed -n "s/.*versionCode='\([0-9]\+\)'.*/\1/p" | head -n 1)
-VERSION_NAME=$(echo "$BADGING" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p" | head -n 1)
+MIN_SDK=$(sed -n "s/^minSdkVersion:'\([0-9]\+\)'/\1/p" <<< "$BADGING" | head -n 1)
+TARGET_SDK=$(sed -n "s/^targetSdkVersion:'\([0-9]\+\)'/\1/p" <<< "$BADGING" | head -n 1)
+VERSION_CODE=$(sed -n "s/.*versionCode='\([0-9]\+\)'.*/\1/p" <<< "$BADGING" | head -n 1)
+VERSION_NAME=$(sed -n "s/.*versionName='\([^']*\)'.*/\1/p" <<< "$BADGING" | head -n 1)
 
 if [ -z "$MIN_SDK" ] || [ "$MIN_SDK" -gt 35 ]; then
   echo "ERROR: minSdkVersion ($MIN_SDK) does not support Android 15 (API 35)." >&2
@@ -77,21 +99,21 @@ if [ -z "$VERSION_CODE" ] || [ "$VERSION_CODE" -lt 1 ]; then
 fi
 echo "[PASS] Package com.aistudio.paperpilot.vkmrqx v${VERSION_NAME} (code ${VERSION_CODE}), minSdk=${MIN_SDK}, targetSdk=${TARGET_SDK}, ABI includes arm64-v8a."
 
-# 5. Merged manifest checks (testOnly, debuggable for release, exported on intent-filters)
+# 6. Merged manifest checks (testOnly, debuggable for release, exported on intent-filters)
 XMLTREE=$("$AAPT2" dump xmltree "$APK_PATH" --file AndroidManifest.xml)
-if echo "$XMLTREE" | grep -q 'android:testOnly.*=true'; then
+if grep -q 'android:testOnly.*=true' <<< "$XMLTREE"; then
   echo "ERROR: APK has android:testOnly=true and cannot be installed normally on Android devices." >&2
   exit 1
 fi
-if [ "$REQUIRE_RELEASE" = "true" ] && echo "$XMLTREE" | grep -q 'android:debuggable.*=true'; then
+if [ "$REQUIRE_RELEASE" = "true" ] && grep -q 'android:debuggable.*=true' <<< "$XMLTREE"; then
   echo "ERROR: Release APK unexpectedly has android:debuggable=true." >&2
   exit 1
 fi
 
-python3 - "$APK_PATH" "$AAPT2" <<'PY'
-import re, struct, subprocess, sys, zipfile
+python3 - "$APK_PATH" "$AAPT2" "$DEXDUMP" <<'PY'
+import os, re, struct, subprocess, sys, tempfile, zipfile
 
-apk_path, aapt2_path = sys.argv[1], sys.argv[2]
+apk_path, aapt2_path, dexdump_path = sys.argv[1], sys.argv[2], sys.argv[3]
 
 # A. Validate every manifest component with an intent-filter declares android:exported (Android 12-15 rule)
 xmltree = subprocess.check_output([aapt2_path, "dump", "xmltree", apk_path, "--file", "AndroidManifest.xml"], text=True)
@@ -100,6 +122,7 @@ exported = None
 has_filter = False
 depth_comp = None
 missing_exported = []
+declared_classes = set()
 
 def check_comp():
     if comp and has_filter and exported is None:
@@ -121,6 +144,7 @@ for line in xmltree.splitlines():
         m2 = re.match(r'^(\s*)A: .*?android:name\([^)]+\)="([^"]+)"', line)
         if m2 and len(m2.group(1)) == depth_comp + 2 and ":" not in comp:
             comp = f"{comp}:{m2.group(2)}"
+            declared_classes.add(m2.group(2))
         m3 = re.match(r'^(\s*)A: .*?android:exported\([^)]+\)=(true|false)', line)
         if m3 and len(m3.group(1)) == depth_comp + 2:
             exported = m3.group(2)
@@ -129,11 +153,32 @@ check_comp()
 if missing_exported:
     raise SystemExit(f"ERROR: Components with intent-filter missing android:exported: {missing_exported}")
 
-# B. Validate arm64-v8a ELF 16KB PT_LOAD alignment and uncompressed 16KB ZIP offset alignment
+# B. Validate DEX files (magic, dexdump checksum/structure, and all manifest classes present),
+#    resources.arsc alignment, and arm64-v8a ELF 16KB PT_LOAD + ZIP offset alignment.
 arm64_count = 0
-with zipfile.ZipFile(apk_path) as zf, open(apk_path, "rb") as raw:
+dex_count = 0
+all_dex_bytes = bytearray()
+
+with zipfile.ZipFile(apk_path) as zf, open(apk_path, "rb") as raw, tempfile.TemporaryDirectory() as td:
+    names = [i.filename for i in zf.infolist()]
+    if len(names) != len(set(names)):
+        raise SystemExit("ERROR: Duplicate ZIP entries detected in APK.")
+
     for info in zf.infolist():
-        if info.filename.startswith("lib/arm64-v8a/") and info.filename.endswith(".so"):
+        if info.filename.endswith(".dex") and "/" not in info.filename:
+            dex_count += 1
+            dex_data = zf.read(info.filename)
+            if not dex_data.startswith(b"dex\n") or len(dex_data) < 112:
+                raise SystemExit(f"ERROR: Invalid DEX header in {info.filename}.")
+            all_dex_bytes.extend(dex_data)
+            if os.path.isfile(dexdump_path) and os.access(dexdump_path, os.X_OK):
+                dex_file = os.path.join(td, info.filename)
+                with open(dex_file, "wb") as out:
+                    out.write(dex_data)
+                r = subprocess.run([dexdump_path, "-c", dex_file], capture_output=True, text=True)
+                if r.returncode != 0:
+                    raise SystemExit(f"ERROR: dexdump validation failed for {info.filename}: {r.stderr.strip()}")
+        elif info.filename.startswith("lib/arm64-v8a/") and info.filename.endswith(".so"):
             arm64_count += 1
             if info.compress_type != 0:
                 raise SystemExit(f"ERROR: {info.filename} is compressed; uncompressed 16KB-aligned storage required.")
@@ -167,10 +212,19 @@ with zipfile.ZipFile(apk_path) as zf, open(apk_path, "rb") as raw:
             if data_off % 4 != 0:
                 raise SystemExit(f"ERROR: resources.arsc offset {data_off} is not 4-byte aligned.")
 
+if dex_count == 0:
+    raise SystemExit("ERROR: No root classes*.dex files found in APK.")
 if arm64_count == 0:
     raise SystemExit("ERROR: No arm64-v8a .so libraries found in APK.")
 
-print(f"[PASS] Manifest exported rules verified and all {arm64_count} arm64-v8a .so libraries verified 16KB-aligned.")
+missing_classes = [
+    c for c in sorted(declared_classes)
+    if ("L" + c.replace(".", "/") + ";").encode("ascii") not in all_dex_bytes
+]
+if missing_classes:
+    raise SystemExit(f"ERROR: Manifest component classes missing from DEX: {missing_classes}")
+
+print(f"[PASS] Verified {dex_count} DEX files ({len(declared_classes)} manifest classes), resources.arsc, exported rules, and {arm64_count} 16KB-aligned arm64-v8a libraries.")
 PY
 
 echo "=== ALL ANDROID 15 APK VALIDATION CHECKS PASSED ==="

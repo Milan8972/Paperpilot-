@@ -165,8 +165,10 @@ jobs:
             echo "::warning::Android production signing secrets (RELEASE_KEYSTORE_BASE64, STORE_PASSWORD, KEY_PASSWORD) are not configured. Building non-debuggable universal release APK & AAB signed with the project debug keystore."
             if [ -f debug.keystore.base64 ] && [ ! -f debug.keystore ]; then
               base64 -d debug.keystore.base64 > debug.keystore
+              echo "Decoded persistent project debug.keystore from debug.keystore.base64."
             fi
             if [ ! -f debug.keystore ]; then
+              echo "::warning::debug.keystore.base64 was not found in repository; generating an ephemeral debug.keystore (certificate will differ from prior builds unless debug.keystore.base64 is committed or release signing secrets are configured)."
               keytool -genkeypair -noprompt \
                 -keystore debug.keystore \
                 -storepass android \
@@ -184,7 +186,7 @@ jobs:
               -destalias upload \
               -storepass android \
               -keypass android >/dev/null 2>&1
-            keytool -list -keystore my-upload-key.jks -alias upload -storepass android >/dev/null 2>&1
+            keytool -list -v -keystore my-upload-key.jks -alias upload -storepass android | grep -E "Owner:|Valid from:|SHA256:" || true
           fi
 
       - name: Run Android Unit & Robolectric Tests
@@ -206,7 +208,7 @@ jobs:
             exit "$EXIT_CODE"
           fi
 
-      - name: Build, Align, Sign (v1+v2+v3) & Validate Universal Release APK & AAB
+      - name: Build Signed Universal Release APK (Gradle)
         env:
           SIGNING_MODE: ${{ steps.signing.outputs.signing_mode }}
           KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
@@ -223,39 +225,44 @@ jobs:
             export KEY_PASSWORD="android"
           fi
 
-          ./gradlew :app:assembleRelease :app:bundleRelease \
+          ./gradlew :app:assembleRelease \
             --no-configuration-cache \
             --console=plain \
             --max-workers=2 \
             -Dorg.gradle.jvmargs="-Xmx5g -XX:MaxMetaspaceSize=1536m -Dfile.encoding=UTF-8"
 
-          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
-          BUILD_TOOLS=$(ls -d "$SDK_ROOT"/build-tools/* 2>/dev/null | sort -V | tail -n 1)
-          APK_RAW="app/build/outputs/apk/release/app-release.apk"
-          APK_ALIGNED="app/build/outputs/apk/release/app-release-aligned.apk"
-          APK_SIGNED="app/build/outputs/apk/release/app-release-v123.apk"
+          APK_SRC="app/build/outputs/apk/release/app-release.apk"
+          test -s "$APK_SRC" || { echo "ERROR: Missing or empty Gradle APK at $APK_SRC"; exit 1; }
+          bash scripts/validate_android_apk.sh "$APK_SRC" --require-release
 
-          "$BUILD_TOOLS/zipalign" -P 16 -f 4 "$APK_RAW" "$APK_ALIGNED"
-          "$BUILD_TOOLS/apksigner" sign \
-            --ks "$KEYSTORE_PATH" \
-            --ks-key-alias upload \
-            --ks-pass env:STORE_PASSWORD \
-            --key-pass env:KEY_PASSWORD \
-            --v1-signing-enabled true \
-            --v2-signing-enabled true \
-            --v3-signing-enabled true \
-            --min-sdk-version 24 \
-            --out "$APK_SIGNED" \
-            "$APK_ALIGNED"
-          mv "$APK_SIGNED" "$APK_RAW"
-          rm -f "$APK_ALIGNED" "${APK_RAW}.idsig"
+      - name: Build Signed Release AAB (Gradle — Separate Step)
+        env:
+          SIGNING_MODE: ${{ steps.signing.outputs.signing_mode }}
+          KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
+          SECRET_STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          SECRET_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          ANDROID_VERSION_CODE: ${{ github.run_number }}
+          ANDROID_VERSION_NAME: ${{ steps.meta.outputs.version }}
+        run: |
+          if [ "$SIGNING_MODE" = "release-signed" ]; then
+            export STORE_PASSWORD="$SECRET_STORE_PASSWORD"
+            export KEY_PASSWORD="$SECRET_KEY_PASSWORD"
+          else
+            export STORE_PASSWORD="android"
+            export KEY_PASSWORD="android"
+          fi
 
-          bash scripts/validate_android_apk.sh "$APK_RAW" --require-release
+          ./gradlew :app:bundleRelease \
+            --no-configuration-cache \
+            --console=plain \
+            --max-workers=2 \
+            -Dorg.gradle.jvmargs="-Xmx5g -XX:MaxMetaspaceSize=1536m -Dfile.encoding=UTF-8"
 
           AAB_SRC="app/build/outputs/bundle/release/app-release.aab"
-          test -s "$AAB_SRC" || { echo "ERROR: Missing or empty AAB at $AAB_SRC"; exit 1; }
+          test -s "$AAB_SRC" || { echo "ERROR: Missing or empty Gradle AAB at $AAB_SRC"; exit 1; }
           unzip -tq "$AAB_SRC"
           AAB_ENTRIES=$(unzip -Z1 "$AAB_SRC")
+          grep -q "^BundleConfig\.pb$" <<< "$AAB_ENTRIES" || { echo "ERROR: AAB missing BundleConfig.pb."; exit 1; }
           grep -q "^base/lib/arm64-v8a/" <<< "$AAB_ENTRIES" || { echo "ERROR: AAB missing arm64-v8a libraries."; exit 1; }
 
       - name: Clean Up Ephemeral Signing Keystore
@@ -297,7 +304,7 @@ jobs:
           AAB_SIZE=$(du -h "release-assets/android/${AAB_NAME}" | cut -f1)
           {
             echo "## Android Build Summary (${{ steps.meta.outputs.release_tag }})"
-            echo "- **Signing:** \`${{ steps.signing.outputs.signing_mode }}\` (v1 + v2 + v3 verified)"
+            echo "- **Signing:** \`${{ steps.signing.outputs.signing_mode }}\` (Gradle APK Signature Scheme v2 verified)"
             echo "- **ABIs:** \`arm64-v8a\`, \`armeabi-v7a\`, \`x86\`, \`x86_64\` (16KB aligned)"
             echo "- **APK:** \`${APK_NAME}\` (${APK_SIZE})"
             echo "- **AAB:** \`${AAB_NAME}\` (${AAB_SIZE})"
