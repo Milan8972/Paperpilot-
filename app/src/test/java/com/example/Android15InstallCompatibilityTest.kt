@@ -86,6 +86,32 @@ class Android15InstallCompatibilityTest {
     }
 
     @Test
+    fun admobManifestMetadataAndAdIdPermissionAreConfiguredOnAndroid15() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val pkgInfo = context.packageManager.getPackageInfo(
+            context.packageName,
+            PackageManager.PackageInfoFlags.of(
+                (PackageManager.GET_PERMISSIONS or PackageManager.GET_META_DATA).toLong()
+            )
+        )
+        val appInfo = context.packageManager.getApplicationInfo(
+            context.packageName,
+            PackageManager.ApplicationInfoFlags.of(PackageManager.GET_META_DATA.toLong())
+        )
+        val admobAppId = appInfo.metaData?.getString("com.google.android.gms.ads.APPLICATION_ID")
+        assertNotNull("AdMob APPLICATION_ID meta-data must be declared in AndroidManifest.xml", admobAppId)
+        assertTrue(
+            "AdMob APPLICATION_ID must be a valid ca-app-pub identifier",
+            admobAppId!!.startsWith("ca-app-pub-")
+        )
+        val requestedPermissions = pkgInfo.requestedPermissions?.toSet().orEmpty()
+        assertTrue(
+            "AD_ID permission must be declared for Google AdMob on Android 13-15",
+            "com.google.android.gms.permission.AD_ID" in requestedPermissions
+        )
+    }
+
+    @Test
     fun mainActivityCreatesCleanlyOnAndroid15() {
         val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
         val activity = controller.get()

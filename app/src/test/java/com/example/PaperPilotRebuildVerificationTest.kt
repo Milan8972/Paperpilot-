@@ -62,18 +62,19 @@ class PaperPilotRebuildVerificationTest {
     }
 
     @Test
-    fun `bottom navigation has exact three tabs Home PDF Spaces Files without Create`() {
+    fun `bottom navigation has exact three tabs Home Files Tools without PDF Spaces or Create`() {
         val tabs = PaperPilotNavigationSpec.bottomTabs
         assertEquals("Bottom bar must contain exactly 3 tabs", 3, tabs.size)
-        assertEquals(listOf("Home", "PDF Spaces", "Files"), tabs.map { it.label })
+        assertEquals(listOf("Home", "Files", "Tools"), tabs.map { it.label })
         assertEquals(
             listOf(
                 PaperPilotRoutes.HOME,
-                PaperPilotRoutes.SPACES,
-                PaperPilotRoutes.FILES
+                PaperPilotRoutes.FILES,
+                PaperPilotRoutes.TOOLS
             ),
             tabs.map { it.route }
         )
+        assertFalse("PDF Spaces tab must be removed from bottom navigation", tabs.any { it.label.contains("Spaces", ignoreCase = true) })
         assertFalse("Create tab must be removed from bottom navigation", tabs.any { it.label.equals("Create", ignoreCase = true) })
         assertFalse("Create route must not be in bottom navigation", tabs.any { it.route == PaperPilotRoutes.CREATE })
         assertFalse(tabs.any { it.label.contains("Settings", ignoreCase = true) })

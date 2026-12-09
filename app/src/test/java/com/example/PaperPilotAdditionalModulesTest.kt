@@ -51,17 +51,18 @@ class PaperPilotAdditionalModulesTest {
         PdfEngineCore.ensureInitialized(context)
     }
 
-    // --- GLOBAL 3-TAB NAVIGATION (Home | PDF Spaces | Files) ---
+    // --- GLOBAL 3-TAB NAVIGATION (Home | Files | Tools) ---
 
     @Test
     fun globalNavigationSpecHasExactThreeRequiredTabsAndPreservesPdfCreationRoutes() {
         val labels = PaperPilotNavigationSpec.bottomTabs.map { it.label }
         val routes = PaperPilotNavigationSpec.bottomTabs.map { it.route }
-        assertEquals(listOf("Home", "PDF Spaces", "Files"), labels)
+        assertEquals(listOf("Home", "Files", "Tools"), labels)
         assertEquals(
-            listOf(PaperPilotRoutes.HOME, PaperPilotRoutes.SPACES, PaperPilotRoutes.FILES),
+            listOf(PaperPilotRoutes.HOME, PaperPilotRoutes.FILES, PaperPilotRoutes.TOOLS),
             routes
         )
+        assertFalse("PDF Spaces must not appear in bottom navigation", labels.any { it.contains("Spaces", ignoreCase = true) })
         assertFalse("Create must not appear in bottom navigation", labels.any { it.equals("Create", ignoreCase = true) })
         assertFalse("Create route must not be a bottom navigation tab", PaperPilotRoutes.CREATE in routes)
 
@@ -273,8 +274,8 @@ class PaperPilotAdditionalModulesTest {
         assertTrue(ocrMatches.isNotEmpty())
         assertTrue(ocrMatches.any { it.title.contains("OCR", ignoreCase = true) })
 
-        val proMatches = PaperPilotHelpCatalog.search("subscription", "Subscriptions")
-        assertTrue(proMatches.isNotEmpty())
+        val freeMatches = PaperPilotHelpCatalog.search("free", "PDF Tools")
+        assertTrue("Help catalog must document free PDF tools without subscriptions", freeMatches.isNotEmpty())
 
         // Same user & title with different casing/whitespace produces identical deduplication fingerprint
         val fp1 = SupportRepository.computeFeatureFingerprint("user_123", "  Add Dark Sepia Reader  ")
@@ -318,7 +319,7 @@ class PaperPilotAdditionalModulesTest {
             quickToolLabels
         )
         val premiumQuickTools = MrPaperPilotHomeCatalog.quickTools.filter { it.isPremium }.map { it.actionId }
-        assertEquals(listOf("CREATE_PDF", "EDIT_PDF", "EXPORT_PDF"), premiumQuickTools)
+        assertTrue("All Home quick tools must be 100% free with zero premium locks", premiumQuickTools.isEmpty())
 
         val fabTitles = MrPaperPilotHomeCatalog.fabActions.map { it.title }
         assertEquals(

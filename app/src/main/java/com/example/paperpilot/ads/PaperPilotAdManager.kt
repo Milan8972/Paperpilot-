@@ -191,9 +191,9 @@ object PaperPilotAdManager {
     }
 
     private fun isAppOpenAdAvailable(): Boolean {
-        val ad = appOpenAd ?: return false
+        if (appOpenAd == null) return false
         val ageMs = System.currentTimeMillis() - appOpenLoadTimeMs
-        return ad != null && ageMs < AdMobConfig.APP_OPEN_MAX_AGE_MS
+        return ageMs < AdMobConfig.APP_OPEN_MAX_AGE_MS
     }
 
     // --- 2. INTERSTITIAL AD (frequency-capped after completed PDF tasks) ---

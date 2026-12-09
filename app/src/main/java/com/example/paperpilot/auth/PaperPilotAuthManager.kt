@@ -66,6 +66,8 @@ class PaperPilotAuthManager(private val appContext: Context) {
     @Volatile
     private var attachedAuth: FirebaseAuth? = null
 
+    internal var credentialTimeoutMs: Long = DEFAULT_CREDENTIAL_TIMEOUT_MS
+
     private val _state = MutableStateFlow(AuthUiState())
     val state: StateFlow<AuthUiState> = _state.asStateFlow()
 
@@ -268,7 +270,12 @@ class PaperPilotAuthManager(private val appContext: Context) {
             .addCredentialOption(primaryOption)
             .build()
         return try {
-            credentialManager.getCredential(activity, primaryRequest).credential
+            val response = withTimeoutOrNull(credentialTimeoutMs) {
+                credentialManager.getCredential(activity, primaryRequest)
+            } ?: throw IllegalStateException(
+                "Google Sign-In timed out waiting for Google Play Services. Check your internet connection or use a local profile below."
+            )
+            response.credential
         } catch (e: GetCredentialCancellationException) {
             throw e
         } catch (primaryErr: GetCredentialException) {
@@ -281,7 +288,12 @@ class PaperPilotAuthManager(private val appContext: Context) {
             val fallbackRequest = GetCredentialRequest.Builder()
                 .addCredentialOption(fallbackOption)
                 .build()
-            credentialManager.getCredential(activity, fallbackRequest).credential
+            val fallbackResponse = withTimeoutOrNull(credentialTimeoutMs) {
+                credentialManager.getCredential(activity, fallbackRequest)
+            } ?: throw IllegalStateException(
+                "Google Sign-In timed out waiting for Google Play Services. Check your internet connection or use a local profile below."
+            )
+            fallbackResponse.credential
         }
     }
 
@@ -333,7 +345,7 @@ class PaperPilotAuthManager(private val appContext: Context) {
             _state.update { it.copy(errorMessage = msg, infoMessage = null) }
             return Result.failure(IllegalArgumentException(msg))
         }
-        val existing = loadPersistedLocalProfile()
+        val existing = loadSavedLocalProfileRecord()
         val resolvedName = displayNameOverride.trim().ifBlank {
             if (existing != null && existing.email.equals(cleanEmail, ignoreCase = true)) {
                 existing.displayName
@@ -398,7 +410,7 @@ class PaperPilotAuthManager(private val appContext: Context) {
 
     suspend fun signOut(context: Context) {
         withContext(Dispatchers.IO + NonCancellable) {
-            clearPersistedLocalProfile()
+            deactivateLocalSession()
             runCatching { resolveFirebaseAuth()?.signOut() }
             withTimeoutOrNull(1500L) {
                 runCatching {
@@ -450,10 +462,17 @@ class PaperPilotAuthManager(private val appContext: Context) {
             .putString(KEY_LOCAL_UID, user.uid)
             .putString(KEY_LOCAL_NAME, user.displayName)
             .putString(KEY_LOCAL_EMAIL, user.email)
+            .putBoolean(KEY_LOCAL_ACTIVE, true)
             .apply()
     }
 
-    private fun loadPersistedLocalProfile(): PaperPilotUser? {
+    private fun deactivateLocalSession() {
+        localPrefs.edit()
+            .putBoolean(KEY_LOCAL_ACTIVE, false)
+            .apply()
+    }
+
+    private fun loadSavedLocalProfileRecord(): PaperPilotUser? {
         val uid = localPrefs.getString(KEY_LOCAL_UID, null)?.takeIf { it.isNotBlank() } ?: return null
         val name = localPrefs.getString(KEY_LOCAL_NAME, null)?.takeIf { it.isNotBlank() } ?: return null
         val email = localPrefs.getString(KEY_LOCAL_EMAIL, null).orEmpty()
@@ -465,6 +484,11 @@ class PaperPilotAuthManager(private val appContext: Context) {
             isGuest = false,
             isLocalAccount = true
         )
+    }
+
+    private fun loadPersistedLocalProfile(): PaperPilotUser? {
+        if (!localPrefs.getBoolean(KEY_LOCAL_ACTIVE, false)) return null
+        return loadSavedLocalProfileRecord()
     }
 
     private fun clearPersistedLocalProfile() {
@@ -501,5 +525,7 @@ class PaperPilotAuthManager(private val appContext: Context) {
         private const val KEY_LOCAL_UID = "local_uid"
         private const val KEY_LOCAL_NAME = "local_name"
         private const val KEY_LOCAL_EMAIL = "local_email"
+        private const val KEY_LOCAL_ACTIVE = "local_active"
+        private const val DEFAULT_CREDENTIAL_TIMEOUT_MS = 20_000L
     }
 }

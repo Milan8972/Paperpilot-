@@ -24,11 +24,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Workspaces
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.Workspaces
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -93,7 +91,6 @@ import com.example.paperpilot.ui.screens.GlobalSearchScreen
 import com.example.paperpilot.ui.screens.HelpAndSupportScreen
 import com.example.paperpilot.ui.screens.HomeDashboardScreen
 import com.example.paperpilot.ui.screens.PaperPilotSplashScreen
-import com.example.paperpilot.ui.screens.PdfSpacesScreen
 import com.example.paperpilot.ui.screens.PreferencesScreen
 import com.example.paperpilot.ui.screens.ProfileScreen
 import com.example.paperpilot.ui.screens.ScannerScreen
@@ -110,7 +107,6 @@ import java.io.File
 object PaperPilotRoutes {
     const val HOME = "home"
     const val CREATE = "create"
-    const val SPACES = "spaces"
     const val FILES = "files"
     const val TOOLS = "tools"
     const val SEARCH = "search"
@@ -136,13 +132,12 @@ data class PaperPilotBottomTab(
 )
 
 /**
- * Global 4-tab bottom navigation (Home | PDF Spaces | Files | Tools).
+ * Global 3-tab bottom navigation (Home | Files | Tools).
  * Create stays accessible from Home, Files, and Tools while remaining removed from bottom navigation.
  */
 object PaperPilotNavigationSpec {
     val bottomTabs: List<PaperPilotBottomTab> = listOf(
         PaperPilotBottomTab(PaperPilotRoutes.HOME, "Home", Icons.Filled.Home, Icons.Outlined.Home),
-        PaperPilotBottomTab(PaperPilotRoutes.SPACES, "PDF Spaces", Icons.Filled.Workspaces, Icons.Outlined.Workspaces),
         PaperPilotBottomTab(PaperPilotRoutes.FILES, "Files", Icons.Filled.Folder, Icons.Outlined.Folder),
         PaperPilotBottomTab(PaperPilotRoutes.TOOLS, "Tools", Icons.Filled.GridView, Icons.Outlined.GridView)
     )
@@ -243,7 +238,6 @@ private fun PaperPilotRootApp(
     val cloudError by viewModel.cloudError.collectAsStateWithLifecycle()
     val supportTickets by viewModel.supportTickets.collectAsStateWithLifecycle()
     val featureRequests by viewModel.featureRequests.collectAsStateWithLifecycle()
-    val pdfSpaces by viewModel.pdfSpaces.collectAsStateWithLifecycle()
 
     var showSplash by remember { mutableStateOf(true) }
     var activeWorkspaceMode by remember { mutableStateOf(WorkspaceMode.READ) }
@@ -627,7 +621,7 @@ private fun PaperPilotRootApp(
                                     activeTemplatePreset = CreateTemplateCatalog.firstInCategory(cat)
                                     navController.navigate(PaperPilotRoutes.TEMPLATE_EDITOR)
                                 },
-                                onOpenAllTools = { navController.navigate(PaperPilotRoutes.TOOLS) },
+                                onOpenAllTools = { navigateTopLevel(PaperPilotRoutes.TOOLS) },
                                 onOpenSettings = { navController.navigate(PaperPilotRoutes.SETTINGS) }
                             )
                         }
@@ -664,34 +658,7 @@ private fun PaperPilotRootApp(
                             )
                         }
 
-                        // TAB 3: PDF SPACES
-                        composable(PaperPilotRoutes.SPACES) {
-                            PdfSpacesScreen(
-                                spaces = pdfSpaces,
-                                documents = documents,
-                                user = authState.user,
-                                generativeAiEnabled = preferences.generativeAiEnabled,
-                                studentExperienceEnabled = preferences.studentExperienceEnabled,
-                                onOpenSearch = { navController.navigate(PaperPilotRoutes.SEARCH) },
-                                onOpenProfile = { navController.navigate(PaperPilotRoutes.PROFILE) },
-                                onCreateSpace = { name, desc, paths -> viewModel.createPdfSpace(name, desc, paths) },
-                                onDeleteSpace = { viewModel.deletePdfSpace(it) },
-                                onAddDocumentToSpace = { spId, path -> viewModel.addDocumentToSpace(spId, path) },
-                                onRemoveDocumentFromSpace = { spId, path -> viewModel.removeDocumentFromSpace(spId, path) },
-                                onOpenDocument = { path ->
-                                    activeWorkspaceMode = WorkspaceMode.READ
-                                    viewModel.openDocument(path)
-                                    navController.navigate(PaperPilotRoutes.WORKSPACE)
-                                },
-                                onAnalyzeDocument = { path ->
-                                    viewModel.openDocument(path)
-                                    navController.navigate(PaperPilotRoutes.AI)
-                                },
-                                onLogoClick = { navigateTopLevel(PaperPilotRoutes.HOME) }
-                            )
-                        }
-
-                        // TAB 4: FILES
+                        // TAB 2: FILES
                         composable(PaperPilotRoutes.FILES) {
                             FilesScreen(
                                 documents = documents,
