@@ -72,7 +72,6 @@ import com.example.ui.theme.StatusEmerald
 /**
  * Full-featured cloud & Gmail PDF attachment browser supporting:
  * - Google Drive (browse, search PDFs, download & open, upload/save a copy, revoke/reconnect)
- * - OneDrive (browse, download & open, upload processed PDFs)
  * - Dropbox (browse folders/files, download & open, upload)
  * - PDFs from Emails / Gmail (least-privilege read-only attachment search, sender/date/preview, download & open)
  * - PaperPilot Cloud Storage (Firestore synced documents + local cloud cache)
@@ -167,6 +166,7 @@ fun CloudSourceBrowserScreen(
                 if (connectionStatus.isConnected || provider == CloudProviderId.PAPERPILOT_CLOUD) {
                     IconButton(
                         onClick = { onRefreshFiles(provider, searchQuery, currentFolderId) },
+                        enabled = !isLoading,
                         modifier = Modifier.testTag("cloud_browser_refresh")
                     ) {
                         Icon(Icons.Filled.Refresh, contentDescription = "Refresh")
@@ -232,6 +232,7 @@ fun CloudSourceBrowserScreen(
                         } else if (!connectionStatus.isConnected && provider != CloudProviderId.PAPERPILOT_CLOUD) {
                             Button(
                                 onClick = { onConnectOAuth(provider) },
+                                enabled = !isLoading,
                                 modifier = Modifier.weight(1f).testTag("cloud_connect_oauth_button")
                             ) {
                                 Text(if (connectionStatus.isExpiredOrRevoked) "Reconnect" else "Connect OAuth")
@@ -240,6 +241,7 @@ fun CloudSourceBrowserScreen(
                             if (supportsUpload) {
                                 Button(
                                     onClick = { showUploadPicker = true },
+                                    enabled = !isLoading,
                                     modifier = Modifier.weight(1f).testTag("cloud_upload_pdf_button")
                                 ) {
                                     Icon(Icons.Filled.CloudUpload, contentDescription = null, modifier = Modifier.size(16.dp))

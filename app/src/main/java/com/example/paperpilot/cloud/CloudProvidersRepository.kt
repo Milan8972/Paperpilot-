@@ -77,7 +77,8 @@ class CloudProvidersRepository(
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .writeTimeout(30, TimeUnit.SECONDS)
-        .build()
+        .build(),
+    private val clientIdProvider: (CloudProviderId) -> String = ::defaultClientIdFor
 ) {
 
     private val redirectBase: String = "${context.packageName}://oauth2redirect"
@@ -117,13 +118,11 @@ class CloudProvidersRepository(
 
     fun isOAuthClientConfigured(provider: CloudProviderId): Boolean = when (provider) {
         CloudProviderId.GOOGLE_DRIVE ->
-            CredentialValidators.validateGoogleOAuthClientId(BuildConfig.GOOGLE_DRIVE_CLIENT_ID).isUsable
+            CredentialValidators.validateGoogleOAuthClientId(clientIdFor(provider)).isUsable
         CloudProviderId.GMAIL_ATTACHMENTS ->
-            CredentialValidators.validateGoogleOAuthClientId(
-                BuildConfig.GMAIL_CLIENT_ID.ifBlank { BuildConfig.GOOGLE_DRIVE_CLIENT_ID }
-            ).isUsable
+            CredentialValidators.validateGoogleOAuthClientId(clientIdFor(provider)).isUsable
         CloudProviderId.DROPBOX ->
-            CredentialValidators.validateDropboxAppKey(BuildConfig.DROPBOX_APP_KEY).isUsable
+            CredentialValidators.validateDropboxAppKey(clientIdFor(provider)).isUsable
         CloudProviderId.PAPERPILOT_CLOUD -> true
     }
 
@@ -133,12 +132,7 @@ class CloudProvidersRepository(
         CloudProviderId.PAPERPILOT_CLOUD -> ""
     }
 
-    private fun clientIdFor(provider: CloudProviderId): String = when (provider) {
-        CloudProviderId.GOOGLE_DRIVE -> BuildConfig.GOOGLE_DRIVE_CLIENT_ID
-        CloudProviderId.GMAIL_ATTACHMENTS -> BuildConfig.GMAIL_CLIENT_ID.ifBlank { BuildConfig.GOOGLE_DRIVE_CLIENT_ID }
-        CloudProviderId.DROPBOX -> BuildConfig.DROPBOX_APP_KEY
-        CloudProviderId.PAPERPILOT_CLOUD -> ""
-    }
+    private fun clientIdFor(provider: CloudProviderId): String = clientIdProvider(provider)
 
     /**
      * Generates a secure OAuth 2.0 Authorization Code + PKCE (S256) launch URI.
@@ -192,10 +186,14 @@ class CloudProvidersRepository(
                 .build()
 
             CloudProviderId.DROPBOX -> Uri.parse("https://www.dropbox.com/oauth2/authorize").buildUpon()
-                .appendQueryParameter("client_id", BuildConfig.DROPBOX_APP_KEY)
+                .appendQueryParameter("client_id", clientIdFor(provider))
                 .appendQueryParameter("redirect_uri", redirectUri)
                 .appendQueryParameter("response_type", "code")
                 .appendQueryParameter("token_access_type", "offline")
+                .appendQueryParameter(
+                    "scope",
+                    "files.metadata.read files.content.read files.content.write account_info.read"
+                )
                 .appendQueryParameter("code_challenge", codeChallenge)
                 .appendQueryParameter("code_challenge_method", "S256")
                 .appendQueryParameter("state", state)
@@ -220,7 +218,19 @@ class CloudProvidersRepository(
 
         val error = redirectUri.getQueryParameter("error")
         if (!error.isNullOrBlank()) {
-            return@withContext Result.failure(IllegalStateException("Authorization declined or failed: $error"))
+            tokenStore.consumePkceState(provider)
+            val description = redirectUri.getQueryParameter("error_description").orEmpty()
+            val message = when (error.lowercase()) {
+                "access_denied" ->
+                    "Permission denied for ${provider.displayName}. You can reconnect anytime or use Android System Picker."
+                "invalid_client", "unauthorized_client" ->
+                    "${provider.displayName} OAuth client configuration was rejected ($error). Verify Client ID and Redirect URI."
+                else -> buildString {
+                    append("${provider.displayName} authorization failed ($error)")
+                    if (description.isNotBlank()) append(": $description")
+                }
+            }
+            return@withContext Result.failure(IllegalStateException(message))
         }
         val code = redirectUri.getQueryParameter("code").orEmpty()
         val returnedState = redirectUri.getQueryParameter("state").orEmpty()
@@ -252,7 +262,15 @@ class CloudProvidersRepository(
             httpClient.newCall(req).execute().use { resp ->
                 val raw = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) {
-                    throw IllegalStateException("Token exchange failed (HTTP ${resp.code}).")
+                    val errDetail = runCatching {
+                        val errJson = JSONObject(raw)
+                        listOf(
+                            errJson.optString("error"),
+                            errJson.optString("error_description")
+                        ).filter { it.isNotBlank() }.joinToString(": ")
+                    }.getOrDefault("")
+                    val suffix = if (errDetail.isNotBlank()) " — $errDetail" else ""
+                    throw IllegalStateException("Token exchange failed (HTTP ${resp.code})$suffix.")
                 }
                 val json = JSONObject(raw)
                 val accessToken = json.optString("access_token", "")
@@ -695,6 +713,13 @@ class CloudProvidersRepository(
     }
 
     companion object {
+        internal fun defaultClientIdFor(provider: CloudProviderId): String = when (provider) {
+            CloudProviderId.GOOGLE_DRIVE -> BuildConfig.GOOGLE_DRIVE_CLIENT_ID
+            CloudProviderId.GMAIL_ATTACHMENTS -> BuildConfig.GMAIL_CLIENT_ID.ifBlank { BuildConfig.GOOGLE_DRIVE_CLIENT_ID }
+            CloudProviderId.DROPBOX -> BuildConfig.DROPBOX_APP_KEY
+            CloudProviderId.PAPERPILOT_CLOUD -> ""
+        }
+
         fun cloudCacheDir(context: Context): File =
             File(context.cacheDir, "paperpilot_cloud_cache").apply { mkdirs() }
 

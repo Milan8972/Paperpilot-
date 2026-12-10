@@ -203,7 +203,11 @@ class MainActivity : ComponentActivity() {
 
     private fun routeIncomingIntent(intent: Intent?) {
         val uri = extractIncomingUri(intent) ?: return
-        if (uri.scheme == packageName && uri.host == "oauth2redirect") {
+        val isOAuthRedirect = uri.scheme == packageName && (
+            uri.host == "oauth2redirect" ||
+                uri.path?.startsWith("/oauth2redirect") == true
+            )
+        if (isOAuthRedirect) {
             incomingOAuthRedirectUri = uri
         } else {
             incomingPdfUri = uri
