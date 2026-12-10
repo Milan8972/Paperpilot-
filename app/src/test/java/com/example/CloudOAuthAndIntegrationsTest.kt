@@ -394,7 +394,7 @@ class CloudOAuthAndIntegrationsTest {
     }
 
     @Test
-    fun googleDriveAndDropbox_fullCrudUploadDownloadProgressAndSearchWorkEndToEnd() = runBlocking {
+    fun googleDriveAndDropbox_fullCrudUploadDownloadProgressAndSearchWorkEndToEnd(): Unit = runBlocking {
         val driveRequests = mutableListOf<String>()
         val dropboxRequests = mutableListOf<String>()
         val samplePdf = java.io.File(context.cacheDir, "sample_upload_test.pdf").apply {
@@ -536,6 +536,7 @@ class CloudOAuthAndIntegrationsTest {
         assertTrue(dropboxRequests.contains("DELETE"))
 
         samplePdf.delete()
+        Unit
     }
 
     private fun buildMockClient(handler: (okhttp3.Request) -> Response): OkHttpClient {
