@@ -93,12 +93,21 @@ class ConfigurationManagerTest {
 
         assertEquals("com.aistudio.paperpilot.vkmrqx", report.identity.packageName)
         assertEquals("com.aistudio.paperpilot.vkmrqx://oauth2redirect", report.identity.oauthRedirectBase)
-        assertEquals("gen-lang-client-0678944869", report.identity.firebaseProjectId)
         assertTrue(report.identity.firestoreDatabaseId.isNotBlank())
         assertTrue(report.identity.appCheckConfigured)
 
         val checklistByVar = report.checklist.associateBy { it.variableName }
-        assertEquals(ConfigStatus.CONFIGURED, checklistByVar["FIREBASE_PROJECT_ID"]?.status)
+        val hasGoogleServicesProjectId =
+            context.resources.getIdentifier("project_id", "string", context.packageName) != 0
+        if (hasGoogleServicesProjectId) {
+            assertTrue(
+                "Bundled google-services.json must supply a valid Firebase project_id",
+                CredentialValidators.validateFirebaseProjectId(report.identity.firebaseProjectId).isUsable
+            )
+            assertEquals(ConfigStatus.CONFIGURED, checklistByVar["FIREBASE_PROJECT_ID"]?.status)
+        } else {
+            assertEquals(ConfigStatus.MISSING, checklistByVar["FIREBASE_PROJECT_ID"]?.status)
+        }
         assertEquals(ConfigStatus.BACKEND_ONLY_NOT_REQUIRED, checklistByVar["GOOGLE_DRIVE_CLIENT_SECRET"]?.status)
         assertEquals(ConfigStatus.BACKEND_ONLY_NOT_REQUIRED, checklistByVar["GEMINI_API_KEY"]?.status)
         assertNotNull(checklistByVar["GOOGLE_DRIVE_CLIENT_ID"])
