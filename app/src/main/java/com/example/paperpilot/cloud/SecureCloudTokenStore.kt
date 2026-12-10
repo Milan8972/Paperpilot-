@@ -28,6 +28,7 @@ data class CloudTokenBundle(
     val accessToken: String,
     val refreshToken: String = "",
     val accountEmail: String = "",
+    val accountName: String = "",
     val expiresAtMillis: Long = 0L,
     val scope: String = ""
 ) {
@@ -50,6 +51,7 @@ class SecureCloudTokenStore(context: Context) {
             put("accessToken", bundle.accessToken)
             put("refreshToken", bundle.refreshToken)
             put("accountEmail", bundle.accountEmail)
+            put("accountName", bundle.accountName)
             put("expiresAtMillis", bundle.expiresAtMillis)
             put("scope", bundle.scope)
         }.toString()
@@ -69,6 +71,7 @@ class SecureCloudTokenStore(context: Context) {
                 accessToken = access,
                 refreshToken = json.optString("refreshToken", ""),
                 accountEmail = json.optString("accountEmail", ""),
+                accountName = json.optString("accountName", ""),
                 expiresAtMillis = json.optLong("expiresAtMillis", 0L),
                 scope = json.optString("scope", "")
             )

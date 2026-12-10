@@ -393,6 +393,151 @@ class CloudOAuthAndIntegrationsTest {
         assertTrue(AdMobConfig.nativeUnitId.startsWith("ca-app-pub-"))
     }
 
+    @Test
+    fun googleDriveAndDropbox_fullCrudUploadDownloadProgressAndSearchWorkEndToEnd() = runBlocking {
+        val driveRequests = mutableListOf<String>()
+        val dropboxRequests = mutableListOf<String>()
+        val samplePdf = java.io.File(context.cacheDir, "sample_upload_test.pdf").apply {
+            writeBytes("%PDF-1.4\n%UploadSample\n%%EOF\n".toByteArray())
+        }
+
+        val mockClient = buildMockClient { req ->
+            val url = req.url.toString()
+            val method = req.method
+            when {
+                url == "https://oauth2.googleapis.com/token" -> {
+                    jsonResponse(req, 200, """{"access_token":"drv_tok","refresh_token":"drv_ref","expires_in":3600}""")
+                }
+                url.startsWith("https://www.googleapis.com/oauth2/v2/userinfo") -> {
+                    jsonResponse(req, 200, """{"email":"drive@pilot.test","name":"Drive Pilot"}""")
+                }
+                url == "https://www.googleapis.com/drive/v3/files" && method == "POST" -> {
+                    driveRequests += "CREATE_FOLDER"
+                    jsonResponse(req, 200, """{"id":"new_fld_1","name":"Reports"}""")
+                }
+                url == "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart" && method == "POST" -> {
+                    driveRequests += "UPLOAD"
+                    jsonResponse(req, 200, """{"id":"uploaded_1","name":"sample_upload_test.pdf"}""")
+                }
+                url == "https://www.googleapis.com/drive/v3/files/pdf_99" && method == "PATCH" -> {
+                    driveRequests += "RENAME"
+                    jsonResponse(req, 200, """{"id":"pdf_99","name":"Renamed.pdf"}""")
+                }
+                url == "https://www.googleapis.com/drive/v3/files/pdf_99" && method == "DELETE" -> {
+                    driveRequests += "DELETE"
+                    jsonResponse(req, 204, "")
+                }
+                url == "https://api.dropboxapi.com/oauth2/token" -> {
+                    jsonResponse(req, 200, """{"access_token":"dbx_tok","refresh_token":"dbx_ref","expires_in":14400}""")
+                }
+                url == "https://api.dropboxapi.com/2/users/get_current_account" -> {
+                    jsonResponse(req, 200, """{"email":"dbx@pilot.test","name":{"display_name":"Dropbox Pilot"}}""")
+                }
+                url == "https://api.dropboxapi.com/2/files/create_folder_v2" -> {
+                    dropboxRequests += "CREATE_FOLDER"
+                    jsonResponse(req, 200, """{"metadata":{"name":"Archive","path_lower":"/archive"}}""")
+                }
+                url == "https://content.dropboxapi.com/2/files/upload" -> {
+                    dropboxRequests += "UPLOAD:${req.header("Dropbox-API-Arg")}"
+                    jsonResponse(req, 200, """{"name":"sample_upload_test.pdf"}""")
+                }
+                url == "https://api.dropboxapi.com/2/files/move_v2" -> {
+                    dropboxRequests += "RENAME"
+                    jsonResponse(req, 200, """{"metadata":{"name":"Renamed.pdf"}}""")
+                }
+                url == "https://api.dropboxapi.com/2/files/delete_v2" -> {
+                    dropboxRequests += "DELETE"
+                    jsonResponse(req, 200, """{"metadata":{"name":"Renamed.pdf"}}""")
+                }
+                url == "https://api.dropboxapi.com/2/files/search_v2" -> {
+                    dropboxRequests += "SEARCH_V2"
+                    jsonResponse(
+                        req,
+                        200,
+                        """
+                        {
+                          "matches": [
+                            {
+                              "metadata": {
+                                ".tag": "metadata",
+                                "metadata": {
+                                  ".tag": "file",
+                                  "name": "Quarterly.pdf",
+                                  "path_lower": "/archive/quarterly.pdf",
+                                  "size": 1024,
+                                  "client_modified": "2026-12-10T01:00:00Z"
+                                }
+                              }
+                            }
+                          ]
+                        }
+                        """.trimIndent()
+                    )
+                }
+                else -> jsonResponse(req, 404, """{"error":"unexpected:$method:$url"}""")
+            }
+        }
+
+        val repo = CloudProvidersRepository(context, tokenStore, mockClient, testClientIds)
+
+        // 1. Connect Google Drive and verify accountName + accountEmail + CRUD + progress
+        val driveAuth = repo.buildOAuthAuthorizationUri(CloudProviderId.GOOGLE_DRIVE).getOrThrow()
+        val driveCb = Uri.parse("${context.packageName}://oauth2redirect/google_drive?code=c1&state=${driveAuth.getQueryParameter("state")}")
+        repo.handleOAuthRedirect(driveCb).getOrThrow()
+        assertEquals("Drive Pilot", repo.getConnectionStatus(CloudProviderId.GOOGLE_DRIVE).accountName)
+        assertEquals("drive@pilot.test", repo.getConnectionStatus(CloudProviderId.GOOGLE_DRIVE).accountEmail)
+
+        assertTrue(repo.createFolder(CloudProviderId.GOOGLE_DRIVE, "Reports", "parent_1").isSuccess)
+        val driveProgressSteps = mutableListOf<Float>()
+        assertTrue(
+            repo.uploadPdf(CloudProviderId.GOOGLE_DRIVE, samplePdf, "sample_upload_test.pdf", "parent_1") {
+                driveProgressSteps += it
+            }.isSuccess
+        )
+        assertTrue("Drive upload must stream progress to 1.0", driveProgressSteps.lastOrNull() == 1f)
+
+        val driveItem = com.example.paperpilot.cloud.CloudFileItem(
+            id = "pdf_99",
+            provider = CloudProviderId.GOOGLE_DRIVE,
+            name = "Old.pdf"
+        )
+        assertTrue(repo.renameItem(CloudProviderId.GOOGLE_DRIVE, driveItem, "Renamed").isSuccess)
+        assertTrue(repo.deleteItem(CloudProviderId.GOOGLE_DRIVE, driveItem).isSuccess)
+        assertEquals(listOf("CREATE_FOLDER", "UPLOAD", "RENAME", "DELETE"), driveRequests)
+
+        // 2. Connect Dropbox and verify accountName + CRUD + search_v2 + folder-aware upload progress
+        val dbxAuth = repo.buildOAuthAuthorizationUri(CloudProviderId.DROPBOX).getOrThrow()
+        val dbxCb = Uri.parse("${context.packageName}://oauth2redirect/dropbox?code=c2&state=${dbxAuth.getQueryParameter("state")}")
+        repo.handleOAuthRedirect(dbxCb).getOrThrow()
+        assertEquals("Dropbox Pilot", repo.getConnectionStatus(CloudProviderId.DROPBOX).accountName)
+        assertEquals("dbx@pilot.test", repo.getConnectionStatus(CloudProviderId.DROPBOX).accountEmail)
+
+        assertTrue(repo.createFolder(CloudProviderId.DROPBOX, "Archive", "").isSuccess)
+        val dbxProgressSteps = mutableListOf<Float>()
+        assertTrue(
+            repo.uploadPdf(CloudProviderId.DROPBOX, samplePdf, "sample_upload_test.pdf", "/archive") {
+                dbxProgressSteps += it
+            }.isSuccess
+        )
+        assertTrue("Dropbox upload must stream progress to 1.0", dbxProgressSteps.lastOrNull() == 1f)
+        val uploadArgHeader = dropboxRequests.first { it.startsWith("UPLOAD:") }.removePrefix("UPLOAD:")
+        assertEquals("/archive/sample_upload_test.pdf", org.json.JSONObject(uploadArgHeader).getString("path"))
+
+        val searchHits = repo.listFiles(CloudProviderId.DROPBOX, query = "Quarterly", folderPathOrId = "").getOrThrow()
+        assertEquals(1, searchHits.size)
+        assertEquals("Quarterly.pdf", searchHits.first().name)
+
+        val dbxItem = searchHits.first()
+        assertTrue(repo.renameItem(CloudProviderId.DROPBOX, dbxItem, "Renamed").isSuccess)
+        assertTrue(repo.deleteItem(CloudProviderId.DROPBOX, dbxItem).isSuccess)
+        assertTrue(dropboxRequests.contains("CREATE_FOLDER"))
+        assertTrue(dropboxRequests.contains("SEARCH_V2"))
+        assertTrue(dropboxRequests.contains("RENAME"))
+        assertTrue(dropboxRequests.contains("DELETE"))
+
+        samplePdf.delete()
+    }
+
     private fun buildMockClient(handler: (okhttp3.Request) -> Response): OkHttpClient {
         return OkHttpClient.Builder()
             .addInterceptor(Interceptor { chain -> handler(chain.request()) })

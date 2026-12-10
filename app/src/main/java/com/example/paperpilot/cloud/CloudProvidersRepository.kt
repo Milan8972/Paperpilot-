@@ -14,11 +14,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import okhttp3.FormBody
+import okhttp3.MediaType
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okhttp3.RequestBody.Companion.asRequestBody
+import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
+import okio.BufferedSink
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -49,6 +51,7 @@ data class CloudProviderConnectionStatus(
     val isOAuthConfigured: Boolean,
     val isConnected: Boolean,
     val accountEmail: String = "",
+    val accountName: String = "",
     val isExpiredOrRevoked: Boolean = false,
     val statusDetail: String = ""
 )
@@ -106,12 +109,16 @@ class CloudProvidersRepository(
             isOAuthConfigured = configured,
             isConnected = token != null && !expiredWithoutRefresh,
             accountEmail = token?.accountEmail.orEmpty(),
+            accountName = token?.accountName.orEmpty(),
             isExpiredOrRevoked = expiredWithoutRefresh,
             statusDetail = when {
                 expiredWithoutRefresh -> "Authorization expired — tap Reconnect to refresh access"
-                token != null -> "Connected${if (token.accountEmail.isNotBlank()) " (${token.accountEmail})" else ""}"
+                token != null -> {
+                    val label = token.accountEmail.ifBlank { token.accountName }
+                    "Connected${if (label.isNotBlank()) " ($label)" else ""}"
+                }
                 configured -> "Tap to sign in securely via OAuth 2.0 (PKCE)"
-                else -> "OAuth Client ID not configured in Secrets — use System Picker or add credentials"
+                else -> "OAuth not configured yet — use System Picker or add credentials in Secrets"
             }
         )
     }
@@ -278,7 +285,9 @@ class CloudProvidersRepository(
                 val refreshToken = json.optString("refresh_token", "")
                 val expiresInSec = json.optLong("expires_in", 3600L)
                 val scope = json.optString("scope", "")
-                val accountEmail = runCatching { fetchAccountEmail(provider, accessToken) }.getOrDefault("")
+                val (accountEmail, accountName) = runCatching {
+                    fetchAccountProfile(provider, accessToken)
+                }.getOrDefault("" to "")
                 tokenStore.saveToken(
                     CloudTokenBundle(
                         provider = provider,
@@ -286,6 +295,7 @@ class CloudProvidersRepository(
                         refreshToken = refreshToken,
                         expiresAtMillis = System.currentTimeMillis() + expiresInSec * 1000L,
                         accountEmail = accountEmail,
+                        accountName = accountName,
                         scope = scope
                     )
                 )
@@ -359,7 +369,7 @@ class CloudProvidersRepository(
         }
     }
 
-    private fun fetchAccountEmail(provider: CloudProviderId, accessToken: String): String {
+    private fun fetchAccountProfile(provider: CloudProviderId, accessToken: String): Pair<String, String> {
         return when (provider) {
             CloudProviderId.GOOGLE_DRIVE, CloudProviderId.GMAIL_ATTACHMENTS -> {
                 val req = Request.Builder()
@@ -368,7 +378,12 @@ class CloudProvidersRepository(
                     .get()
                     .build()
                 httpClient.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful) "" else JSONObject(resp.body?.string().orEmpty()).optString("email", "")
+                    if (!resp.isSuccessful) {
+                        "" to ""
+                    } else {
+                        val json = JSONObject(resp.body?.string().orEmpty())
+                        json.optString("email", "") to json.optString("name", "")
+                    }
                 }
             }
             CloudProviderId.DROPBOX -> {
@@ -378,10 +393,17 @@ class CloudProvidersRepository(
                     .post("null".toRequestBody("application/json".toMediaType()))
                     .build()
                 httpClient.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful) "" else JSONObject(resp.body?.string().orEmpty()).optString("email", "")
+                    if (!resp.isSuccessful) {
+                        "" to ""
+                    } else {
+                        val json = JSONObject(resp.body?.string().orEmpty())
+                        val email = json.optString("email", "")
+                        val displayName = json.optJSONObject("name")?.optString("display_name", "").orEmpty()
+                        email to displayName
+                    }
                 }
             }
-            CloudProviderId.PAPERPILOT_CLOUD -> ""
+            CloudProviderId.PAPERPILOT_CLOUD -> "" to ""
         }
     }
 
@@ -446,12 +468,17 @@ class CloudProvidersRepository(
     }
 
     /**
-     * Downloads a selected cloud file or Gmail PDF attachment into the cloud cache & workspace safely.
+     * Downloads a selected cloud file or Gmail PDF attachment into the cloud cache & workspace safely,
+     * streaming progress updates (`0f..1f`) to [onProgress].
      */
-    suspend fun downloadFileToWorkspace(item: CloudFileItem): Result<File> = withContext(Dispatchers.IO) {
+    suspend fun downloadFileToWorkspace(
+        item: CloudFileItem,
+        onProgress: (Float) -> Unit = {}
+    ): Result<File> = withContext(Dispatchers.IO) {
         if (item.provider == CloudProviderId.PAPERPILOT_CLOUD) {
             val localFile = File(item.downloadUrl)
             return@withContext if (localFile.exists()) {
+                onProgress(1f)
                 Result.success(localFile)
             } else {
                 Result.failure(IllegalStateException("Cached cloud file is not available locally on this device yet."))
@@ -463,6 +490,7 @@ class CloudProvidersRepository(
         val cachedCopy = File(cacheDir, "${System.currentTimeMillis()}_$finalName")
 
         try {
+            onProgress(0.05f)
             val bytes: ByteArray = withValidTokenAndRetry(item.provider) { accessToken ->
                 when (item.provider) {
                     CloudProviderId.GOOGLE_DRIVE -> {
@@ -471,7 +499,7 @@ class CloudProvidersRepository(
                             .header("Authorization", "Bearer $accessToken")
                             .get()
                             .build()
-                        executeForBytes(item.provider, req)
+                        executeForBytes(item.provider, req, item.sizeBytes, onProgress)
                     }
                     CloudProviderId.DROPBOX -> {
                         val argJson = JSONObject().put("path", item.id).toString()
@@ -481,7 +509,7 @@ class CloudProvidersRepository(
                             .header("Dropbox-API-Arg", argJson)
                             .post(ByteArray(0).toRequestBody(null))
                             .build()
-                        executeForBytes(item.provider, req)
+                        executeForBytes(item.provider, req, item.sizeBytes, onProgress)
                     }
                     CloudProviderId.GMAIL_ATTACHMENTS -> {
                         val url = "https://gmail.googleapis.com/gmail/v1/users/me/messages/${URLEncoder.encode(item.messageId, "UTF-8")}/attachments/${URLEncoder.encode(item.attachmentId, "UTF-8")}"
@@ -490,9 +518,11 @@ class CloudProvidersRepository(
                             .header("Authorization", "Bearer $accessToken")
                             .get()
                             .build()
+                        onProgress(0.35f)
                         val rawJson = executeForString(item.provider, req)
                         val b64 = JSONObject(rawJson).optString("data", "")
                         if (b64.isBlank()) throw IllegalStateException("Gmail returned an empty attachment payload.")
+                        onProgress(0.85f)
                         Base64.decode(b64, Base64.URL_SAFE or Base64.NO_WRAP)
                     }
                     CloudProviderId.PAPERPILOT_CLOUD -> ByteArray(0)
@@ -505,6 +535,7 @@ class CloudProvidersRepository(
                 finalName.removeSuffix(".pdf")
             )
             cachedCopy.copyTo(workspaceDest, overwrite = true)
+            onProgress(1f)
             Result.success(workspaceDest)
         } catch (e: CancellationException) {
             throw e
@@ -518,26 +549,33 @@ class CloudProvidersRepository(
     }
 
     /**
-     * Uploads or saves a copy of a local processed PDF to Google Drive, OneDrive, or Dropbox.
+     * Uploads or saves a copy of a local processed PDF to Google Drive or Dropbox,
+     * targeting [targetFolderIdOrPath] when browsing inside a subfolder and streaming progress via [onProgress].
      */
     suspend fun uploadPdf(
         provider: CloudProviderId,
         localFile: File,
-        remoteName: String = localFile.name
+        remoteName: String = localFile.name,
+        targetFolderIdOrPath: String = "",
+        onProgress: (Float) -> Unit = {}
     ): Result<String> = withContext(Dispatchers.IO) {
         if (!localFile.exists()) return@withContext Result.failure(IllegalArgumentException("Source PDF not found."))
         val safeRemote = remoteName.replace(Regex("[^a-zA-Z0-9._\\- ]"), "_")
             .let { if (it.endsWith(".pdf", true)) it else "$it.pdf" }
 
         try {
+            onProgress(0.05f)
             val message = withValidTokenAndRetry(provider) { accessToken ->
                 when (provider) {
                     CloudProviderId.GOOGLE_DRIVE -> {
                         val boundary = "paperpilot_boundary_${System.currentTimeMillis()}"
-                        val meta = JSONObject()
+                        val metaJson = JSONObject()
                             .put("name", safeRemote)
                             .put("mimeType", "application/pdf")
-                            .toString()
+                        if (targetFolderIdOrPath.isNotBlank()) {
+                            metaJson.put("parents", JSONArray().put(targetFolderIdOrPath))
+                        }
+                        val meta = metaJson.toString()
                         val pdfBytes = localFile.readBytes()
                         val multipartBytes = buildByteArray {
                             write("--$boundary\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n$meta\r\n".toByteArray())
@@ -545,32 +583,222 @@ class CloudProvidersRepository(
                             write(pdfBytes)
                             write("\r\n--$boundary--\r\n".toByteArray())
                         }
+                        val progressBody = ProgressByteArrayRequestBody(
+                            bytes = multipartBytes,
+                            contentType = "multipart/related; boundary=$boundary".toMediaType(),
+                            onProgress = { fraction -> onProgress(0.1f + fraction * 0.85f) }
+                        )
                         val req = Request.Builder()
                             .url("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart")
                             .header("Authorization", "Bearer $accessToken")
-                            .post(multipartBytes.toRequestBody("multipart/related; boundary=$boundary".toMediaType()))
+                            .post(progressBody)
                             .build()
                         executeForString(provider, req)
+                        onProgress(1f)
                         "Uploaded '$safeRemote' to Google Drive."
                     }
 
                     CloudProviderId.DROPBOX -> {
+                        val normalizedFolder = targetFolderIdOrPath.trim().trimEnd('/')
+                        val destPath = if (normalizedFolder.isBlank()) {
+                            "/PaperPilot/$safeRemote"
+                        } else {
+                            val prefix = if (normalizedFolder.startsWith("/")) normalizedFolder else "/$normalizedFolder"
+                            "$prefix/$safeRemote"
+                        }
                         val arg = JSONObject()
-                            .put("path", "/PaperPilot/$safeRemote")
+                            .put("path", destPath)
                             .put("mode", "add")
                             .put("autorename", true)
                             .toString()
+                        val progressBody = ProgressByteArrayRequestBody(
+                            bytes = localFile.readBytes(),
+                            contentType = "application/octet-stream".toMediaType(),
+                            onProgress = { fraction -> onProgress(0.1f + fraction * 0.85f) }
+                        )
                         val req = Request.Builder()
                             .url("https://content.dropboxapi.com/2/files/upload")
                             .header("Authorization", "Bearer $accessToken")
                             .header("Dropbox-API-Arg", arg)
-                            .post(localFile.asRequestBody("application/octet-stream".toMediaType()))
+                            .post(progressBody)
                             .build()
                         executeForString(provider, req)
-                        "Uploaded '$safeRemote' to Dropbox (/PaperPilot/$safeRemote)."
+                        onProgress(1f)
+                        "Uploaded '$safeRemote' to Dropbox ($destPath)."
                     }
 
                     else -> throw IllegalArgumentException("Upload is not applicable to ${provider.displayName}.")
+                }
+            }
+            Result.success(message)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: CloudAuthExpiredException) {
+            Result.failure(e)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Creates a new folder inside Google Drive or Dropbox.
+     */
+    suspend fun createFolder(
+        provider: CloudProviderId,
+        folderName: String,
+        parentFolderIdOrPath: String = ""
+    ): Result<String> = withContext(Dispatchers.IO) {
+        val cleanName = folderName.trim().replace(Regex("[/\\\\:*?\"<>|]"), "_")
+        if (cleanName.isBlank()) {
+            return@withContext Result.failure(IllegalArgumentException("Folder name cannot be empty."))
+        }
+        try {
+            val message = withValidTokenAndRetry(provider) { accessToken ->
+                when (provider) {
+                    CloudProviderId.GOOGLE_DRIVE -> {
+                        val meta = JSONObject()
+                            .put("name", cleanName)
+                            .put("mimeType", "application/vnd.google-apps.folder")
+                        if (parentFolderIdOrPath.isNotBlank()) {
+                            meta.put("parents", JSONArray().put(parentFolderIdOrPath))
+                        }
+                        val req = Request.Builder()
+                            .url("https://www.googleapis.com/drive/v3/files")
+                            .header("Authorization", "Bearer $accessToken")
+                            .post(meta.toString().toRequestBody("application/json; charset=UTF-8".toMediaType()))
+                            .build()
+                        executeForString(provider, req)
+                        "Created folder '$cleanName' in Google Drive."
+                    }
+
+                    CloudProviderId.DROPBOX -> {
+                        val normalizedParent = parentFolderIdOrPath.trim().trimEnd('/')
+                        val targetPath = if (normalizedParent.isBlank()) {
+                            "/$cleanName"
+                        } else {
+                            val prefix = if (normalizedParent.startsWith("/")) normalizedParent else "/$normalizedParent"
+                            "$prefix/$cleanName"
+                        }
+                        val payload = JSONObject()
+                            .put("path", targetPath)
+                            .put("autorename", true)
+                            .toString()
+                        val req = Request.Builder()
+                            .url("https://api.dropboxapi.com/2/files/create_folder_v2")
+                            .header("Authorization", "Bearer $accessToken")
+                            .post(payload.toRequestBody("application/json; charset=UTF-8".toMediaType()))
+                            .build()
+                        executeForString(provider, req)
+                        "Created folder '$cleanName' in Dropbox."
+                    }
+
+                    else -> throw IllegalArgumentException("Folder creation is not supported for ${provider.displayName}.")
+                }
+            }
+            Result.success(message)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: CloudAuthExpiredException) {
+            Result.failure(e)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Renames a file or folder in Google Drive or Dropbox.
+     */
+    suspend fun renameItem(
+        provider: CloudProviderId,
+        item: CloudFileItem,
+        newName: String
+    ): Result<String> = withContext(Dispatchers.IO) {
+        val trimmed = newName.trim().replace(Regex("[/\\\\:*?\"<>|]"), "_")
+        if (trimmed.isBlank()) {
+            return@withContext Result.failure(IllegalArgumentException("New name cannot be empty."))
+        }
+        val finalName = if (!item.isFolder && item.name.endsWith(".pdf", true) && !trimmed.endsWith(".pdf", true)) {
+            "$trimmed.pdf"
+        } else {
+            trimmed
+        }
+        try {
+            val message = withValidTokenAndRetry(provider) { accessToken ->
+                when (provider) {
+                    CloudProviderId.GOOGLE_DRIVE -> {
+                        val payload = JSONObject().put("name", finalName).toString()
+                        val req = Request.Builder()
+                            .url("https://www.googleapis.com/drive/v3/files/${URLEncoder.encode(item.id, "UTF-8")}")
+                            .header("Authorization", "Bearer $accessToken")
+                            .patch(payload.toRequestBody("application/json; charset=UTF-8".toMediaType()))
+                            .build()
+                        executeForString(provider, req)
+                        "Renamed to '$finalName' in Google Drive."
+                    }
+
+                    CloudProviderId.DROPBOX -> {
+                        val fromPath = item.id
+                        val parentDir = fromPath.substringBeforeLast('/', "")
+                        val toPath = if (parentDir.isBlank()) "/$finalName" else "$parentDir/$finalName"
+                        val payload = JSONObject()
+                            .put("from_path", fromPath)
+                            .put("to_path", toPath)
+                            .put("autorename", true)
+                            .toString()
+                        val req = Request.Builder()
+                            .url("https://api.dropboxapi.com/2/files/move_v2")
+                            .header("Authorization", "Bearer $accessToken")
+                            .post(payload.toRequestBody("application/json; charset=UTF-8".toMediaType()))
+                            .build()
+                        executeForString(provider, req)
+                        "Renamed to '$finalName' in Dropbox."
+                    }
+
+                    else -> throw IllegalArgumentException("Rename is not supported for ${provider.displayName}.")
+                }
+            }
+            Result.success(message)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: CloudAuthExpiredException) {
+            Result.failure(e)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Permanently deletes a file or folder in Google Drive or Dropbox (UI requires explicit user confirmation).
+     */
+    suspend fun deleteItem(
+        provider: CloudProviderId,
+        item: CloudFileItem
+    ): Result<String> = withContext(Dispatchers.IO) {
+        try {
+            val message = withValidTokenAndRetry(provider) { accessToken ->
+                when (provider) {
+                    CloudProviderId.GOOGLE_DRIVE -> {
+                        val req = Request.Builder()
+                            .url("https://www.googleapis.com/drive/v3/files/${URLEncoder.encode(item.id, "UTF-8")}")
+                            .header("Authorization", "Bearer $accessToken")
+                            .delete()
+                            .build()
+                        executeForString(provider, req)
+                        "Deleted '${item.name}' from Google Drive."
+                    }
+
+                    CloudProviderId.DROPBOX -> {
+                        val payload = JSONObject().put("path", item.id).toString()
+                        val req = Request.Builder()
+                            .url("https://api.dropboxapi.com/2/files/delete_v2")
+                            .header("Authorization", "Bearer $accessToken")
+                            .post(payload.toRequestBody("application/json; charset=UTF-8".toMediaType()))
+                            .build()
+                        executeForString(provider, req)
+                        "Deleted '${item.name}' from Dropbox."
+                    }
+
+                    else -> throw IllegalArgumentException("Deletion is not supported for ${provider.displayName}.")
                 }
             }
             Result.success(message)
@@ -588,10 +816,12 @@ class CloudProvidersRepository(
         if (folderId.isNotBlank()) {
             val safeParent = folderId.replace("'", "")
             clauses += "'$safeParent' in parents"
+        } else if (query.isBlank()) {
+            clauses += "'root' in parents"
         }
         if (query.isNotBlank()) {
             val safeQ = query.replace("'", "")
-            clauses += "name contains '$safeQ' and mimeType='application/pdf'"
+            clauses += "name contains '$safeQ' and (mimeType='application/pdf' or mimeType='application/vnd.google-apps.folder')"
         } else {
             clauses += "(mimeType='application/pdf' or mimeType='application/vnd.google-apps.folder')"
         }
@@ -604,6 +834,24 @@ class CloudProvidersRepository(
     }
 
     private fun listDropboxFiles(accessToken: String, query: String, folderPath: String): List<CloudFileItem> {
+        if (query.isNotBlank()) {
+            val searchResult = runCatching {
+                val options = JSONObject().put("max_results", 50)
+                if (folderPath.isNotBlank()) options.put("path", folderPath)
+                val searchPayload = JSONObject()
+                    .put("query", query.trim())
+                    .put("options", options)
+                    .toString()
+                val searchReq = Request.Builder()
+                    .url("https://api.dropboxapi.com/2/files/search_v2")
+                    .header("Authorization", "Bearer $accessToken")
+                    .post(searchPayload.toRequestBody("application/json".toMediaType()))
+                    .build()
+                parseDropboxSearchJson(executeForString(CloudProviderId.DROPBOX, searchReq))
+            }.getOrNull()
+            if (searchResult != null) return searchResult
+        }
+
         val payload = JSONObject().put("path", folderPath).put("limit", 50).toString()
         val req = Request.Builder()
             .url("https://api.dropboxapi.com/2/files/list_folder")
@@ -696,7 +944,12 @@ class CloudProvidersRepository(
         }
     }
 
-    private fun executeForBytes(provider: CloudProviderId, request: Request): ByteArray {
+    private fun executeForBytes(
+        provider: CloudProviderId,
+        request: Request,
+        expectedBytes: Long = 0L,
+        onProgress: (Float) -> Unit = {}
+    ): ByteArray {
         httpClient.newCall(request).execute().use { resp ->
             if (resp.code == 401 || resp.code == 403) {
                 throw CloudAuthExpiredException(
@@ -704,11 +957,49 @@ class CloudProvidersRepository(
                     "${provider.displayName} access was revoked or expired (HTTP ${resp.code}). Please reconnect."
                 )
             }
-            val bytes = resp.body?.bytes() ?: ByteArray(0)
             if (!resp.isSuccessful) {
                 throw IllegalStateException("${provider.displayName} download failed (HTTP ${resp.code}).")
             }
-            return bytes
+            val body = resp.body ?: return ByteArray(0)
+            val totalBytes = body.contentLength().takeIf { it > 0L } ?: expectedBytes
+            val out = java.io.ByteArrayOutputStream()
+            val buffer = ByteArray(16 * 1024)
+            var downloaded = 0L
+            body.byteStream().use { input ->
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read <= 0) break
+                    out.write(buffer, 0, read)
+                    downloaded += read
+                    if (totalBytes > 0L) {
+                        val fraction = (downloaded.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
+                        onProgress(0.1f + fraction * 0.85f)
+                    }
+                }
+            }
+            onProgress(0.95f)
+            return out.toByteArray()
+        }
+    }
+
+    private class ProgressByteArrayRequestBody(
+        private val bytes: ByteArray,
+        private val contentType: MediaType,
+        private val onProgress: (Float) -> Unit
+    ) : RequestBody() {
+        override fun contentType(): MediaType = contentType
+        override fun contentLength(): Long = bytes.size.toLong()
+        override fun writeTo(sink: BufferedSink) {
+            val total = bytes.size.coerceAtLeast(1)
+            val chunkSize = 16 * 1024
+            var offset = 0
+            while (offset < bytes.size) {
+                val len = minOf(chunkSize, bytes.size - offset)
+                sink.write(bytes, offset, len)
+                offset += len
+                onProgress((offset.toFloat() / total.toFloat()).coerceIn(0f, 1f))
+            }
+            sink.flush()
         }
     }
 
@@ -772,6 +1063,28 @@ class CloudProvidersRepository(
             val out = mutableListOf<CloudFileItem>()
             for (i in 0 until entries.length()) {
                 val obj = entries.optJSONObject(i) ?: continue
+                val tag = obj.optString(".tag", "")
+                val isFolder = tag == "folder"
+                val name = obj.optString("name", "Untitled")
+                if (!isFolder && !name.endsWith(".pdf", true)) continue
+                out += CloudFileItem(
+                    id = obj.optString("path_lower", obj.optString("id", "")),
+                    provider = CloudProviderId.DROPBOX,
+                    name = name,
+                    sizeBytes = obj.optLong("size", 0L),
+                    modifiedLabel = obj.optString("client_modified", "").take(10),
+                    isFolder = isFolder
+                )
+            }
+            return out
+        }
+
+        internal fun parseDropboxSearchJson(rawJson: String): List<CloudFileItem> {
+            val matches = JSONObject(rawJson).optJSONArray("matches") ?: return emptyList()
+            val out = mutableListOf<CloudFileItem>()
+            for (i in 0 until matches.length()) {
+                val metaWrapper = matches.optJSONObject(i)?.optJSONObject("metadata") ?: continue
+                val obj = metaWrapper.optJSONObject("metadata") ?: metaWrapper
                 val tag = obj.optString(".tag", "")
                 val isFolder = tag == "folder"
                 val name = obj.optString("name", "Untitled")

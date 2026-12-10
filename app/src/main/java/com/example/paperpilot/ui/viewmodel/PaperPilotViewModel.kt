@@ -103,6 +103,12 @@ sealed interface AiUiState {
     data class Error(val message: String) : AiUiState
 }
 
+data class CloudTransferState(
+    val label: String,
+    val progress: Float,
+    val isUpload: Boolean
+)
+
 data class WorkspaceUiState(
     val openTabPaths: List<String> = emptyList(),
     val activeDocPath: String? = null,
@@ -198,6 +204,12 @@ class PaperPilotViewModel internal constructor(
 
     private val _cloudError = MutableStateFlow<String?>(null)
     val cloudError: StateFlow<String?> = _cloudError.asStateFlow()
+
+    private val _cloudSuccess = MutableStateFlow<String?>(null)
+    val cloudSuccess: StateFlow<String?> = _cloudSuccess.asStateFlow()
+
+    private val _cloudTransfer = MutableStateFlow<CloudTransferState?>(null)
+    val cloudTransfer: StateFlow<CloudTransferState?> = _cloudTransfer.asStateFlow()
 
     private val _pdfSpaces = MutableStateFlow<List<PdfSpaceCollection>>(emptyList())
     val pdfSpaces: StateFlow<List<PdfSpaceCollection>> = _pdfSpaces.asStateFlow()
@@ -518,15 +530,23 @@ class PaperPilotViewModel internal constructor(
         return cloudRepo.buildOAuthAuthorizationUri(provider)
     }
 
+    fun clearCloudFeedback() {
+        _cloudError.value = null
+        _cloudSuccess.value = null
+    }
+
     fun handleCloudOAuthRedirect(uri: Uri) {
         viewModelScope.launch {
             _isCloudLoading.value = true
             _cloudError.value = null
+            _cloudSuccess.value = null
             cloudRepo.handleOAuthRedirect(uri).fold(
                 onSuccess = { provider ->
                     refreshCloudStatuses()
                     _isCloudLoading.value = false
-                    _workspace.update { it.copy(statusBanner = "${provider.displayName} connected securely.") }
+                    val msg = "${provider.displayName} connected securely."
+                    _cloudSuccess.value = msg
+                    _workspace.update { it.copy(statusBanner = msg) }
                     refreshCloudFiles(provider)
                 },
                 onFailure = { err ->
@@ -544,7 +564,9 @@ class PaperPilotViewModel internal constructor(
             refreshCloudStatuses()
             _cloudItems.value = emptyList()
             _cloudError.value = null
-            _workspace.update { it.copy(statusBanner = "${provider.displayName} disconnected and local tokens revoked.") }
+            val msg = "${provider.displayName} disconnected and local tokens revoked."
+            _cloudSuccess.value = msg
+            _workspace.update { it.copy(statusBanner = msg) }
         }
     }
 
@@ -581,26 +603,46 @@ class PaperPilotViewModel internal constructor(
 
     fun downloadAndOpenCloudFile(item: CloudFileItem, onOpened: (String) -> Unit) {
         viewModelScope.launch {
-            _workspace.update { it.copy(isProcessing = true, processingProgress = 0.35f, processingLabel = "Downloading ${item.name}…") }
-            cloudRepo.downloadFileToWorkspace(item).fold(
+            _cloudError.value = null
+            _cloudSuccess.value = null
+            _cloudTransfer.value = CloudTransferState(
+                label = "Downloading ${item.name}…",
+                progress = 0.05f,
+                isUpload = false
+            )
+            _workspace.update { it.copy(isProcessing = true, processingProgress = 0.05f, processingLabel = "Downloading ${item.name}…") }
+            cloudRepo.downloadFileToWorkspace(item) { progress ->
+                _cloudTransfer.value = CloudTransferState(
+                    label = "Downloading ${item.name}…",
+                    progress = progress,
+                    isUpload = false
+                )
+                _workspace.update { it.copy(processingProgress = progress) }
+            }.fold(
                 onSuccess = { file ->
                     indexFileInRoom(file)
                     openDocument(file.absolutePath)
+                    _cloudTransfer.value = null
+                    val msg = "Downloaded '${file.name}' from ${item.provider.displayName}."
+                    _cloudSuccess.value = msg
                     _workspace.update {
                         it.copy(
                             isProcessing = false,
                             processingProgress = 0f,
-                            statusBanner = "Downloaded '${file.name}' from ${item.provider.displayName}."
+                            statusBanner = msg
                         )
                     }
                     onOpened(file.absolutePath)
                 },
                 onFailure = { err ->
+                    _cloudTransfer.value = null
+                    val msg = err.localizedMessage ?: "Download failed."
+                    _cloudError.value = msg
                     _workspace.update {
                         it.copy(
                             isProcessing = false,
                             processingProgress = 0f,
-                            statusBanner = err.localizedMessage ?: "Download failed."
+                            statusBanner = msg
                         )
                     }
                 }
@@ -608,24 +650,188 @@ class PaperPilotViewModel internal constructor(
         }
     }
 
-    fun uploadLocalPdfToCloud(provider: CloudProviderId, doc: LocalDocumentEntity) {
+    fun downloadMultipleCloudFiles(items: List<CloudFileItem>) {
+        val filesOnly = items.filter { !it.isFolder }
+        if (filesOnly.isEmpty()) return
         viewModelScope.launch {
-            _workspace.update { it.copy(isProcessing = true, processingProgress = 0.4f, processingLabel = "Uploading ${doc.displayName} to ${provider.displayName}…") }
-            cloudRepo.uploadPdf(provider, File(doc.filePath), doc.displayName).fold(
+            _cloudError.value = null
+            _cloudSuccess.value = null
+            var downloadedCount = 0
+            var lastError: String? = null
+            filesOnly.forEachIndexed { idx, item ->
+                val baseFraction = idx.toFloat() / filesOnly.size.toFloat()
+                val slice = 1f / filesOnly.size.toFloat()
+                _cloudTransfer.value = CloudTransferState(
+                    label = "Downloading ${idx + 1}/${filesOnly.size}: ${item.name}…",
+                    progress = baseFraction.coerceAtLeast(0.05f),
+                    isUpload = false
+                )
+                cloudRepo.downloadFileToWorkspace(item) { p ->
+                    _cloudTransfer.value = CloudTransferState(
+                        label = "Downloading ${idx + 1}/${filesOnly.size}: ${item.name}…",
+                        progress = (baseFraction + p * slice).coerceIn(0f, 1f),
+                        isUpload = false
+                    )
+                }.fold(
+                    onSuccess = { file ->
+                        indexFileInRoom(file)
+                        downloadedCount++
+                    },
+                    onFailure = { err ->
+                        lastError = err.localizedMessage ?: "Download failed for ${item.name}."
+                    }
+                )
+            }
+            _cloudTransfer.value = null
+            if (downloadedCount > 0) {
+                val msg = "Downloaded $downloadedCount PDF(s) to your local workspace."
+                _cloudSuccess.value = msg
+                _workspace.update { it.copy(statusBanner = msg) }
+            }
+            if (lastError != null) {
+                _cloudError.value = lastError
+            }
+        }
+    }
+
+    fun uploadLocalPdfToCloud(
+        provider: CloudProviderId,
+        doc: LocalDocumentEntity,
+        targetFolderIdOrPath: String = ""
+    ) {
+        viewModelScope.launch {
+            _cloudError.value = null
+            _cloudSuccess.value = null
+            _cloudTransfer.value = CloudTransferState(
+                label = "Uploading ${doc.displayName}…",
+                progress = 0.05f,
+                isUpload = true
+            )
+            _workspace.update {
+                it.copy(
+                    isProcessing = true,
+                    processingProgress = 0.05f,
+                    processingLabel = "Uploading ${doc.displayName} to ${provider.displayName}…"
+                )
+            }
+            cloudRepo.uploadPdf(
+                provider = provider,
+                localFile = File(doc.filePath),
+                remoteName = doc.displayName,
+                targetFolderIdOrPath = targetFolderIdOrPath,
+                onProgress = { progress ->
+                    _cloudTransfer.value = CloudTransferState(
+                        label = "Uploading ${doc.displayName}…",
+                        progress = progress,
+                        isUpload = true
+                    )
+                    _workspace.update { it.copy(processingProgress = progress) }
+                }
+            ).fold(
                 onSuccess = { msg ->
+                    _cloudTransfer.value = null
+                    _cloudSuccess.value = msg
                     _workspace.update { it.copy(isProcessing = false, processingProgress = 0f, statusBanner = msg) }
-                    refreshCloudFiles(provider)
+                    refreshCloudFiles(provider, "", targetFolderIdOrPath)
                 },
                 onFailure = { err ->
+                    _cloudTransfer.value = null
+                    val msg = err.localizedMessage ?: "Upload to ${provider.displayName} failed."
+                    _cloudError.value = msg
                     _workspace.update {
                         it.copy(
                             isProcessing = false,
                             processingProgress = 0f,
-                            statusBanner = err.localizedMessage ?: "Upload to ${provider.displayName} failed."
+                            statusBanner = msg
                         )
                     }
                 }
             )
+        }
+    }
+
+    fun createCloudFolder(
+        provider: CloudProviderId,
+        folderName: String,
+        parentFolderIdOrPath: String = ""
+    ) {
+        viewModelScope.launch {
+            _isCloudLoading.value = true
+            _cloudError.value = null
+            _cloudSuccess.value = null
+            cloudRepo.createFolder(provider, folderName, parentFolderIdOrPath).fold(
+                onSuccess = { msg ->
+                    _cloudSuccess.value = msg
+                    _workspace.update { it.copy(statusBanner = msg) }
+                    refreshCloudFiles(provider, "", parentFolderIdOrPath)
+                },
+                onFailure = { err ->
+                    _isCloudLoading.value = false
+                    val msg = err.localizedMessage ?: "Could not create folder."
+                    _cloudError.value = msg
+                    _workspace.update { it.copy(statusBanner = msg) }
+                }
+            )
+        }
+    }
+
+    fun renameCloudItem(
+        provider: CloudProviderId,
+        item: CloudFileItem,
+        newName: String,
+        currentFolderIdOrPath: String = ""
+    ) {
+        viewModelScope.launch {
+            _isCloudLoading.value = true
+            _cloudError.value = null
+            _cloudSuccess.value = null
+            cloudRepo.renameItem(provider, item, newName).fold(
+                onSuccess = { msg ->
+                    _cloudSuccess.value = msg
+                    _workspace.update { it.copy(statusBanner = msg) }
+                    refreshCloudFiles(provider, "", currentFolderIdOrPath)
+                },
+                onFailure = { err ->
+                    _isCloudLoading.value = false
+                    val msg = err.localizedMessage ?: "Rename failed."
+                    _cloudError.value = msg
+                    _workspace.update { it.copy(statusBanner = msg) }
+                }
+            )
+        }
+    }
+
+    fun deleteCloudItems(
+        provider: CloudProviderId,
+        items: List<CloudFileItem>,
+        currentFolderIdOrPath: String = ""
+    ) {
+        if (items.isEmpty()) return
+        viewModelScope.launch {
+            _isCloudLoading.value = true
+            _cloudError.value = null
+            _cloudSuccess.value = null
+            var deletedCount = 0
+            var lastError: String? = null
+            items.forEach { item ->
+                cloudRepo.deleteItem(provider, item).fold(
+                    onSuccess = { deletedCount++ },
+                    onFailure = { err -> lastError = err.localizedMessage ?: "Failed to delete ${item.name}." }
+                )
+            }
+            if (deletedCount > 0) {
+                val msg = if (deletedCount == 1) {
+                    "Deleted '${items.first().name}' from ${provider.displayName}."
+                } else {
+                    "Deleted $deletedCount item(s) from ${provider.displayName}."
+                }
+                _cloudSuccess.value = msg
+                _workspace.update { it.copy(statusBanner = msg) }
+            }
+            if (lastError != null) {
+                _cloudError.value = lastError
+            }
+            refreshCloudFiles(provider, "", currentFolderIdOrPath)
         }
     }
 

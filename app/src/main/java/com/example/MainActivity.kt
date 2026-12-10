@@ -260,6 +260,8 @@ private fun PaperPilotRootApp(
     val cloudItems by viewModel.cloudItems.collectAsStateWithLifecycle()
     val isCloudLoading by viewModel.isCloudLoading.collectAsStateWithLifecycle()
     val cloudError by viewModel.cloudError.collectAsStateWithLifecycle()
+    val cloudSuccess by viewModel.cloudSuccess.collectAsStateWithLifecycle()
+    val cloudTransfer by viewModel.cloudTransfer.collectAsStateWithLifecycle()
     val supportTickets by viewModel.supportTickets.collectAsStateWithLifecycle()
     val featureRequests by viewModel.featureRequests.collectAsStateWithLifecycle()
 
@@ -770,6 +772,8 @@ private fun PaperPilotRootApp(
                                 cloudItems = cloudItems,
                                 isCloudLoading = isCloudLoading,
                                 cloudErrorMessage = cloudError,
+                                cloudSuccessMessage = cloudSuccess,
+                                cloudTransfer = cloudTransfer,
                                 onOpenSearch = { navController.navigate(PaperPilotRoutes.SEARCH) },
                                 onOpenProfile = { navController.navigate(PaperPilotRoutes.PROFILE) },
                                 onOpenPickerPdf = { openPdfLauncher.launch(arrayOf("application/pdf")) },
@@ -818,7 +822,21 @@ private fun PaperPilotRootApp(
                                         navController.navigate(PaperPilotRoutes.WORKSPACE)
                                     }
                                 },
-                                onUploadLocalPdfToCloud = { provider, doc -> viewModel.uploadLocalPdfToCloud(provider, doc) },
+                                onDownloadMultipleCloudFiles = { items -> viewModel.downloadMultipleCloudFiles(items) },
+                                onUploadLocalPdfToCloud = { provider, doc, targetFolder ->
+                                    viewModel.uploadLocalPdfToCloud(provider, doc, targetFolder)
+                                },
+                                onCreateCloudFolder = { provider, name, parent ->
+                                    viewModel.createCloudFolder(provider, name, parent)
+                                },
+                                onRenameCloudItem = { provider, item, newName, currentFolder ->
+                                    viewModel.renameCloudItem(provider, item, newName, currentFolder)
+                                },
+                                onDeleteCloudItems = { provider, items, currentFolder ->
+                                    viewModel.deleteCloudItems(provider, items, currentFolder)
+                                },
+                                onOpenConfigDiagnostics = { navController.navigate(PaperPilotRoutes.CONFIGURATION) },
+                                onDismissCloudFeedback = { viewModel.clearCloudFeedback() },
                                 onOpenSignIn = { navController.navigate(PaperPilotRoutes.AUTH) },
                                 onOpenDocument = { path ->
                                     activeWorkspaceMode = WorkspaceMode.READ
