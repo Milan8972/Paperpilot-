@@ -108,64 +108,26 @@ class PaperPilotFreeAndAdMobVerificationTest {
     }
 
     @Test
-    fun `local profile sign up sign in rename sign out and delete persist cleanly`(): Unit = runBlocking {
+    fun `auth manager defaults strictly to Guest Mode without a verified Firebase session and signs out cleanly`(): Unit = runBlocking {
         val manager = PaperPilotAuthManager(context)
+        assertFalse("Must never report signed-in without a live Firebase session", manager.state.value.isSignedIn)
+        assertTrue("Default unauthenticated state must be Guest Mode", manager.state.value.isGuest)
+        assertNull(manager.state.value.user)
+
+        // Updating display name while unauthenticated returns actionable error
+        val renameUnauth = manager.updateDisplayName("Guest User")
+        assertTrue(renameUnauth.isFailure)
+
+        // Sign out cleanly stays in Guest Mode without crashing
+        manager.signOut(context)
         assertFalse(manager.state.value.isSignedIn)
+        assertTrue(manager.state.value.isGuest)
 
-        // Invalid input returns clear validation error instead of silently failing
-        val invalidRes = manager.createLocalProfile("A", "not-an-email")
-        assertTrue(invalidRes.isFailure)
-        assertNotNull(manager.state.value.errorMessage)
-
-        // Valid Sign-Up creates and signs in profile
-        val createRes = manager.createLocalProfile("Milan Mondal", "milan@example.com")
-        assertTrue("Local profile creation should succeed", createRes.isSuccess)
-        assertTrue(manager.state.value.isSignedIn)
-        assertEquals("Milan Mondal", manager.state.value.user?.displayName)
-        assertEquals("milan@example.com", manager.state.value.user?.email)
-        assertNull(manager.state.value.errorMessage)
-
-        // Update display name persists
-        val renameRes = manager.updateDisplayName("Milan M.")
-        assertTrue(renameRes.isSuccess)
-        assertEquals("Milan M.", manager.state.value.user?.displayName)
-
-        // New manager instance restores saved profile on restart
-        val restoredManager = PaperPilotAuthManager(context)
-        assertTrue(restoredManager.state.value.isSignedIn)
-        assertEquals("Milan M.", restoredManager.state.value.user?.displayName)
-
-        // Sign out switches cleanly to Guest Mode while keeping profile name recoverable
-        restoredManager.signOut(context)
-        assertFalse(restoredManager.state.value.isSignedIn)
-        assertTrue(restoredManager.state.value.isGuest)
-
-        // After restart while signed out, user remains signed out in Guest Mode
-        val signedOutRestart = PaperPilotAuthManager(context)
-        assertFalse(signedOutRestart.state.value.isSignedIn)
-        assertTrue(signedOutRestart.state.value.isGuest)
-
-        // Sign back in with saved email restores exact saved display name
-        val signInRes = signedOutRestart.signInLocalProfile("milan@example.com")
-        assertTrue("Sign in with saved profile email should succeed", signInRes.isSuccess)
-        assertTrue(signedOutRestart.state.value.isSignedIn)
-        assertEquals("Milan M.", signedOutRestart.state.value.user?.displayName)
-
-        // Invalid email returns actionable error message
-        signedOutRestart.signOut(context)
-        val badEmail = signedOutRestart.signInLocalProfile("not-an-email")
-        assertTrue(badEmail.isFailure)
-        assertNotNull(signedOutRestart.state.value.errorMessage)
-
-        // Delete account wipes saved profile completely
-        signedOutRestart.signInLocalProfile("milan@example.com")
-        val deleteRes = signedOutRestart.deleteAccount(context)
-        assertTrue(deleteRes.isSuccess)
-        assertFalse(signedOutRestart.state.value.isSignedIn)
+        // Delete account while unauthenticated returns failure safely
+        val deleteUnauth = manager.deleteAccount(context)
+        assertTrue(deleteUnauth.isFailure)
 
         manager.cleanup()
-        restoredManager.cleanup()
-        signedOutRestart.cleanup()
     }
 
     @Test

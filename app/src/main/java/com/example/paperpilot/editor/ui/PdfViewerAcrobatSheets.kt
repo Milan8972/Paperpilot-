@@ -1,11 +1,12 @@
 package com.example.paperpilot.editor.ui
 
+import android.graphics.BitmapFactory
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -87,13 +88,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -110,6 +109,7 @@ import com.example.ui.theme.PastelPurpleBg
 import com.example.ui.theme.PastelRoseBg
 import com.example.ui.theme.PastelSkyBg
 import com.example.ui.theme.PastelTealBg
+import java.io.File
 
 /**
  * Acrobat-style 7-item Bottom Quick Toolbar rendered in full-screen Reading mode.
@@ -187,8 +187,11 @@ private fun ViewerQuickBarItem(
 fun FillAndSignBottomDock(
     savedSignature: String,
     savedInitials: String,
+    savedSignatureImageFile: File? = null,
+    savedInitialsImageFile: File? = null,
     onOpenSignatureDialog: (isInitials: Boolean) -> Unit,
     onStampSavedSignature: (String) -> Unit,
+    onStampSavedSignatureImage: (file: File, isInitials: Boolean) -> Unit = { _, _ -> },
     onStampSymbol: (symbolLabel: String, symbolGlyph: String) -> Unit
 ) {
     var showSignaturePanel by remember { mutableStateOf(true) }
@@ -225,22 +228,38 @@ fun FillAndSignBottomDock(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     DashedSignatureCard(
-                        label = if (savedSignature.isNotBlank()) "Signature: $savedSignature (Tap to stamp)" else "Add signature",
-                        isItalicSignature = savedSignature.isNotBlank(),
+                        label = when {
+                            savedSignatureImageFile != null -> "Saved signature (Tap to stamp)"
+                            savedSignature.isNotBlank() -> "Signature: $savedSignature (Tap to stamp)"
+                            else -> "Add signature"
+                        },
+                        isItalicSignature = savedSignature.isNotBlank() && savedSignatureImageFile == null,
+                        previewImageFile = savedSignatureImageFile,
                         testTag = "fill_sign_add_signature",
                         onClick = {
-                            if (savedSignature.isNotBlank()) onStampSavedSignature(savedSignature)
-                            else onOpenSignatureDialog(false)
+                            when {
+                                savedSignatureImageFile != null -> onStampSavedSignatureImage(savedSignatureImageFile, false)
+                                savedSignature.isNotBlank() -> onStampSavedSignature(savedSignature)
+                                else -> onOpenSignatureDialog(false)
+                            }
                         },
                         onEditClick = { onOpenSignatureDialog(false) }
                     )
                     DashedSignatureCard(
-                        label = if (savedInitials.isNotBlank()) "Initials: $savedInitials (Tap to stamp)" else "Add initials",
-                        isItalicSignature = savedInitials.isNotBlank(),
+                        label = when {
+                            savedInitialsImageFile != null -> "Saved initials (Tap to stamp)"
+                            savedInitials.isNotBlank() -> "Initials: $savedInitials (Tap to stamp)"
+                            else -> "Add initials"
+                        },
+                        isItalicSignature = savedInitials.isNotBlank() && savedInitialsImageFile == null,
+                        previewImageFile = savedInitialsImageFile,
                         testTag = "fill_sign_add_initials",
                         onClick = {
-                            if (savedInitials.isNotBlank()) onStampSavedSignature(savedInitials)
-                            else onOpenSignatureDialog(true)
+                            when {
+                                savedInitialsImageFile != null -> onStampSavedSignatureImage(savedInitialsImageFile, true)
+                                savedInitials.isNotBlank() -> onStampSavedSignature(savedInitials)
+                                else -> onOpenSignatureDialog(true)
+                            }
                         },
                         onEditClick = { onOpenSignatureDialog(true) }
                     )
@@ -309,15 +328,22 @@ fun FillAndSignBottomDock(
 private fun DashedSignatureCard(
     label: String,
     isItalicSignature: Boolean,
+    previewImageFile: File?,
     testTag: String,
     onClick: () -> Unit,
     onEditClick: () -> Unit
 ) {
     val borderColor = MaterialTheme.colorScheme.outline
+    val previewBitmap = remember(previewImageFile?.absolutePath, previewImageFile?.lastModified()) {
+        previewImageFile?.takeIf { it.exists() }?.let { file ->
+            runCatching { BitmapFactory.decodeFile(file.absolutePath) }.getOrNull()
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(54.dp)
+            .height(56.dp)
             .clip(RoundedCornerShape(10.dp))
             .clickable(onClick = onClick)
             .testTag(testTag)
@@ -340,119 +366,51 @@ private fun DashedSignatureCard(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.titleSmall,
-                fontStyle = if (isItalicSignature) FontStyle.Italic else FontStyle.Normal,
-                fontWeight = if (isItalicSignature) FontWeight.SemiBold else FontWeight.Normal,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
-            IconButton(onClick = onEditClick, modifier = Modifier.size(32.dp)) {
-                Icon(Icons.Filled.Add, contentDescription = "Create or edit", modifier = Modifier.size(20.dp))
+            if (previewBitmap != null) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Image(
+                        bitmap = previewBitmap.asImageBitmap(),
+                        contentDescription = label,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .height(36.dp)
+                            .width(96.dp)
+                    )
+                    Text(
+                        text = "Tap to stamp",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            } else {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontStyle = if (isItalicSignature) FontStyle.Italic else FontStyle.Normal,
+                    fontWeight = if (isItalicSignature) FontWeight.SemiBold else FontWeight.Normal,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            IconButton(
+                onClick = onEditClick,
+                modifier = Modifier.size(48.dp)
+            ) {
+                Icon(
+                    imageVector = if (previewBitmap != null) Icons.Filled.Edit else Icons.Filled.Add,
+                    contentDescription = "Create or edit",
+                    modifier = Modifier.size(20.dp)
+                )
             }
         }
     }
-}
-
-/**
- * Dialog to type or draw a signature / initials for Fill & Sign.
- */
-@Composable
-fun CreateSignatureOrInitialsDialog(
-    isInitials: Boolean,
-    initialValue: String,
-    onDismiss: () -> Unit,
-    onSaveAndStamp: (String) -> Unit
-) {
-    var mode by remember { mutableIntStateOf(0) } // 0: Type, 1: Draw
-    var typedValue by remember { mutableStateOf(initialValue) }
-    val strokes = remember { mutableStateListOf<List<Offset>>() }
-    var currentStroke by remember { mutableStateOf<List<Offset>>(emptyList()) }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(if (isInitials) "Create Initials" else "Create Signature") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(selected = mode == 0, onClick = { mode = 0 }, label = { Text("Type") })
-                    FilterChip(selected = mode == 1, onClick = { mode = 1 }, label = { Text("Draw") })
-                }
-                if (mode == 0) {
-                    OutlinedTextField(
-                        value = typedValue,
-                        onValueChange = { typedValue = it },
-                        label = { Text(if (isInitials) "Initials (e.g. M.P.)" else "Full Signature Name") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth().testTag("signature_text_input")
-                    )
-                } else {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(140.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(Color.White)
-                            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(10.dp))
-                            .pointerInput(Unit) {
-                                detectDragGestures(
-                                    onDragStart = { pos -> currentStroke = listOf(pos) },
-                                    onDrag = { change, _ ->
-                                        change.consume()
-                                        currentStroke = currentStroke + change.position
-                                    },
-                                    onDragEnd = {
-                                        if (currentStroke.size > 1) strokes.add(currentStroke)
-                                        currentStroke = emptyList()
-                                    }
-                                )
-                            }
-                    ) {
-                        Canvas(modifier = Modifier.matchParentSize()) {
-                            (strokes + listOf(currentStroke)).forEach { pts ->
-                                if (pts.size > 1) {
-                                    val path = Path().apply {
-                                        moveTo(pts.first().x, pts.first().y)
-                                        pts.drop(1).forEach { lineTo(it.x, it.y) }
-                                    }
-                                    drawPath(
-                                        path = path,
-                                        color = Color(0xFF1E3A8A),
-                                        style = Stroke(width = 6f, cap = StrokeCap.Round, join = StrokeJoin.Round)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("Sign with your finger above", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        TextButton(onClick = { strokes.clear() }) { Text("Clear") }
-                    }
-                }
-            }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
-        confirmButton = {
-            Button(
-                onClick = {
-                    val textToStamp = typedValue.trim().ifBlank {
-                        if (isInitials) "PP" else "Signed via PaperPilot"
-                    }
-                    onSaveAndStamp(textToStamp)
-                    onDismiss()
-                },
-                modifier = Modifier.testTag("signature_confirm_button")
-            ) {
-                Text("Save & Stamp")
-            }
-        }
-    )
 }
 
 private data class MoreToolGridItem(

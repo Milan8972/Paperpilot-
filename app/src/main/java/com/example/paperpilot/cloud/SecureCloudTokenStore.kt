@@ -18,7 +18,6 @@ enum class CloudProviderId(
     val oauthCallbackPath: String
 ) {
     GOOGLE_DRIVE("Google Drive", "google_drive"),
-    ONEDRIVE("OneDrive", "onedrive"),
     DROPBOX("Dropbox", "dropbox"),
     GMAIL_ATTACHMENTS("PDFs from Emails (Gmail)", "gmail"),
     PAPERPILOT_CLOUD("PaperPilot Cloud Storage", "paperpilot_cloud")

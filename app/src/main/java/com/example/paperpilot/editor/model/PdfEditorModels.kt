@@ -48,7 +48,15 @@ enum class TextBlockOrigin(val badge: String) {
 
 enum class ImageOrigin(val badge: String) {
     NATIVE_PDF("PDF Image"),
-    USER_ADDED("Inserted Image")
+    USER_ADDED("Inserted Image"),
+    SIGNATURE("Signature")
+}
+
+enum class ImageResizeCorner {
+    TOP_START,
+    TOP_END,
+    BOTTOM_START,
+    BOTTOM_END
 }
 
 enum class EditorTextAlignment(val label: String) {

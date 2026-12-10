@@ -38,9 +38,40 @@ service cloud.firestore {
     function isValidUserProfile(data) {
       return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
              data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
-             data.planTier in ['FREE', 'PREMIUM', 'AI_ADDON'] &&
+             data.email is string && data.email.size() <= 160 &&
+             (!('photoUrl' in data) || data.photoUrl == null || (data.photoUrl is string && data.photoUrl.size() <= 500)) &&
+             data.provider is string && data.provider.size() >= 1 && data.provider.size() <= 40 &&
              isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.lastLoginAt) &&
              isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidUserSettings(data) {
+      return data.themeMode is string && data.themeMode.size() >= 1 && data.themeMode.size() <= 32 &&
+             data.appLanguage is string && data.appLanguage.size() >= 1 && data.appLanguage.size() <= 40 &&
+             data.defaultReaderMode is string && data.defaultReaderMode.size() >= 1 && data.defaultReaderMode.size() <= 32 &&
+             data.ocrLanguage is string && data.ocrLanguage.size() >= 1 && data.ocrLanguage.size() <= 60 &&
+             data.scanQuality is string && data.scanQuality.size() >= 1 && data.scanQuality.size() <= 32 &&
+             data.compressionQuality is string && data.compressionQuality.size() >= 1 && data.compressionQuality.size() <= 32 &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidUserDocumentMetadata(data) {
+      return data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+             data.pageCount is int && data.pageCount >= 1 && data.pageCount <= 10000 &&
+             data.fileSizeBytes is int && data.fileSizeBytes >= 0 && data.fileSizeBytes <= 2147483648 &&
+             data.starred is bool &&
+             data.encrypted is bool &&
+             data.ocrProcessed is bool &&
+             isValidTimestamp(data.lastOpenedAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidToolActivity(data) {
+      return data.toolId is string && data.toolId.size() >= 1 && data.toolId.size() <= 64 &&
+             data.documentName is string && data.documentName.size() >= 1 && data.documentName.size() <= 160 &&
+             data.succeeded is bool &&
+             isValidTimestamp(data.createdAt);
     }
 
     function isValidSharedDocument(data) {
@@ -92,7 +123,7 @@ service cloud.firestore {
     function isValidSupportTicket(data) {
       return data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
              data.subject is string && data.subject.size() >= 3 && data.subject.size() <= 120 &&
-             data.category in ['PDF_TOOLS', 'SUBSCRIPTION', 'ACCOUNT', 'CLOUD_SYNC', 'BUG_REPORT', 'OTHER'] &&
+             data.category in ['PDF_TOOLS', 'ACCOUNT', 'CLOUD_SYNC', 'BUG_REPORT', 'OTHER'] &&
              data.description is string && data.description.size() >= 5 && data.description.size() <= 2000 &&
              data.includeDiagnostics is bool &&
              data.diagnosticSummary is string && data.diagnosticSummary.size() <= 1000 &&
@@ -115,7 +146,7 @@ service cloud.firestore {
              isValidTimestamp(data.updatedAt);
     }
 
-    // 1. User profiles (owner-only isolation)
+    // 1. Private User Profile & Nested Private Subcollections (strict owner-only isolation)
     match /users/{userId} {
       allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
       allow list: if false;
@@ -123,8 +154,8 @@ service cloud.firestore {
                        isValidId(userId) &&
                        request.auth.uid == userId &&
                        incoming().userId == request.auth.uid &&
-                       incoming().keys().hasAll(['userId', 'displayName', 'planTier', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'displayName', 'planTier', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasAll(['userId', 'displayName', 'email', 'provider', 'createdAt', 'lastLoginAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'email', 'photoUrl', 'provider', 'createdAt', 'lastLoginAt', 'updatedAt']) &&
                        isValidUserProfile(incoming());
       allow update: if isSignedIn() &&
                        isValidId(userId) &&
@@ -132,8 +163,49 @@ service cloud.firestore {
                        isValidUserProfile(incoming()) &&
                        incoming().userId == existing().userId &&
                        incoming().createdAt == existing().createdAt &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'planTier', 'updatedAt']);
+                       incoming().provider == existing().provider &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'photoUrl', 'lastLoginAt', 'updatedAt']);
       allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+
+      match /settings/{settingId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(settingId) && request.auth.uid == userId;
+        allow list: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+        allow create, update: if isSignedIn() &&
+                                 isValidId(userId) &&
+                                 isValidId(settingId) &&
+                                 request.auth.uid == userId &&
+                                 incoming().keys().hasAll(['themeMode', 'appLanguage', 'defaultReaderMode', 'ocrLanguage', 'scanQuality', 'compressionQuality', 'updatedAt']) &&
+                                 incoming().keys().hasOnly(['themeMode', 'appLanguage', 'defaultReaderMode', 'ocrLanguage', 'scanQuality', 'compressionQuality', 'updatedAt']) &&
+                                 isValidUserSettings(incoming());
+        allow delete: if isSignedIn() && isValidId(userId) && isValidId(settingId) && request.auth.uid == userId;
+      }
+
+      match /documents/{docId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(docId) && request.auth.uid == userId;
+        allow list: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+        allow create, update: if isSignedIn() &&
+                                 isValidId(userId) &&
+                                 isValidId(docId) &&
+                                 request.auth.uid == userId &&
+                                 incoming().keys().hasAll(['title', 'pageCount', 'fileSizeBytes', 'starred', 'encrypted', 'ocrProcessed', 'lastOpenedAt', 'updatedAt']) &&
+                                 incoming().keys().hasOnly(['title', 'pageCount', 'fileSizeBytes', 'starred', 'encrypted', 'ocrProcessed', 'lastOpenedAt', 'updatedAt']) &&
+                                 isValidUserDocumentMetadata(incoming());
+        allow delete: if isSignedIn() && isValidId(userId) && isValidId(docId) && request.auth.uid == userId;
+      }
+
+      match /activity/{activityId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(activityId) && request.auth.uid == userId;
+        allow list: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+        allow create: if isSignedIn() &&
+                         isValidId(userId) &&
+                         isValidId(activityId) &&
+                         request.auth.uid == userId &&
+                         incoming().keys().hasAll(['toolId', 'documentName', 'succeeded', 'createdAt']) &&
+                         incoming().keys().hasOnly(['toolId', 'documentName', 'succeeded', 'createdAt']) &&
+                         isValidToolActivity(incoming());
+        allow update: if false;
+        allow delete: if isSignedIn() && isValidId(userId) && isValidId(activityId) && request.auth.uid == userId;
+      }
     }
 
     // 2. Shared Documents for Review & Link Sharing
@@ -237,7 +309,7 @@ service cloud.firestore {
       allow delete: if isSignedIn() && isValidId(workspaceId) && existing().ownerId == request.auth.uid;
     }
 
-    // 5. Verified PaperPilot Pro Memberships (owner read-only; writes strictly server Admin SDK only)
+    // 5. Legacy Memberships (owner read-only; writes strictly server Admin SDK only)
     match /memberships/{userId} {
       allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
       allow list: if false;

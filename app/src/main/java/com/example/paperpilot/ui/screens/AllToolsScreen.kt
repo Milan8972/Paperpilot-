@@ -30,6 +30,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Card
@@ -56,6 +57,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.paperpilot.access.ToolAccessState
 import com.example.paperpilot.ads.PaperPilotAdManager
 import com.example.paperpilot.ads.PaperPilotNativeAdCard
 import com.example.paperpilot.auth.PaperPilotUser
@@ -81,8 +83,10 @@ fun AllToolsScreen(
     isExpandedScreen: Boolean,
     isOnline: Boolean,
     user: PaperPilotUser? = null,
+    accessState: ToolAccessState = ToolAccessState(),
     onOpenSearch: () -> Unit = {},
     onOpenProfile: () -> Unit = {},
+    onOpenAuth: () -> Unit = {},
     onLogoClick: () -> Unit = {},
     onSelectTool: (PdfToolId) -> Unit
 ) {
@@ -140,15 +144,35 @@ fun AllToolsScreen(
             )
             Surface(
                 shape = RoundedCornerShape(20.dp),
-                color = StatusEmerald.copy(alpha = 0.12f)
+                color = if (accessState.isAuthenticated) StatusEmerald.copy(alpha = 0.12f) else PaperIndigo.copy(alpha = 0.12f),
+                modifier = Modifier
+                    .clickable(enabled = !accessState.isAuthenticated, onClick = onOpenAuth)
+                    .testTag("tools_access_status_pill")
             ) {
-                Text(
-                    text = "All ${PdfToolId.entries.size} Free",
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = StatusEmerald,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                )
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    if (!accessState.isAuthenticated) {
+                        Icon(
+                            Icons.Filled.Lock,
+                            contentDescription = "Login to unlock all tools",
+                            tint = PaperIndigo,
+                            modifier = Modifier.size(12.dp)
+                        )
+                    }
+                    Text(
+                        text = if (accessState.isAuthenticated) {
+                            "All ${accessState.totalToolCount} Free"
+                        } else {
+                            "${accessState.unlockedCount}/${accessState.totalToolCount} Guest • Login Free"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = if (accessState.isAuthenticated) StatusEmerald else PaperIndigo
+                    )
+                }
             }
         }
 
@@ -260,9 +284,11 @@ fun AllToolsScreen(
             modifier = Modifier.fillMaxSize()
         ) {
             items(visibleTools, key = { it.name }) { tool ->
+                val isLocked = tool !in accessState.availableToolIds
                 MinimalToolCard(
                     tool = tool,
                     isOnline = isOnline,
+                    isLocked = isLocked,
                     onSelectTool = onSelectTool
                 )
             }
@@ -311,15 +337,18 @@ private fun ToolsCategoryTab(
 private fun MinimalToolCard(
     tool: PdfToolId,
     isOnline: Boolean,
+    isLocked: Boolean,
     onSelectTool: (PdfToolId) -> Unit
 ) {
     val isAi = tool.locality == ExecutionLocality.ONLINE_OPTIONAL
     val badgeColor = when {
+        isLocked -> MaterialTheme.colorScheme.onSurfaceVariant
         isAi && !isOnline -> StatusAmber
         isAi -> PaperIndigo
         else -> StatusEmerald
     }
     val badgeText = when {
+        isLocked -> "Login"
         isAi && !isOnline -> "Offline"
         isAi -> "AI"
         else -> "Free"
@@ -347,15 +376,29 @@ private fun MinimalToolCard(
                 ToolIconBadge(tool)
                 Surface(
                     shape = RoundedCornerShape(6.dp),
-                    color = badgeColor.copy(alpha = 0.11f)
+                    color = badgeColor.copy(alpha = 0.11f),
+                    modifier = if (isLocked) Modifier.testTag("tool_lock_${tool.name.lowercase()}") else Modifier
                 ) {
-                    Text(
-                        text = badgeText,
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
-                        fontWeight = FontWeight.SemiBold,
-                        color = badgeColor,
-                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        if (isLocked) {
+                            Icon(
+                                Icons.Filled.Lock,
+                                contentDescription = "Login to unlock ${tool.title}",
+                                tint = badgeColor,
+                                modifier = Modifier.size(10.dp)
+                            )
+                        }
+                        Text(
+                            text = badgeText,
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                            fontWeight = FontWeight.SemiBold,
+                            color = badgeColor
+                        )
+                    }
                 }
             }
             Text(

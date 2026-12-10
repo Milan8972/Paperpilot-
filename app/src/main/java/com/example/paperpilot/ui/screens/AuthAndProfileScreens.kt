@@ -71,6 +71,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.paperpilot.access.ToolAccessState
 import com.example.paperpilot.ads.AdServicesSupportCard
 import com.example.paperpilot.auth.AuthUiState
 import com.example.paperpilot.engine.PdfEngineCore
@@ -80,25 +81,21 @@ import com.example.ui.theme.StatusCrimson
 import com.example.ui.theme.StatusEmerald
 
 /**
- * Responsive Sign In & Sign Up screen with:
- * - Real Google Sign-In / Sign-Up via Jetpack Credential Manager + Firebase Auth
- * - Instant Mr PaperPilot Local Profile Sign-Up / Sign-In (works offline and online)
- * - Offline Guest Mode (all 20 PDF tools are 100% free)
+ * Real Firebase Authentication screen (Google Sign-In via Jetpack Credential Manager)
+ * with transparent two-level free access:
+ * - Guest Mode: 5 essential PDF tools (View, Merge, Split, Compress, Convert)
+ * - Free Account: All 20 PDF tools + private Cloud Firestore sync (zero paywalls/subscriptions)
  */
 @Composable
 fun AuthScreen(
     authState: AuthUiState,
     onSignInWithGoogle: (Activity) -> Unit,
-    onCreateLocalProfile: (fullName: String, email: String) -> Unit = { _, _ -> },
-    onSignInLocalProfile: (email: String) -> Unit = {},
     onContinueAsGuest: () -> Unit,
     onBack: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val activity = context as? Activity
     var modeTab by remember { mutableIntStateOf(0) } // 0 = Sign In, 1 = Sign Up
-    var fullName by remember { mutableStateOf("") }
-    var email by remember { mutableStateOf("") }
     var validationNotice by remember { mutableStateOf<String?>(null) }
 
     LazyColumn(
@@ -139,7 +136,7 @@ fun AuthScreen(
                     textAlign = TextAlign.Center
                 )
                 Text(
-                    text = "Sign in with Google or create your profile. All 20 PDF tools are 100% free with zero subscriptions.",
+                    text = "Sign in free with Google to unlock all 20 PDF tools and private cloud sync. Zero subscriptions or paywalls.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center
@@ -249,105 +246,94 @@ fun AuthScreen(
             }
         }
 
-        // Divider
+        // Free Two-Level Access Overview Card
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            Card(
+                shape = RoundedCornerShape(14.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth().testTag("auth_access_overview_card")
             ) {
-                HorizontalDivider(modifier = Modifier.weight(1f))
-                Text(
-                    "or continue with Mr PaperPilot profile",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                HorizontalDivider(modifier = Modifier.weight(1f))
-            }
-        }
-
-        // Working Local Profile Sign-In / Create Account Form
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (modeTab == 1) {
-                    OutlinedTextField(
-                        value = fullName,
-                        onValueChange = {
-                            fullName = it
-                            validationNotice = null
-                        },
-                        label = { Text("Full Name") },
-                        leadingIcon = { Icon(Icons.Filled.PersonOutline, contentDescription = null) },
-                        singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth().testTag("auth_name_input")
-                    )
-                }
-                OutlinedTextField(
-                    value = email,
-                    onValueChange = {
-                        email = it
-                        validationNotice = null
-                    },
-                    label = { Text("Email address") },
-                    leadingIcon = { Icon(Icons.Filled.Email, contentDescription = null) },
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth().testTag("auth_email_input")
-                )
-
-                OutlinedButton(
-                    onClick = {
-                        val trimmedEmail = email.trim()
-                        val trimmedName = fullName.trim()
-                        if (modeTab == 1) {
-                            if (trimmedName.length < 2) {
-                                validationNotice = "Enter your full name (at least 2 characters)."
-                            } else if (!trimmedEmail.contains("@") || !trimmedEmail.contains(".")) {
-                                validationNotice = "Enter a valid email address."
-                            } else {
-                                validationNotice = null
-                                onCreateLocalProfile(trimmedName, trimmedEmail)
-                            }
-                        } else {
-                            if (!trimmedEmail.contains("@") || !trimmedEmail.contains(".")) {
-                                validationNotice = "Enter a valid email address."
-                            } else {
-                                validationNotice = null
-                                onSignInLocalProfile(trimmedEmail)
-                            }
-                        }
-                    },
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth().height(48.dp).testTag("email_auth_submit_button")
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text(
-                        if (modeTab == 0) "Sign In with Email Profile" else "Create Account Profile",
-                        fontWeight = FontWeight.SemiBold
+                        "100% Free Access — No Subscriptions",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
                     )
+                    Row(
+                        verticalAlignment = Alignment.Top,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            Icons.Filled.CheckCircle,
+                            contentDescription = null,
+                            tint = StatusEmerald,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Column {
+                            Text(
+                                "Free Account (All 20 PDF Tools)",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                "Unlocks PDF Editor, Fill & Sign, Bulk Signature, OCR, Scan, Protect, Redact, Compare, AI Assistant & private Firestore sync.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Row(
+                        verticalAlignment = Alignment.Top,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            Icons.Filled.PersonOutline,
+                            contentDescription = null,
+                            tint = PaperIndigo,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Column {
+                            Text(
+                                "Guest Mode (5 Essential PDF Tools)",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                "Use PDF Viewer, Merge PDF, Split PDF, Compress PDF, and Convert PDF (JPG ↔ PDF) locally with no account.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
                 }
             }
         }
 
-        // Continue as Guest (Local Offline Mode)
+        // Continue as Guest (Local Offline Mode — 5 Free Tools)
         item {
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                TextButton(
+                OutlinedButton(
                     onClick = onContinueAsGuest,
+                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth().height(48.dp).testTag("continue_as_guest_button")
                 ) {
                     Text(
-                        "Continue as Guest (Use All 20 PDF Tools Free)",
+                        "Continue as Guest (5 Free PDF Tools)",
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface
                     )
                 }
                 Text(
-                    "Every Mr PaperPilot tool is completely free with no subscriptions or paywalls.",
+                    "Your local PDFs always stay on your device. Sign in anytime to unlock all 20 tools free.",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center
@@ -365,6 +351,7 @@ fun AuthScreen(
 @Composable
 fun ProfileScreen(
     authState: AuthUiState,
+    accessState: ToolAccessState = ToolAccessState(),
     documentCount: Int,
     totalWorkspaceBytes: Long,
     connectedCloudCount: Int = 0,
@@ -375,6 +362,7 @@ fun ProfileScreen(
     onOpenAboutPaperPilot: () -> Unit = {},
     onRevokeAllCloudAccounts: () -> Unit = {},
     onOpenSettings: () -> Unit,
+    onOpenConfiguration: () -> Unit = {},
     onUpdateDisplayName: (String) -> Unit,
     onShowMessage: (String) -> Unit = {},
     onSignOut: () -> Unit,
@@ -468,19 +456,19 @@ fun ProfileScreen(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            val badgeLabel = when {
-                                authState.isGoogleSignedIn -> "Google Account Active"
-                                authState.isSignedIn -> "Mr PaperPilot Profile"
-                                else -> "Local Guest Mode"
+                            val badgeLabel = if (accessState.isAuthenticated) {
+                                "Signed In • All ${accessState.totalToolCount} Tools Unlocked Free"
+                            } else {
+                                "Guest Mode • ${accessState.unlockedCount}/${accessState.totalToolCount} Tools Unlocked"
                             }
                             Surface(
                                 shape = RoundedCornerShape(6.dp),
-                                color = if (authState.isSignedIn) StatusEmerald.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant
+                                color = if (accessState.isAuthenticated) StatusEmerald.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant
                             ) {
                                 Text(
                                     text = badgeLabel,
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (authState.isSignedIn) StatusEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    color = if (accessState.isAuthenticated) StatusEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                                 )
                             }
@@ -500,7 +488,7 @@ fun ProfileScreen(
                         ) {
                             Icon(Icons.Filled.AccountCircle, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
-                            Text("Sign In or Create Account", fontWeight = FontWeight.SemiBold)
+                            Text("Sign In Free to Unlock All 20 Tools", fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
@@ -585,12 +573,20 @@ fun ProfileScreen(
                         onClick = onOpenSettings,
                         testTag = "profile_workspace_row"
                     )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    ProfileActionRow(
+                        icon = Icons.Filled.Settings,
+                        title = "Configuration & Credentials",
+                        subtitle = "Firebase, signing SHA-1/256, Cloud OAuth & AdMob live diagnostics",
+                        onClick = onOpenConfiguration,
+                        testTag = "profile_configuration_row"
+                    )
                     if (connectedCloudCount > 0) {
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         ProfileActionRow(
                             icon = Icons.Filled.LinkOff,
                             title = "Revoke Connected Cloud Accounts ($connectedCloudCount)",
-                            subtitle = "Disconnect Google Drive, OneDrive, Dropbox & Gmail OAuth tokens",
+                            subtitle = "Disconnect Google Drive, Dropbox & Gmail OAuth tokens",
                             tint = StatusCrimson,
                             onClick = onRevokeAllCloudAccounts,
                             testTag = "profile_revoke_cloud_row"

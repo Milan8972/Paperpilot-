@@ -73,7 +73,8 @@ fun CloudAndSettingsScreen(
     onSetScanQuality: (String) -> Unit = {},
     onSetOcrLanguage: (String) -> Unit = {},
     onSetCompressionQuality: (String) -> Unit = {},
-    onClearTempCache: () -> Unit
+    onClearTempCache: () -> Unit,
+    onOpenConfiguration: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val workspaceBytes = remember(localDocuments) {
@@ -274,13 +275,22 @@ fun CloudAndSettingsScreen(
             SettingsCard("Cloud Storage Connectors") {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Icon(Icons.Filled.CloudQueue, contentDescription = null, tint = PaperIndigo, modifier = Modifier.size(18.dp))
-                    Text("Google Drive, OneDrive & Dropbox", style = MaterialTheme.typography.labelLarge)
+                    Text("Google Drive, Dropbox & Gmail", style = MaterialTheme.typography.labelLarge)
                 }
                 Text(
-                    "Open files directly from Google Drive, OneDrive, Dropbox, or Gmail via Android's built-in Storage Access Framework (Files → Browse More Files). Direct background cloud API sync requires OAuth credentials configured for each provider.",
+                    "Open files directly from Google Drive, Dropbox, or Gmail via Android's built-in Storage Access Framework (Files → Browse More Files). Direct background cloud API sync requires OAuth credentials configured for each provider.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                OutlinedButton(
+                    onClick = onOpenConfiguration,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth().testTag("settings_open_config_dashboard_button")
+                ) {
+                    Icon(Icons.Filled.VerifiedUser, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Configuration & Credentials Status")
+                }
             }
         }
 

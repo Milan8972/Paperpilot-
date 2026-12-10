@@ -19,6 +19,9 @@ import android.util.Log
 import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.paperpilot.access.AuthSessionVerifier
+import com.example.paperpilot.access.ToolAccessManager
+import com.example.paperpilot.access.ToolAccessState
 import com.example.paperpilot.auth.AuthUiState
 import com.example.paperpilot.auth.PaperPilotAuthManager
 import com.example.paperpilot.cloud.CloudFileItem
@@ -31,6 +34,7 @@ import com.example.paperpilot.data.firebase.PaperPilotAiService
 import com.example.paperpilot.data.firebase.SupportCategory
 import com.example.paperpilot.data.firebase.SupportRepository
 import com.example.paperpilot.data.firebase.SupportTicketRecord
+import com.example.paperpilot.data.firebase.UserCloudRepository
 import com.example.paperpilot.data.local.BookmarkEntity
 import com.example.paperpilot.data.local.CrashReportMode
 import com.example.paperpilot.data.local.LocalDocumentEntity
@@ -39,6 +43,7 @@ import com.example.paperpilot.data.local.PreferencesRepository
 import com.example.paperpilot.data.local.ProcessingJobEntity
 import com.example.paperpilot.data.local.StarredFileLocation
 import com.example.paperpilot.data.local.UserPreferences
+import com.example.paperpilot.domain.model.PdfToolId
 import com.example.paperpilot.ui.screens.PdfSpaceCollection
 import org.json.JSONArray
 import org.json.JSONObject
@@ -131,20 +136,32 @@ data class WorkspaceUiState(
     val statusBanner: String? = null
 )
 
-class PaperPilotViewModel(application: Application) : AndroidViewModel(application) {
+class PaperPilotViewModel internal constructor(
+    application: Application,
+    customAccessVerifier: AuthSessionVerifier?
+) : AndroidViewModel(application) {
+    constructor(application: Application) : this(application, null)
+
     private val appContext = application.applicationContext
     private val db = PaperPilotDatabase.getInstance(appContext)
     private val docDao = db.documentDao()
     private val bookmarkDao = db.bookmarkDao()
     private val historyDao = db.historyDao()
     private val prefsRepo = PreferencesRepository(appContext)
-    private val aiService = PaperPilotAiService()
+    private val aiService = PaperPilotAiService(appContext)
     private val authManager = PaperPilotAuthManager(appContext)
+    private val userCloudRepo = UserCloudRepository(appContext)
+    val toolAccessManager = if (customAccessVerifier != null) {
+        ToolAccessManager(customAccessVerifier)
+    } else {
+        ToolAccessManager(appContext)
+    }
     private val cloudRepo = CloudProvidersRepository(appContext)
     private val supportRepo = SupportRepository(appContext)
     private val spacesPrefs = appContext.getSharedPreferences("paperpilot_pdf_spaces", Context.MODE_PRIVATE)
 
     val authState: StateFlow<AuthUiState> = authManager.state
+    val accessState: StateFlow<ToolAccessState> = toolAccessManager.accessState
 
     val documents: StateFlow<List<LocalDocumentEntity>> = docDao.observeAllDocuments()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
@@ -219,10 +236,29 @@ class PaperPilotViewModel(application: Application) : AndroidViewModel(applicati
         runCatching { refreshCloudStatuses() }
         runCatching { loadPdfSpaces() }
         viewModelScope.launch {
-            authState.collect {
+            authState.collect { auth ->
+                toolAccessManager.refreshAccessState()
                 runCatching { refreshCloudStatuses() }
+                if (auth.isSignedIn && auth.user != null) {
+                    launch(Dispatchers.IO) {
+                        runCatching { userCloudRepo.syncUserProfileOnLogin(auth.user) }
+                        runCatching { userCloudRepo.syncUserSettings(preferences.value) }
+                    }
+                }
             }
         }
+    }
+
+    /**
+     * Execution-level access guard enforcing the 2-level model even if navigation or UI is bypassed.
+     * Guest Mode: 5 core tools unlocked. Authenticated Mode (live Firebase session): all 20 tools free.
+     */
+    private fun guardToolExecution(toolId: PdfToolId): Boolean {
+        if (toolAccessManager.isToolUnlocked(toolId)) return true
+        _workspace.update {
+            it.copy(statusBanner = "Sign in free to unlock ${toolId.title} and all 20 PDF tools.")
+        }
+        return false
     }
 
     private fun initializeTts() {
@@ -278,30 +314,47 @@ class PaperPilotViewModel(application: Application) : AndroidViewModel(applicati
         val existing = docDao.getByPath(file.absolutePath)
         val encrypted = PdfReaderRenderer.isPasswordProtected(appContext, file)
         val pages = if (encrypted) 0 else PdfReaderRenderer.getPageCount(appContext, file)
-        docDao.upsertDocument(
-            LocalDocumentEntity(
-                filePath = file.absolutePath,
-                displayName = file.name,
-                fileSizeBytes = file.length(),
-                pageCount = if (encrypted) (existing?.pageCount ?: 1) else pages.coerceAtLeast(1),
-                starred = existing?.starred ?: false,
-                encrypted = encrypted,
-                ocrProcessed = ocrProcessed || (existing?.ocrProcessed ?: false),
-                lastPageIndex = existing?.lastPageIndex ?: 0,
-                lastOpenedAt = existing?.lastOpenedAt ?: System.currentTimeMillis()
-            )
+        val entity = LocalDocumentEntity(
+            filePath = file.absolutePath,
+            displayName = file.name,
+            fileSizeBytes = file.length(),
+            pageCount = if (encrypted) (existing?.pageCount ?: 1) else pages.coerceAtLeast(1),
+            starred = existing?.starred ?: false,
+            encrypted = encrypted,
+            ocrProcessed = ocrProcessed || (existing?.ocrProcessed ?: false),
+            lastPageIndex = existing?.lastPageIndex ?: 0,
+            lastOpenedAt = existing?.lastOpenedAt ?: System.currentTimeMillis()
         )
+        docDao.upsertDocument(entity)
+        if (authState.value.isSignedIn) {
+            viewModelScope.launch(Dispatchers.IO) {
+                runCatching { userCloudRepo.syncDocumentMetadata(entity) }
+            }
+        }
     }
 
     // --- PREFERENCES ---
 
+    private fun syncCurrentSettingsIfSignedIn() {
+        if (!authState.value.isSignedIn) return
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { userCloudRepo.syncUserSettings(preferences.value) }
+        }
+    }
+
     fun setThemeMode(mode: ThemeMode) {
-        viewModelScope.launch { prefsRepo.setThemeMode(mode) }
+        viewModelScope.launch {
+            prefsRepo.setThemeMode(mode)
+            syncCurrentSettingsIfSignedIn()
+        }
     }
 
     fun setReaderMode(mode: ReaderViewMode) {
         _workspace.update { it.copy(viewMode = mode) }
-        viewModelScope.launch { prefsRepo.setDefaultReaderMode(mode) }
+        viewModelScope.launch {
+            prefsRepo.setDefaultReaderMode(mode)
+            syncCurrentSettingsIfSignedIn()
+        }
         renderActivePage()
     }
 
@@ -313,7 +366,10 @@ class PaperPilotViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun setAppLanguage(language: String) {
-        viewModelScope.launch { prefsRepo.setAppLanguage(language) }
+        viewModelScope.launch {
+            prefsRepo.setAppLanguage(language)
+            syncCurrentSettingsIfSignedIn()
+        }
     }
 
     fun setDefaultSaveLocation(location: String) {
@@ -321,15 +377,24 @@ class PaperPilotViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun setScanQuality(quality: String) {
-        viewModelScope.launch { prefsRepo.setScanQuality(quality) }
+        viewModelScope.launch {
+            prefsRepo.setScanQuality(quality)
+            syncCurrentSettingsIfSignedIn()
+        }
     }
 
     fun setOcrLanguage(language: String) {
-        viewModelScope.launch { prefsRepo.setOcrLanguage(language) }
+        viewModelScope.launch {
+            prefsRepo.setOcrLanguage(language)
+            syncCurrentSettingsIfSignedIn()
+        }
     }
 
     fun setCompressionQuality(quality: String) {
-        viewModelScope.launch { prefsRepo.setCompressionQuality(quality) }
+        viewModelScope.launch {
+            prefsRepo.setCompressionQuality(quality)
+            syncCurrentSettingsIfSignedIn()
+        }
     }
 
     fun setSavedSignatureDefaults(signature: String, initials: String) {
@@ -679,7 +744,10 @@ class PaperPilotViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun attemptSilentGoogleSignIn(activity: Activity) {
-        viewModelScope.launch { runCatching { authManager.attemptSilentGoogleSignIn(activity) } }
+        viewModelScope.launch {
+            runCatching { authManager.attemptSilentGoogleSignIn(activity) }
+            toolAccessManager.refreshAccessState()
+        }
     }
 
     fun signInWithGoogle(activity: Activity, onSuccess: () -> Unit = {}) {
@@ -687,44 +755,16 @@ class PaperPilotViewModel(application: Application) : AndroidViewModel(applicati
             authManager.signInWithGoogle(activity)
                 .onSuccess {
                     prefsRepo.setGuestMode(false)
-                    _workspace.update { it.copy(statusBanner = "Signed in with Google successfully.") }
+                    toolAccessManager.refreshAccessState()
+                    _workspace.update {
+                        it.copy(statusBanner = "Signed in with Google. All 20 PDF tools unlocked free!")
+                    }
                     onSuccess()
                 }
                 .onFailure { err ->
+                    toolAccessManager.refreshAccessState()
                     _workspace.update {
                         it.copy(statusBanner = err.localizedMessage ?: "Google Sign-In failed. Please try again.")
-                    }
-                }
-        }
-    }
-
-    fun createLocalProfile(fullName: String, email: String, onSuccess: () -> Unit = {}) {
-        viewModelScope.launch {
-            authManager.createLocalProfile(fullName, email)
-                .onSuccess {
-                    prefsRepo.setGuestMode(false)
-                    _workspace.update { it.copy(statusBanner = "Profile created for ${fullName.trim()}.") }
-                    onSuccess()
-                }
-                .onFailure { err ->
-                    _workspace.update {
-                        it.copy(statusBanner = err.localizedMessage ?: "Could not create profile.")
-                    }
-                }
-        }
-    }
-
-    fun signInLocalProfile(email: String, onSuccess: () -> Unit = {}) {
-        viewModelScope.launch {
-            authManager.signInLocalProfile(email)
-                .onSuccess { user ->
-                    prefsRepo.setGuestMode(false)
-                    _workspace.update { it.copy(statusBanner = "Welcome back, ${user.displayName}.") }
-                    onSuccess()
-                }
-                .onFailure { err ->
-                    _workspace.update {
-                        it.copy(statusBanner = err.localizedMessage ?: "Could not sign in.")
                     }
                 }
         }
@@ -734,24 +774,49 @@ class PaperPilotViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch {
             prefsRepo.setGuestMode(true)
             authManager.setGuestModeActive(true)
+            toolAccessManager.refreshAccessState()
         }
     }
 
     fun updateDisplayName(newName: String) {
-        viewModelScope.launch { authManager.updateDisplayName(newName) }
+        viewModelScope.launch {
+            authManager.updateDisplayName(newName).onSuccess {
+                userCloudRepo.updateDisplayName(newName)
+            }
+        }
     }
 
     fun signOut(context: Context) {
         viewModelScope.launch {
             authManager.signOut(context)
+            toolAccessManager.refreshAccessState()
             prefsRepo.setGuestMode(true)
+            _aiState.value = AiUiState.Idle
+            _cloudItems.value = emptyList()
+            _cloudError.value = null
+            _workspace.update {
+                it.copy(
+                    aiConsentApprovedPaths = emptySet(),
+                    statusBanner = "Signed out. Guest Mode active (5 free tools); your local PDFs remain intact."
+                )
+            }
         }
     }
 
     fun deleteAccount(context: Context) {
         viewModelScope.launch {
             authManager.deleteAccount(context).onSuccess {
+                toolAccessManager.refreshAccessState()
                 prefsRepo.setGuestMode(true)
+                _aiState.value = AiUiState.Idle
+                _cloudItems.value = emptyList()
+                _cloudError.value = null
+                _workspace.update {
+                    it.copy(
+                        aiConsentApprovedPaths = emptySet(),
+                        statusBanner = "Account deleted. Guest Mode active; local PDFs were preserved."
+                    )
+                }
             }
         }
     }
@@ -772,6 +837,7 @@ class PaperPilotViewModel(application: Application) : AndroidViewModel(applicati
         prompt: String,
         onDraftReady: (heading: String, subheading: String, body: String) -> Unit
     ) {
+        if (!guardToolExecution(PdfToolId.AI_ASSISTANT)) return
         if (!preferences.value.generativeAiEnabled) {
             _workspace.update {
                 it.copy(statusBanner = "Generative AI is disabled in Preferences. Opening editable offline template.")
@@ -993,6 +1059,11 @@ class PaperPilotViewModel(application: Application) : AndroidViewModel(applicati
             File(doc.filePath).delete()
             docDao.deleteByPath(doc.filePath)
             bookmarkDao.deleteByFilePath(doc.filePath)
+            if (authState.value.isSignedIn) {
+                launch(Dispatchers.IO) {
+                    runCatching { userCloudRepo.deleteDocumentMetadata(doc.filePath) }
+                }
+            }
             _workspace.update { state ->
                 val tabs = state.openTabPaths.filterNot { it == doc.filePath }
                 val active = if (state.activeDocPath == doc.filePath) tabs.firstOrNull() else state.activeDocPath
@@ -1298,10 +1369,11 @@ class PaperPilotViewModel(application: Application) : AndroidViewModel(applicati
                     openDocument(outcome.outputFile.absolutePath, pushUndoPrevious = pushUndo)
                 }
             }
+            val sourceDocName = _workspace.value.activeDocPath?.let { File(it).name } ?: "Workspace"
             historyDao.insertJob(
                 ProcessingJobEntity(
                     operationName = outcome.operationName,
-                    sourceName = _workspace.value.activeDocPath?.let { File(it).name } ?: "Workspace",
+                    sourceName = sourceDocName,
                     outputPath = outcome.outputFile?.absolutePath,
                     inputBytes = outcome.inputBytes,
                     outputBytes = outcome.outputBytes,
@@ -1309,6 +1381,17 @@ class PaperPilotViewModel(application: Application) : AndroidViewModel(applicati
                     summary = outcome.message
                 )
             )
+            if (authState.value.isSignedIn) {
+                launch(Dispatchers.IO) {
+                    runCatching {
+                        userCloudRepo.logToolActivity(
+                            toolId = outcome.operationName,
+                            documentName = outcome.outputFile?.name ?: sourceDocName,
+                            succeeded = outcome.success
+                        )
+                    }
+                }
+            }
             _workspace.update { it.copy(isProcessing = false, processingProgress = 0f, lastOutcome = outcome) }
         }
     }
@@ -1324,6 +1407,7 @@ class PaperPilotViewModel(application: Application) : AndroidViewModel(applicati
         yFrac: Float,
         hyperlinkUrl: String
     ) {
+        if (!guardToolExecution(PdfToolId.PDF_EDITOR)) return
         val path = _workspace.value.activeDocPath ?: return
         val pageIdx = _workspace.value.currentPageIndex
         launchPdfWork("Writing text into PDF stream...", pushUndo = true) {
@@ -1345,6 +1429,7 @@ class PaperPilotViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun findAndReplaceText(find: String, replace: String) {
+        if (!guardToolExecution(PdfToolId.PDF_EDITOR)) return
         val path = _workspace.value.activeDocPath ?: return
         launchPdfWork("Updating PDF content streams...", pushUndo = true) {
             PdfEditorAndAnnotator.findAndReplaceStreamText(appContext, File(path), find, replace)
@@ -1352,6 +1437,7 @@ class PaperPilotViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun insertImageIntoActivePage(uri: Uri, xFrac: Float, yFrac: Float, widthFrac: Float, rotationDeg: Float) {
+        if (!guardToolExecution(PdfToolId.PDF_EDITOR)) return
         val path = _workspace.value.activeDocPath ?: return
         val pageIdx = _workspace.value.currentPageIndex
         launchPdfWork("Embedding image into PDF...", pushUndo = true) {
@@ -1373,6 +1459,7 @@ class PaperPilotViewModel(application: Application) : AndroidViewModel(applicati
         yFrac: Float,
         freehandPoints: List<Pair<Float, Float>> = emptyList()
     ) {
+        if (!guardToolExecution(PdfToolId.ANNOTATE_PDF)) return
         val path = _workspace.value.activeDocPath ?: return
         val pageIdx = _workspace.value.currentPageIndex
         launchPdfWork("Saving ${tool.label} annotation...", pushUndo = true) {
@@ -1401,6 +1488,7 @@ class PaperPilotViewModel(application: Application) : AndroidViewModel(applicati
         border: Boolean,
         tintBg: Boolean
     ) {
+        if (!guardToolExecution(PdfToolId.WATERMARK_DESIGN)) return
         val path = _workspace.value.activeDocPath ?: return
         launchPdfWork("Applying page design...", pushUndo = true) {
             PdfEditorAndAnnotator.applyPageDesign(
@@ -1429,6 +1517,7 @@ class PaperPilotViewModel(application: Application) : AndroidViewModel(applicati
         defaultValue: String = "",
         dropdownOptions: List<String> = listOf("Option A", "Option B", "Option C")
     ) {
+        if (!guardToolExecution(PdfToolId.CREATE_FORM)) return
         val path = _workspace.value.activeDocPath ?: return
         val pageIdx = _workspace.value.currentPageIndex
         launchPdfWork("Adding ${type.label}...", pushUndo = true) {
@@ -1448,6 +1537,7 @@ class PaperPilotViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun fillFormFieldsActiveDocument(values: Map<String, String>) {
+        if (!guardToolExecution(PdfToolId.CREATE_FORM)) return
         val path = _workspace.value.activeDocPath ?: return
         launchPdfWork("Saving form values...", pushUndo = true) {
             PdfSecurityAndFormsEngine.fillFormFields(
@@ -1459,6 +1549,7 @@ class PaperPilotViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun runPermanentRedaction(sourcePath: String, termsCsv: String, scrubMetadata: Boolean) {
+        if (!guardToolExecution(PdfToolId.REDACT_PDF)) return
         val terms = termsCsv.split(",", "\n").map { it.trim() }.filter { it.isNotEmpty() }
         viewModelScope.launch {
             _workspace.update { it.copy(isProcessing = true, processingProgress = 0.25f, processingLabel = "Stripping content streams & verifying redaction...") }
@@ -1537,6 +1628,7 @@ class PaperPilotViewModel(application: Application) : AndroidViewModel(applicati
         cropPct: Float,
         insertBlankAfter: Int?
     ) {
+        if (!guardToolExecution(PdfToolId.ORGANIZE_PAGES)) return
         launchPdfWork("Saving organized pages...", pushUndo = true) { progress ->
             PdfPageManager.organizePages(appContext, File(path), order, rotations, cropPct, insertBlankAfter, progress)
         }
@@ -1549,6 +1641,7 @@ class PaperPilotViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun repairAndValidateDocument(path: String) {
+        if (!guardToolExecution(PdfToolId.COMPRESS_PDF)) return
         viewModelScope.launch {
             _workspace.update { it.copy(isProcessing = true, processingProgress = 0.4f, processingLabel = "Validating PDF integrity...") }
             val res = PdfCompressRepairCompareEngine.validateAndRepairPdf(appContext, File(path), attemptRepair = true)
@@ -1565,18 +1658,21 @@ class PaperPilotViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun protectDocument(path: String, userPass: String, ownerPass: String, allowPrint: Boolean, allowCopy: Boolean, allowModify: Boolean, scrubMeta: Boolean) {
+        if (!guardToolExecution(PdfToolId.PROTECT_PDF)) return
         launchPdfWork("Encrypting PDF (AES-128)...", openResultInWorkspace = false) {
             PdfSecurityAndFormsEngine.protectPdf(appContext, File(path), userPass, ownerPass, allowPrint, allowCopy, allowModify, scrubMeta)
         }
     }
 
     fun unlockDocument(path: String, password: String) {
+        if (!guardToolExecution(PdfToolId.PROTECT_PDF)) return
         launchPdfWork("Unlocking encrypted PDF...") {
             PdfSecurityAndFormsEngine.unlockPdf(appContext, File(path), password)
         }
     }
 
     fun scrubMetadata(path: String) {
+        if (!guardToolExecution(PdfToolId.PROTECT_PDF)) return
         launchPdfWork("Removing sensitive metadata...") {
             PdfSecurityAndFormsEngine.scrubMetadataOnly(appContext, File(path))
         }
@@ -1622,6 +1718,7 @@ class PaperPilotViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun saveScannedBitmapsAsPdf(scans: List<Bitmap>, mode: ScanMode, filter: ScanColorFilter, cropFraction: Float, title: String) {
+        if (!guardToolExecution(PdfToolId.SCAN_TO_PDF)) return
         launchPdfWork("Assembling ${mode.label} scan PDF...") {
             try {
                 OcrAndScanEngine.buildScannedPdf(appContext, scans, mode, filter, cropFraction, title)
@@ -1632,6 +1729,7 @@ class PaperPilotViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun runOcr(path: String, languageLabel: String, createSearchable: Boolean, extractTextFile: Boolean = false) {
+        if (!guardToolExecution(PdfToolId.OCR_PDF)) return
         viewModelScope.launch {
             _workspace.update { it.copy(isProcessing = true, processingProgress = 0.1f, processingLabel = "Running on-device ML Kit OCR...") }
             val result = OcrAndScanEngine.runOcrOnPdf(appContext, File(path), languageLabel, createSearchable, extractTextFile) { p, m ->
@@ -1660,6 +1758,7 @@ class PaperPilotViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun compareTwoDocuments(leftPath: String, rightPath: String) {
+        if (!guardToolExecution(PdfToolId.COMPARE_PDF)) return
         viewModelScope.launch {
             _workspace.update { it.copy(isProcessing = true, processingProgress = 0.3f, processingLabel = "Comparing text & visual diffs...") }
             val result = PdfCompressRepairCompareEngine.comparePdfs(appContext, File(leftPath), File(rightPath), generateReportPdf = true)
@@ -1676,6 +1775,7 @@ class PaperPilotViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun runBatch(paths: List<String>, operation: BatchOperation, watermarkText: String) {
+        if (!guardToolExecution(PdfToolId.BATCH_PROCESS)) return
         viewModelScope.launch {
             _workspace.update { it.copy(isProcessing = true, processingProgress = 0.05f, processingLabel = "Starting batch...") }
             val reports = TemplateAndBatchEngine.runBatchOperation(
@@ -1692,6 +1792,7 @@ class PaperPilotViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun createFromTemplate(template: PdfTemplateSpec, heading: String, body: String, fileName: String) {
+        if (!guardToolExecution(PdfToolId.PDF_TEMPLATES)) return
         launchPdfWork("Building PDF from template...") {
             TemplateAndBatchEngine.generateFromTemplate(appContext, template, heading, body, fileName)
         }
@@ -1737,6 +1838,7 @@ class PaperPilotViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun runOfflineDocumentAnalysis(docPath: String, question: String = "") {
+        if (!guardToolExecution(PdfToolId.AI_ASSISTANT)) return
         viewModelScope.launch {
             _workspace.update { it.copy(isProcessing = true, processingProgress = 0.4f, processingLabel = "Analyzing PDF locally (offline)...") }
             val result = LocalDocumentAnalyzer.analyzeOffline(appContext, File(docPath), question)
@@ -1757,6 +1859,7 @@ class PaperPilotViewModel(application: Application) : AndroidViewModel(applicati
         question: String = "",
         targetLanguage: String = "Spanish"
     ) {
+        if (!guardToolExecution(PdfToolId.AI_ASSISTANT)) return
         if (!preferences.value.generativeAiEnabled) {
             _aiState.value = AiUiState.Error("Generative AI features are turned off in Preferences. Use Offline Analyzer or re-enable in Preferences.")
             return
@@ -1803,6 +1906,7 @@ class PaperPilotViewModel(application: Application) : AndroidViewModel(applicati
     override fun onCleared() {
         super.onCleared()
         runCatching { authManager.cleanup() }
+        runCatching { toolAccessManager.cleanup() }
         runCatching { tts?.stop() }
         runCatching { tts?.shutdown() }
         runCatching { PdfEngineCore.clearTempFiles(appContext) }

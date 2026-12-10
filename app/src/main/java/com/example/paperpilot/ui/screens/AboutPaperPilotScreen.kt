@@ -98,7 +98,7 @@ object PaperPilotLegalCatalog {
             "3. Free Access & Advertising\n" +
             "All Mr PaperPilot PDF tools are provided 100% free with zero paid subscriptions. The app is supported by Google AdMob advertising with privacy consent controls.\n\n" +
             "4. Optional Cloud & Generative AI Services\n" +
-            "Cloud connectors (Google Drive, OneDrive, Dropbox, Gmail) operate strictly via user-authorized OAuth 2.0 scopes. Generative AI features require explicit opt-in and can be disabled anytime in Preferences."
+            "Cloud connectors (Google Drive, Dropbox, Gmail) operate strictly via user-authorized OAuth 2.0 scopes. Generative AI features require explicit opt-in and can be disabled anytime in Preferences."
 
     const val PRIVACY_POLICY_TEXT =
         "Mr PaperPilot Privacy Policy (Effective 2026)\n\n" +

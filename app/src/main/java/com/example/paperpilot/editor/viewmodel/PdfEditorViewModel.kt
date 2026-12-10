@@ -721,6 +721,69 @@ class PdfEditorViewModel(application: Application) : AndroidViewModel(applicatio
         _uiState.update { it.copy(inlineStatusMessage = "Image replaced cleanly.") }
     }
 
+    /**
+     * Stamps a transparent/uploaded signature or initials image onto the current PDF page
+     * while preserving exact aspect ratio and full PNG resolution.
+     */
+    fun insertSignatureImage(
+        imageFile: File,
+        isInitials: Boolean = false,
+        normX: Float = 0.28f,
+        normY: Float = 0.68f
+    ): EditableImageObject {
+        recordUndoCheckpoint()
+        val s = _uiState.value
+        val page = s.currentPageIndex
+        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(imageFile.absolutePath, opts)
+        val aspect = if (opts.outWidth > 0 && opts.outHeight > 0) {
+            (opts.outWidth.toFloat() / opts.outHeight.toFloat()).coerceIn(0.2f, 8f)
+        } else 2.6f
+        val pageAspect = (s.pageWidthPt / s.pageHeightPt.coerceAtLeast(1f)).coerceAtLeast(0.4f)
+        val targetW = if (isInitials) 0.16f else 0.30f
+        var normW = targetW
+        var normH = (normW * pageAspect / aspect).coerceIn(0.028f, 0.38f)
+        // Recompute width if height was clamped so true aspect ratio is preserved
+        if (normH == 0.38f) {
+            normW = (normH * aspect / pageAspect).coerceIn(0.06f, 0.65f)
+        }
+        val clampedX = normX.coerceIn(0.03f, (0.97f - normW).coerceAtLeast(0.03f))
+        val clampedY = normY.coerceIn(0.03f, (0.97f - normH).coerceAtLeast(0.03f))
+
+        val imgObj = EditableImageObject(
+            pageIndex = page,
+            xObjectName = null,
+            origin = ImageOrigin.SIGNATURE,
+            x = clampedX,
+            y = clampedY,
+            width = normW,
+            height = normH,
+            aspectRatio = aspect,
+            lockAspectRatio = true,
+            rotationDeg = 0f,
+            replacementImagePath = imageFile.absolutePath,
+            isModified = true
+        )
+        _uiState.update { state ->
+            val updated = state.imagesByPage[page].orEmpty() + imgObj
+            val map = state.imagesByPage.toMutableMap().apply { put(page, updated) }
+            state.copy(
+                imagesByPage = map,
+                selectedImageId = imgObj.id,
+                selectedTextId = null,
+                selectedAnnotationId = null,
+                toolMode = if (state.editAllActive) EditorToolMode.EDIT_ALL else EditorToolMode.SELECT,
+                hasUnsavedChanges = true,
+                inlineStatusMessage = if (isInitials) {
+                    "Initials stamped on page ${page + 1}. Drag to move, use corners to resize, or rotate."
+                } else {
+                    "Signature stamped on page ${page + 1}. Drag to move, use corners to resize, or rotate."
+                }
+            )
+        }
+        return imgObj
+    }
+
     fun moveImageObject(id: String, newX: Float, newY: Float, recordUndo: Boolean = false) {
         if (recordUndo) recordUndoCheckpoint()
         mutateImageObject(id) { img ->
@@ -730,27 +793,127 @@ class PdfEditorViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun moveImageObjectByDelta(id: String, deltaX: Float, deltaY: Float) {
+        mutateImageObject(id) { img ->
+            val cx = (img.x + deltaX).coerceIn(0.01f, (0.99f - img.width).coerceAtLeast(0.01f))
+            val cy = (img.y + deltaY).coerceIn(0.01f, (0.99f - img.height).coerceAtLeast(0.01f))
+            img.copy(x = cx, y = cy, isModified = true)
+        }
+    }
+
     fun resizeImageObject(id: String, requestedWidth: Float, requestedHeight: Float, recordUndo: Boolean = false) {
         if (recordUndo) recordUndoCheckpoint()
         val pageAspect = (_uiState.value.pageWidthPt / _uiState.value.pageHeightPt.coerceAtLeast(1f)).coerceAtLeast(0.4f)
         mutateImageObject(id) { img ->
-            val maxW = (0.99f - img.x).coerceAtLeast(0.06f)
-            val maxH = (0.99f - img.y).coerceAtLeast(0.05f)
-            val w = requestedWidth.coerceIn(0.06f, maxW)
+            val minW = 0.05f
+            val minH = if (img.origin == ImageOrigin.SIGNATURE) 0.025f else 0.04f
+            val maxW = (0.99f - img.x).coerceAtLeast(minW)
+            val maxH = (0.99f - img.y).coerceAtLeast(minH)
+            var w = requestedWidth.coerceIn(minW, maxW)
             val h = if (img.lockAspectRatio) {
-                val effAspect = if ((img.rotationDeg.toInt() % 180) != 0) (1f / img.aspectRatio.coerceAtLeast(0.15f)) else img.aspectRatio
-                (w * pageAspect / effAspect.coerceAtLeast(0.15f)).coerceIn(0.05f, maxH)
+                val rawH = (w * pageAspect / img.aspectRatio.coerceAtLeast(0.15f))
+                if (rawH > maxH) {
+                    w = (maxH * img.aspectRatio / pageAspect).coerceIn(minW, maxW)
+                    maxH
+                } else {
+                    rawH.coerceAtLeast(minH)
+                }
             } else {
-                requestedHeight.coerceIn(0.05f, maxH)
+                requestedHeight.coerceIn(minH, maxH)
             }
             img.copy(width = w, height = h, isModified = true)
         }
     }
 
-    fun rotateSelectedImage(deltaDeg: Float = 90f) {
+    /**
+     * Resizes an image or signature smoothly from any of its 4 corners while anchoring
+     * the opposite corner and preserving aspect ratio when [EditableImageObject.lockAspectRatio] is true.
+     */
+    fun resizeImageObjectFromCorner(
+        id: String,
+        corner: com.example.paperpilot.editor.model.ImageResizeCorner,
+        deltaX: Float,
+        deltaY: Float
+    ) {
+        val pageAspect = (_uiState.value.pageWidthPt / _uiState.value.pageHeightPt.coerceAtLeast(1f)).coerceAtLeast(0.4f)
+        mutateImageObject(id) { img ->
+            val minW = 0.05f
+            val minH = if (img.origin == ImageOrigin.SIGNATURE) 0.025f else 0.04f
+            val rightEdge = img.x + img.width
+            val bottomEdge = img.y + img.height
+
+            val rawW = when (corner) {
+                com.example.paperpilot.editor.model.ImageResizeCorner.TOP_START,
+                com.example.paperpilot.editor.model.ImageResizeCorner.BOTTOM_START -> img.width - deltaX
+                com.example.paperpilot.editor.model.ImageResizeCorner.TOP_END,
+                com.example.paperpilot.editor.model.ImageResizeCorner.BOTTOM_END -> img.width + deltaX
+            }
+            val rawH = when (corner) {
+                com.example.paperpilot.editor.model.ImageResizeCorner.TOP_START,
+                com.example.paperpilot.editor.model.ImageResizeCorner.TOP_END -> img.height - deltaY
+                com.example.paperpilot.editor.model.ImageResizeCorner.BOTTOM_START,
+                com.example.paperpilot.editor.model.ImageResizeCorner.BOTTOM_END -> img.height + deltaY
+            }
+
+            val maxAvailW = when (corner) {
+                com.example.paperpilot.editor.model.ImageResizeCorner.TOP_START,
+                com.example.paperpilot.editor.model.ImageResizeCorner.BOTTOM_START -> (rightEdge - 0.01f).coerceAtLeast(minW)
+                else -> (0.99f - img.x).coerceAtLeast(minW)
+            }
+            val maxAvailH = when (corner) {
+                com.example.paperpilot.editor.model.ImageResizeCorner.TOP_START,
+                com.example.paperpilot.editor.model.ImageResizeCorner.TOP_END -> (bottomEdge - 0.01f).coerceAtLeast(minH)
+                else -> (0.99f - img.y).coerceAtLeast(minH)
+            }
+
+            var newW = rawW.coerceIn(minW, maxAvailW)
+            var newH = if (img.lockAspectRatio) {
+                val aspect = img.aspectRatio.coerceAtLeast(0.15f)
+                // Choose dominant drag axis so both horizontal and vertical drags feel natural
+                val proposedHFromW = newW * pageAspect / aspect
+                val proposedWFromH = rawH.coerceIn(minH, maxAvailH) * aspect / pageAspect
+                val chosenW = if (kotlin.math.abs(deltaX) >= kotlin.math.abs(deltaY)) newW else proposedWFromH
+                var clampedW = chosenW.coerceIn(minW, maxAvailW)
+                var clampedH = clampedW * pageAspect / aspect
+                if (clampedH > maxAvailH) {
+                    clampedH = maxAvailH
+                    clampedW = (clampedH * aspect / pageAspect).coerceIn(minW, maxAvailW)
+                } else if (clampedH < minH) {
+                    clampedH = minH
+                    clampedW = (clampedH * aspect / pageAspect).coerceIn(minW, maxAvailW)
+                }
+                newW = clampedW
+                clampedH
+            } else {
+                rawH.coerceIn(minH, maxAvailH)
+            }
+
+            val newX = when (corner) {
+                com.example.paperpilot.editor.model.ImageResizeCorner.TOP_START,
+                com.example.paperpilot.editor.model.ImageResizeCorner.BOTTOM_START -> (rightEdge - newW).coerceIn(0.01f, 0.99f - minW)
+                else -> img.x
+            }
+            val newY = when (corner) {
+                com.example.paperpilot.editor.model.ImageResizeCorner.TOP_START,
+                com.example.paperpilot.editor.model.ImageResizeCorner.TOP_END -> (bottomEdge - newH).coerceIn(0.01f, 0.99f - minH)
+                else -> img.y
+            }
+
+            img.copy(x = newX, y = newY, width = newW, height = newH, isModified = true)
+        }
+    }
+
+    fun rotateSelectedImage(deltaDeg: Float = 90f, recordUndo: Boolean = true) {
         val target = _uiState.value.selectedImageObject ?: return
-        recordUndoCheckpoint()
+        if (recordUndo) recordUndoCheckpoint()
         mutateImageObject(target.id) { img ->
+            val nextRot = (img.rotationDeg + deltaDeg) % 360f
+            img.copy(rotationDeg = if (nextRot < 0f) nextRot + 360f else nextRot, isModified = true)
+        }
+    }
+
+    fun rotateImageByDelta(id: String, deltaDeg: Float) {
+        mutateImageObject(id) { img ->
             val nextRot = (img.rotationDeg + deltaDeg) % 360f
             img.copy(rotationDeg = if (nextRot < 0f) nextRot + 360f else nextRot, isModified = true)
         }

@@ -114,8 +114,14 @@ class SupportRepository(private val context: Context) {
                     }
                 }
                 .catch { err ->
-                    if (err is CancellationException) throw err
-                    Log.w(TAG, "observeSupportTickets error: ${err.localizedMessage}")
+                    val firestoreError = generateSequence(err) { it.cause }
+                        .filterIsInstance<com.google.firebase.firestore.FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && err is CancellationException) throw err
+                    val exceptionToLog = firestoreError ?: (err as? Exception)
+                    if (exceptionToLog != null) {
+                        handleFirestoreError(exceptionToLog, OperationType.LIST, COL_SUPPORT_TICKETS)
+                    }
                     emit(emptyList())
                 }
         }.getOrElse { flowOf(emptyList()) }
@@ -135,8 +141,14 @@ class SupportRepository(private val context: Context) {
                     }
                 }
                 .catch { err ->
-                    if (err is CancellationException) throw err
-                    Log.w(TAG, "observeFeatureRequests error: ${err.localizedMessage}")
+                    val firestoreError = generateSequence(err) { it.cause }
+                        .filterIsInstance<com.google.firebase.firestore.FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && err is CancellationException) throw err
+                    val exceptionToLog = firestoreError ?: (err as? Exception)
+                    if (exceptionToLog != null) {
+                        handleFirestoreError(exceptionToLog, OperationType.LIST, COL_FEATURE_REQUESTS)
+                    }
                     emit(emptyList())
                 }
         }.getOrElse { flowOf(emptyList()) }
@@ -157,9 +169,11 @@ class SupportRepository(private val context: Context) {
         if (cleanDesc.length < 5 || cleanDesc.length > 2000) {
             return Result.failure(IllegalArgumentException("Please describe your issue in 5 to 2000 characters."))
         }
+        var docPath = COL_SUPPORT_TICKETS
         return try {
             val uid = requireUserId()
             val ticketId = "tk_${UUID.randomUUID().toString().replace("-", "").take(12)}"
+            docPath = "$COL_SUPPORT_TICKETS/$ticketId"
             val diag = if (includeDiagnostics) buildDiagnosticSummary(context) else ""
             val payload = mapOf(
                 "ownerId" to uid,
@@ -179,7 +193,7 @@ class SupportRepository(private val context: Context) {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.e(TAG, "submitSupportTicket failed: ${e.localizedMessage}", e)
+            handleFirestoreError(e, OperationType.CREATE, docPath)
             Result.failure(e)
         }
     }
@@ -198,6 +212,7 @@ class SupportRepository(private val context: Context) {
         if (cleanDesc.length < 5 || cleanDesc.length > 2000) {
             return Result.failure(IllegalArgumentException("Description must be between 5 and 2000 characters."))
         }
+        var docPath = COL_FEATURE_REQUESTS
         return try {
             val uid = requireUserId()
             val fingerprint = computeFeatureFingerprint(uid, cleanTitle)
@@ -207,6 +222,7 @@ class SupportRepository(private val context: Context) {
                 )
             }
             val docId = "fr_${fingerprint.take(24)}"
+            docPath = "$COL_FEATURE_REQUESTS/$docId"
             val docRef = getFirestore().collection(COL_FEATURE_REQUESTS).document(docId)
             val existing = runCatching { docRef.get().await() }.getOrNull()
             if (existing != null && existing.exists()) {
@@ -232,7 +248,7 @@ class SupportRepository(private val context: Context) {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.e(TAG, "submitFeatureRequest failed: ${e.localizedMessage}", e)
+            handleFirestoreError(e, OperationType.CREATE, docPath)
             Result.failure(e)
         }
     }

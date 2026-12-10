@@ -122,7 +122,7 @@ object PdfEditorSaveEngine {
                         !it.isDeleted && (it.origin == TextBlockOrigin.USER_ADDED || it.isModified)
                     }
                     val imagesToRender = pageImages.filter {
-                        !it.isDeleted && (it.origin == ImageOrigin.USER_ADDED || it.isModified)
+                        !it.isDeleted && (it.origin != ImageOrigin.NATIVE_PDF || it.isModified)
                     }
 
                     if (modifiedOrDeletedNativeText.isEmpty() &&
@@ -171,32 +171,41 @@ object PdfEditorSaveEngine {
                         }
                     }
 
-                    // 3. Draw moved/resized/rotated/replaced/inserted images
+                    // 3. Draw moved/resized/rotated/replaced/inserted images & signatures with lossless quality
                     for (imgObj in imagesToRender) {
                         val bmp = loadImageForObject(page, imgObj) ?: continue
-                        val finalBmp = if (imgObj.rotationDeg % 360f != 0f) {
-                            val m = Matrix().apply { postRotate(imgObj.rotationDeg) }
-                            Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, true).also {
-                                bmp.recycle()
-                            }
-                        } else bmp
-
                         try {
-                            val pdImage = if (finalBmp.hasAlpha()) {
-                                LosslessFactory.createFromImage(doc, finalBmp)
+                            val isLosslessTarget = imgObj.origin == ImageOrigin.SIGNATURE ||
+                                bmp.hasAlpha() ||
+                                imgObj.replacementImagePath?.endsWith(".png", ignoreCase = true) == true
+                            val pdImage = if (isLosslessTarget) {
+                                LosslessFactory.createFromImage(doc, bmp)
                             } else {
-                                JPEGFactory.createFromImage(doc, finalBmp, 0.90f)
+                                JPEGFactory.createFromImage(doc, bmp, 0.94f)
                             }
-                            val drawW = (imgObj.width * box.width).coerceIn(18f, box.width)
-                            val drawH = (imgObj.height * box.height).coerceIn(18f, box.height)
+                            val drawW = (imgObj.width * box.width).coerceIn(12f, box.width)
+                            val drawH = (imgObj.height * box.height).coerceIn(8f, box.height)
                             val drawX = (box.lowerLeftX + imgObj.x * box.width).coerceIn(box.lowerLeftX, box.upperRightX - drawW)
                             val drawY = (box.lowerLeftY + box.height * (1f - imgObj.y) - drawH).coerceIn(box.lowerLeftY, box.upperRightY - drawH)
+
                             PDPageContentStream(doc, page, PDPageContentStream.AppendMode.APPEND, true, true).use { cs ->
-                                cs.drawImage(pdImage, drawX, drawY, drawW, drawH)
+                                cs.saveGraphicsState()
+                                val normalizedRot = imgObj.rotationDeg % 360f
+                                if (normalizedRot != 0f) {
+                                    val cx = drawX + drawW / 2f
+                                    val cy = drawY + drawH / 2f
+                                    val rad = -Math.toRadians(normalizedRot.toDouble())
+                                    cs.transform(com.tom_roush.pdfbox.util.Matrix.getTranslateInstance(cx, cy))
+                                    cs.transform(com.tom_roush.pdfbox.util.Matrix.getRotateInstance(rad, 0f, 0f))
+                                    cs.drawImage(pdImage, -drawW / 2f, -drawH / 2f, drawW, drawH)
+                                } else {
+                                    cs.drawImage(pdImage, drawX, drawY, drawW, drawH)
+                                }
+                                cs.restoreGraphicsState()
                             }
                             imageEditsApplied++
                         } finally {
-                            finalBmp.recycle()
+                            bmp.recycle()
                         }
                     }
                     imageEditsApplied += modifiedOrDeletedNativeImages.count { it.isDeleted }

@@ -5,6 +5,7 @@ import android.net.Uri
 import android.util.Base64
 import com.example.BuildConfig
 import com.example.R
+import com.example.paperpilot.config.CredentialValidators
 import com.example.paperpilot.engine.PdfEngineCore
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
@@ -60,7 +61,6 @@ class CloudAuthExpiredException(
 /**
  * Production HTTPS + OAuth 2.0 PKCE connector repository for:
  * - Google Drive API v3 (browse, search PDFs, download, upload, save copy, revoke)
- * - OneDrive / Microsoft Graph API v1.0 (browse, search, download, upload)
  * - Dropbox API v2 (list folders/files, download, upload, revoke)
  * - Gmail API v1 (least-privilege gmail.readonly PDF attachments: name, sender, date, snippet, download)
  * - PaperPilot Cloud Storage (Firestore synced workspace documents + local cloud cache)
@@ -99,28 +99,45 @@ class CloudProvidersRepository(
         }
         val configured = isOAuthClientConfigured(provider)
         val token = tokenStore.getToken(provider)
-        val expired = token?.isExpired() == true
+        val expiredWithoutRefresh = token != null && token.isExpired() && token.refreshToken.isBlank()
         return CloudProviderConnectionStatus(
             provider = provider,
             isOAuthConfigured = configured,
-            isConnected = token != null && !expired,
+            isConnected = token != null && !expiredWithoutRefresh,
             accountEmail = token?.accountEmail.orEmpty(),
-            isExpiredOrRevoked = expired,
+            isExpiredOrRevoked = expiredWithoutRefresh,
             statusDetail = when {
-                token != null && expired -> "Authorization expired — tap Reconnect to refresh access"
+                expiredWithoutRefresh -> "Authorization expired — tap Reconnect to refresh access"
                 token != null -> "Connected${if (token.accountEmail.isNotBlank()) " (${token.accountEmail})" else ""}"
                 configured -> "Tap to sign in securely via OAuth 2.0 (PKCE)"
-                else -> "OAuth Client ID not configured in this build — use System Picker or configure OAuth"
+                else -> "OAuth Client ID not configured in Secrets — use System Picker or add credentials"
             }
         )
     }
 
     fun isOAuthClientConfigured(provider: CloudProviderId): Boolean = when (provider) {
-        CloudProviderId.GOOGLE_DRIVE,
-        CloudProviderId.GMAIL_ATTACHMENTS -> BuildConfig.GOOGLE_DRIVE_CLIENT_ID.isNotBlank()
-        CloudProviderId.ONEDRIVE -> BuildConfig.ONEDRIVE_CLIENT_ID.isNotBlank()
-        CloudProviderId.DROPBOX -> BuildConfig.DROPBOX_APP_KEY.isNotBlank()
+        CloudProviderId.GOOGLE_DRIVE ->
+            CredentialValidators.validateGoogleOAuthClientId(BuildConfig.GOOGLE_DRIVE_CLIENT_ID).isUsable
+        CloudProviderId.GMAIL_ATTACHMENTS ->
+            CredentialValidators.validateGoogleOAuthClientId(
+                BuildConfig.GMAIL_CLIENT_ID.ifBlank { BuildConfig.GOOGLE_DRIVE_CLIENT_ID }
+            ).isUsable
+        CloudProviderId.DROPBOX ->
+            CredentialValidators.validateDropboxAppKey(BuildConfig.DROPBOX_APP_KEY).isUsable
         CloudProviderId.PAPERPILOT_CLOUD -> true
+    }
+
+    private fun tokenEndpointFor(provider: CloudProviderId): String = when (provider) {
+        CloudProviderId.GOOGLE_DRIVE, CloudProviderId.GMAIL_ATTACHMENTS -> "https://oauth2.googleapis.com/token"
+        CloudProviderId.DROPBOX -> "https://api.dropboxapi.com/oauth2/token"
+        CloudProviderId.PAPERPILOT_CLOUD -> ""
+    }
+
+    private fun clientIdFor(provider: CloudProviderId): String = when (provider) {
+        CloudProviderId.GOOGLE_DRIVE -> BuildConfig.GOOGLE_DRIVE_CLIENT_ID
+        CloudProviderId.GMAIL_ATTACHMENTS -> BuildConfig.GMAIL_CLIENT_ID.ifBlank { BuildConfig.GOOGLE_DRIVE_CLIENT_ID }
+        CloudProviderId.DROPBOX -> BuildConfig.DROPBOX_APP_KEY
+        CloudProviderId.PAPERPILOT_CLOUD -> ""
     }
 
     /**
@@ -130,14 +147,14 @@ class CloudProvidersRepository(
     fun buildOAuthAuthorizationUri(provider: CloudProviderId): Result<Uri> {
         if (!isOAuthClientConfigured(provider)) {
             val envName = when (provider) {
-                CloudProviderId.GOOGLE_DRIVE, CloudProviderId.GMAIL_ATTACHMENTS -> "GOOGLE_DRIVE_CLIENT_ID"
-                CloudProviderId.ONEDRIVE -> "ONEDRIVE_CLIENT_ID"
+                CloudProviderId.GOOGLE_DRIVE -> "GOOGLE_DRIVE_CLIENT_ID"
+                CloudProviderId.GMAIL_ATTACHMENTS -> "GOOGLE_DRIVE_CLIENT_ID (or GMAIL_CLIENT_ID)"
                 CloudProviderId.DROPBOX -> "DROPBOX_APP_KEY"
                 CloudProviderId.PAPERPILOT_CLOUD -> ""
             }
             return Result.failure(
                 IllegalStateException(
-                    "${provider.displayName} OAuth requires $envName configured in build settings. " +
+                    "${provider.displayName} OAuth requires a valid $envName in the AI Studio Secrets panel (or CI env). " +
                         "You can still open files from ${provider.displayName} right now via Android's System Picker."
                 )
             )
@@ -150,7 +167,7 @@ class CloudProvidersRepository(
 
         val authUri = when (provider) {
             CloudProviderId.GOOGLE_DRIVE -> Uri.parse("https://accounts.google.com/o/oauth2/v2/auth").buildUpon()
-                .appendQueryParameter("client_id", BuildConfig.GOOGLE_DRIVE_CLIENT_ID)
+                .appendQueryParameter("client_id", clientIdFor(provider))
                 .appendQueryParameter("redirect_uri", redirectUri)
                 .appendQueryParameter("response_type", "code")
                 .appendQueryParameter("scope", "https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/drive.readonly email")
@@ -162,7 +179,7 @@ class CloudProvidersRepository(
                 .build()
 
             CloudProviderId.GMAIL_ATTACHMENTS -> Uri.parse("https://accounts.google.com/o/oauth2/v2/auth").buildUpon()
-                .appendQueryParameter("client_id", BuildConfig.GOOGLE_DRIVE_CLIENT_ID)
+                .appendQueryParameter("client_id", clientIdFor(provider))
                 .appendQueryParameter("redirect_uri", redirectUri)
                 .appendQueryParameter("response_type", "code")
                 // Strictly read-only least-privilege scope for finding PDF attachments
@@ -171,16 +188,6 @@ class CloudProvidersRepository(
                 .appendQueryParameter("code_challenge_method", "S256")
                 .appendQueryParameter("access_type", "offline")
                 .appendQueryParameter("prompt", "consent")
-                .appendQueryParameter("state", state)
-                .build()
-
-            CloudProviderId.ONEDRIVE -> Uri.parse("https://login.microsoftonline.com/common/oauth2/v2.0/authorize").buildUpon()
-                .appendQueryParameter("client_id", BuildConfig.ONEDRIVE_CLIENT_ID)
-                .appendQueryParameter("redirect_uri", redirectUri)
-                .appendQueryParameter("response_type", "code")
-                .appendQueryParameter("scope", "Files.ReadWrite offline_access User.Read")
-                .appendQueryParameter("code_challenge", codeChallenge)
-                .appendQueryParameter("code_challenge_method", "S256")
                 .appendQueryParameter("state", state)
                 .build()
 
@@ -203,7 +210,8 @@ class CloudProvidersRepository(
 
     /**
      * Handles the OAuth 2.0 PKCE redirect URI returned to MainActivity, validates CSRF state,
-     * exchanges the authorization code over HTTPS, and stores encrypted tokens in Android Keystore.
+     * exchanges the authorization code over HTTPS, fetches connected account email,
+     * and stores encrypted tokens in Android Keystore.
      */
     suspend fun handleOAuthRedirect(redirectUri: Uri): Result<CloudProviderId> = withContext(Dispatchers.IO) {
         val pathSeg = redirectUri.lastPathSegment.orEmpty()
@@ -223,19 +231,13 @@ class CloudProvidersRepository(
             return@withContext Result.failure(IllegalStateException("OAuth state verification failed."))
         }
 
+        if (provider == CloudProviderId.PAPERPILOT_CLOUD) {
+            return@withContext Result.success(provider)
+        }
+
         val callbackUrl = "$redirectBase/${provider.oauthCallbackPath}"
-        val tokenEndpoint = when (provider) {
-            CloudProviderId.GOOGLE_DRIVE, CloudProviderId.GMAIL_ATTACHMENTS -> "https://oauth2.googleapis.com/token"
-            CloudProviderId.ONEDRIVE -> "https://login.microsoftonline.com/common/oauth2/v2.0/token"
-            CloudProviderId.DROPBOX -> "https://api.dropboxapi.com/oauth2/token"
-            CloudProviderId.PAPERPILOT_CLOUD -> return@withContext Result.success(provider)
-        }
-        val clientId = when (provider) {
-            CloudProviderId.GOOGLE_DRIVE, CloudProviderId.GMAIL_ATTACHMENTS -> BuildConfig.GOOGLE_DRIVE_CLIENT_ID
-            CloudProviderId.ONEDRIVE -> BuildConfig.ONEDRIVE_CLIENT_ID
-            CloudProviderId.DROPBOX -> BuildConfig.DROPBOX_APP_KEY
-            CloudProviderId.PAPERPILOT_CLOUD -> ""
-        }
+        val tokenEndpoint = tokenEndpointFor(provider)
+        val clientId = clientIdFor(provider)
 
         val form = FormBody.Builder()
             .add("grant_type", "authorization_code")
@@ -258,17 +260,110 @@ class CloudProvidersRepository(
                 val refreshToken = json.optString("refresh_token", "")
                 val expiresInSec = json.optLong("expires_in", 3600L)
                 val scope = json.optString("scope", "")
+                val accountEmail = runCatching { fetchAccountEmail(provider, accessToken) }.getOrDefault("")
                 tokenStore.saveToken(
                     CloudTokenBundle(
                         provider = provider,
                         accessToken = accessToken,
                         refreshToken = refreshToken,
                         expiresAtMillis = System.currentTimeMillis() + expiresInSec * 1000L,
+                        accountEmail = accountEmail,
                         scope = scope
                     )
                 )
                 provider
             }
+        }
+    }
+
+    /**
+     * Automatically refreshes an expired OAuth access token using the stored `refresh_token`
+     * (PKCE public client — zero embedded client secrets).
+     */
+    internal fun refreshAccessToken(provider: CloudProviderId, existing: CloudTokenBundle): CloudTokenBundle? {
+        if (existing.refreshToken.isBlank()) return null
+        val endpoint = tokenEndpointFor(provider)
+        val clientId = clientIdFor(provider)
+        if (endpoint.isBlank() || clientId.isBlank()) return null
+
+        val form = FormBody.Builder()
+            .add("grant_type", "refresh_token")
+            .add("refresh_token", existing.refreshToken)
+            .add("client_id", clientId)
+            .build()
+        return runCatching {
+            val req = Request.Builder().url(endpoint).post(form).build()
+            httpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use null
+                val raw = resp.body?.string().orEmpty()
+                val json = JSONObject(raw)
+                val newAccess = json.optString("access_token", "")
+                if (newAccess.isBlank()) return@use null
+                val newRefresh = json.optString("refresh_token", "").ifBlank { existing.refreshToken }
+                val expiresInSec = json.optLong("expires_in", 3600L)
+                val updated = existing.copy(
+                    accessToken = newAccess,
+                    refreshToken = newRefresh,
+                    expiresAtMillis = System.currentTimeMillis() + expiresInSec * 1000L,
+                    scope = json.optString("scope", "").ifBlank { existing.scope }
+                )
+                tokenStore.saveToken(updated)
+                updated
+            }
+        }.getOrNull()
+    }
+
+    private fun resolveValidToken(provider: CloudProviderId): CloudTokenBundle {
+        val token = tokenStore.getToken(provider)
+            ?: throw CloudAuthExpiredException(provider, "Not connected to ${provider.displayName}. Tap Connect to sign in.")
+        if (!token.isExpired()) return token
+        return refreshAccessToken(provider, token) ?: run {
+            tokenStore.clearToken(provider)
+            throw CloudAuthExpiredException(provider, "${provider.displayName} session expired. Please reconnect.")
+        }
+    }
+
+    private fun <T> withValidTokenAndRetry(
+        provider: CloudProviderId,
+        block: (accessToken: String) -> T
+    ): T {
+        val current = resolveValidToken(provider)
+        return try {
+            block(current.accessToken)
+        } catch (expired: CloudAuthExpiredException) {
+            val refreshed = refreshAccessToken(provider, current)
+            if (refreshed != null) {
+                block(refreshed.accessToken)
+            } else {
+                tokenStore.clearToken(provider)
+                throw expired
+            }
+        }
+    }
+
+    private fun fetchAccountEmail(provider: CloudProviderId, accessToken: String): String {
+        return when (provider) {
+            CloudProviderId.GOOGLE_DRIVE, CloudProviderId.GMAIL_ATTACHMENTS -> {
+                val req = Request.Builder()
+                    .url("https://www.googleapis.com/oauth2/v2/userinfo")
+                    .header("Authorization", "Bearer $accessToken")
+                    .get()
+                    .build()
+                httpClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) "" else JSONObject(resp.body?.string().orEmpty()).optString("email", "")
+                }
+            }
+            CloudProviderId.DROPBOX -> {
+                val req = Request.Builder()
+                    .url("https://api.dropboxapi.com/2/users/get_current_account")
+                    .header("Authorization", "Bearer $accessToken")
+                    .post("null".toRequestBody("application/json".toMediaType()))
+                    .build()
+                httpClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) "" else JSONObject(resp.body?.string().orEmpty()).optString("email", "")
+                }
+            }
+            CloudProviderId.PAPERPILOT_CLOUD -> ""
         }
     }
 
@@ -294,7 +389,7 @@ class CloudProvidersRepository(
                             .build()
                         httpClient.newCall(req).execute().close()
                     }
-                    CloudProviderId.ONEDRIVE, CloudProviderId.PAPERPILOT_CLOUD -> Unit
+                    CloudProviderId.PAPERPILOT_CLOUD -> Unit
                 }
             }
         }
@@ -302,7 +397,8 @@ class CloudProvidersRepository(
     }
 
     /**
-     * Lists cloud files or Gmail PDF attachments using official provider HTTPS REST APIs.
+     * Lists cloud files or Gmail PDF attachments using official provider HTTPS REST APIs
+     * with automatic OAuth refresh-token renewal.
      */
     suspend fun listFiles(
         provider: CloudProviderId,
@@ -312,29 +408,19 @@ class CloudProvidersRepository(
         if (provider == CloudProviderId.PAPERPILOT_CLOUD) {
             return@withContext listPaperPilotCloudFiles(query)
         }
-        val token = tokenStore.getToken(provider)
-            ?: return@withContext Result.failure(
-                CloudAuthExpiredException(provider, "Not connected to ${provider.displayName}. Tap Connect to sign in.")
-            )
-        if (token.isExpired()) {
-            return@withContext Result.failure(
-                CloudAuthExpiredException(provider, "${provider.displayName} session expired. Please reconnect.")
-            )
-        }
-
         try {
-            val items = when (provider) {
-                CloudProviderId.GOOGLE_DRIVE -> listGoogleDriveFiles(token.accessToken, query, folderPathOrId)
-                CloudProviderId.ONEDRIVE -> listOneDriveFiles(token.accessToken, query, folderPathOrId)
-                CloudProviderId.DROPBOX -> listDropboxFiles(token.accessToken, query, folderPathOrId)
-                CloudProviderId.GMAIL_ATTACHMENTS -> listGmailPdfAttachments(token.accessToken, query)
-                CloudProviderId.PAPERPILOT_CLOUD -> emptyList()
+            val items = withValidTokenAndRetry(provider) { accessToken ->
+                when (provider) {
+                    CloudProviderId.GOOGLE_DRIVE -> listGoogleDriveFiles(accessToken, query, folderPathOrId)
+                    CloudProviderId.DROPBOX -> listDropboxFiles(accessToken, query, folderPathOrId)
+                    CloudProviderId.GMAIL_ATTACHMENTS -> listGmailPdfAttachments(accessToken, query)
+                    CloudProviderId.PAPERPILOT_CLOUD -> emptyList()
+                }
             }
             Result.success(items)
         } catch (e: CancellationException) {
             throw e
         } catch (e: CloudAuthExpiredException) {
-            tokenStore.clearToken(provider)
             Result.failure(e)
         } catch (e: Exception) {
             Result.failure(e)
@@ -353,58 +439,46 @@ class CloudProvidersRepository(
                 Result.failure(IllegalStateException("Cached cloud file is not available locally on this device yet."))
             }
         }
-        val token = tokenStore.getToken(item.provider)
-            ?: return@withContext Result.failure(
-                CloudAuthExpiredException(item.provider, "Please reconnect ${item.provider.displayName} to download files.")
-            )
         val cacheDir = cloudCacheDir(context)
         val safeName = item.name.replace(Regex("[^a-zA-Z0-9._\\- ]"), "_").ifBlank { "cloud_document.pdf" }
         val finalName = if (safeName.endsWith(".pdf", ignoreCase = true)) safeName else "$safeName.pdf"
         val cachedCopy = File(cacheDir, "${System.currentTimeMillis()}_$finalName")
 
         try {
-            val bytes: ByteArray = when (item.provider) {
-                CloudProviderId.GOOGLE_DRIVE -> {
-                    val req = Request.Builder()
-                        .url("https://www.googleapis.com/drive/v3/files/${URLEncoder.encode(item.id, "UTF-8")}?alt=media")
-                        .header("Authorization", "Bearer ${token.accessToken}")
-                        .get()
-                        .build()
-                    executeForBytes(item.provider, req)
+            val bytes: ByteArray = withValidTokenAndRetry(item.provider) { accessToken ->
+                when (item.provider) {
+                    CloudProviderId.GOOGLE_DRIVE -> {
+                        val req = Request.Builder()
+                            .url("https://www.googleapis.com/drive/v3/files/${URLEncoder.encode(item.id, "UTF-8")}?alt=media")
+                            .header("Authorization", "Bearer $accessToken")
+                            .get()
+                            .build()
+                        executeForBytes(item.provider, req)
+                    }
+                    CloudProviderId.DROPBOX -> {
+                        val argJson = JSONObject().put("path", item.id).toString()
+                        val req = Request.Builder()
+                            .url("https://content.dropboxapi.com/2/files/download")
+                            .header("Authorization", "Bearer $accessToken")
+                            .header("Dropbox-API-Arg", argJson)
+                            .post(ByteArray(0).toRequestBody(null))
+                            .build()
+                        executeForBytes(item.provider, req)
+                    }
+                    CloudProviderId.GMAIL_ATTACHMENTS -> {
+                        val url = "https://gmail.googleapis.com/gmail/v1/users/me/messages/${URLEncoder.encode(item.messageId, "UTF-8")}/attachments/${URLEncoder.encode(item.attachmentId, "UTF-8")}"
+                        val req = Request.Builder()
+                            .url(url)
+                            .header("Authorization", "Bearer $accessToken")
+                            .get()
+                            .build()
+                        val rawJson = executeForString(item.provider, req)
+                        val b64 = JSONObject(rawJson).optString("data", "")
+                        if (b64.isBlank()) throw IllegalStateException("Gmail returned an empty attachment payload.")
+                        Base64.decode(b64, Base64.URL_SAFE or Base64.NO_WRAP)
+                    }
+                    CloudProviderId.PAPERPILOT_CLOUD -> ByteArray(0)
                 }
-                CloudProviderId.ONEDRIVE -> {
-                    val url = item.downloadUrl.takeIf { it.startsWith("https://") }
-                        ?: "https://graph.microsoft.com/v1.0/me/drive/items/${URLEncoder.encode(item.id, "UTF-8")}/content"
-                    val req = Request.Builder()
-                        .url(url)
-                        .header("Authorization", "Bearer ${token.accessToken}")
-                        .get()
-                        .build()
-                    executeForBytes(item.provider, req)
-                }
-                CloudProviderId.DROPBOX -> {
-                    val argJson = JSONObject().put("path", item.id).toString()
-                    val req = Request.Builder()
-                        .url("https://content.dropboxapi.com/2/files/download")
-                        .header("Authorization", "Bearer ${token.accessToken}")
-                        .header("Dropbox-API-Arg", argJson)
-                        .post(ByteArray(0).toRequestBody(null))
-                        .build()
-                    executeForBytes(item.provider, req)
-                }
-                CloudProviderId.GMAIL_ATTACHMENTS -> {
-                    val url = "https://gmail.googleapis.com/gmail/v1/users/me/messages/${URLEncoder.encode(item.messageId, "UTF-8")}/attachments/${URLEncoder.encode(item.attachmentId, "UTF-8")}"
-                    val req = Request.Builder()
-                        .url(url)
-                        .header("Authorization", "Bearer ${token.accessToken}")
-                        .get()
-                        .build()
-                    val rawJson = executeForString(item.provider, req)
-                    val b64 = JSONObject(rawJson).optString("data", "")
-                    if (b64.isBlank()) throw IllegalStateException("Gmail returned an empty attachment payload.")
-                    Base64.decode(b64, Base64.URL_SAFE or Base64.NO_WRAP)
-                }
-                CloudProviderId.PAPERPILOT_CLOUD -> ByteArray(0)
             }
 
             cachedCopy.writeBytes(bytes)
@@ -417,7 +491,7 @@ class CloudProvidersRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (e: CloudAuthExpiredException) {
-            tokenStore.clearToken(item.provider)
+            cachedCopy.delete()
             Result.failure(e)
         } catch (e: Exception) {
             cachedCopy.delete()
@@ -434,70 +508,57 @@ class CloudProvidersRepository(
         remoteName: String = localFile.name
     ): Result<String> = withContext(Dispatchers.IO) {
         if (!localFile.exists()) return@withContext Result.failure(IllegalArgumentException("Source PDF not found."))
-        val token = tokenStore.getToken(provider)
-            ?: return@withContext Result.failure(
-                CloudAuthExpiredException(provider, "Connect ${provider.displayName} before uploading PDFs.")
-            )
         val safeRemote = remoteName.replace(Regex("[^a-zA-Z0-9._\\- ]"), "_")
             .let { if (it.endsWith(".pdf", true)) it else "$it.pdf" }
 
         try {
-            when (provider) {
-                CloudProviderId.GOOGLE_DRIVE -> {
-                    val boundary = "paperpilot_boundary_${System.currentTimeMillis()}"
-                    val meta = JSONObject()
-                        .put("name", safeRemote)
-                        .put("mimeType", "application/pdf")
-                        .toString()
-                    val pdfBytes = localFile.readBytes()
-                    val multipartBytes = buildByteArray {
-                        write("--$boundary\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n$meta\r\n".toByteArray())
-                        write("--$boundary\r\nContent-Type: application/pdf\r\n\r\n".toByteArray())
-                        write(pdfBytes)
-                        write("\r\n--$boundary--\r\n".toByteArray())
+            val message = withValidTokenAndRetry(provider) { accessToken ->
+                when (provider) {
+                    CloudProviderId.GOOGLE_DRIVE -> {
+                        val boundary = "paperpilot_boundary_${System.currentTimeMillis()}"
+                        val meta = JSONObject()
+                            .put("name", safeRemote)
+                            .put("mimeType", "application/pdf")
+                            .toString()
+                        val pdfBytes = localFile.readBytes()
+                        val multipartBytes = buildByteArray {
+                            write("--$boundary\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n$meta\r\n".toByteArray())
+                            write("--$boundary\r\nContent-Type: application/pdf\r\n\r\n".toByteArray())
+                            write(pdfBytes)
+                            write("\r\n--$boundary--\r\n".toByteArray())
+                        }
+                        val req = Request.Builder()
+                            .url("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart")
+                            .header("Authorization", "Bearer $accessToken")
+                            .post(multipartBytes.toRequestBody("multipart/related; boundary=$boundary".toMediaType()))
+                            .build()
+                        executeForString(provider, req)
+                        "Uploaded '$safeRemote' to Google Drive."
                     }
-                    val req = Request.Builder()
-                        .url("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart")
-                        .header("Authorization", "Bearer ${token.accessToken}")
-                        .post(multipartBytes.toRequestBody("multipart/related; boundary=$boundary".toMediaType()))
-                        .build()
-                    executeForString(provider, req)
-                    Result.success("Uploaded '$safeRemote' to Google Drive.")
-                }
 
-                CloudProviderId.ONEDRIVE -> {
-                    val encodedName = URLEncoder.encode(safeRemote, "UTF-8").replace("+", "%20")
-                    val req = Request.Builder()
-                        .url("https://graph.microsoft.com/v1.0/me/drive/root:/PaperPilot/$encodedName:/content")
-                        .header("Authorization", "Bearer ${token.accessToken}")
-                        .put(localFile.asRequestBody("application/pdf".toMediaType()))
-                        .build()
-                    executeForString(provider, req)
-                    Result.success("Uploaded '$safeRemote' to OneDrive (/PaperPilot/$safeRemote).")
-                }
+                    CloudProviderId.DROPBOX -> {
+                        val arg = JSONObject()
+                            .put("path", "/PaperPilot/$safeRemote")
+                            .put("mode", "add")
+                            .put("autorename", true)
+                            .toString()
+                        val req = Request.Builder()
+                            .url("https://content.dropboxapi.com/2/files/upload")
+                            .header("Authorization", "Bearer $accessToken")
+                            .header("Dropbox-API-Arg", arg)
+                            .post(localFile.asRequestBody("application/octet-stream".toMediaType()))
+                            .build()
+                        executeForString(provider, req)
+                        "Uploaded '$safeRemote' to Dropbox (/PaperPilot/$safeRemote)."
+                    }
 
-                CloudProviderId.DROPBOX -> {
-                    val arg = JSONObject()
-                        .put("path", "/PaperPilot/$safeRemote")
-                        .put("mode", "add")
-                        .put("autorename", true)
-                        .toString()
-                    val req = Request.Builder()
-                        .url("https://content.dropboxapi.com/2/files/upload")
-                        .header("Authorization", "Bearer ${token.accessToken}")
-                        .header("Dropbox-API-Arg", arg)
-                        .post(localFile.asRequestBody("application/octet-stream".toMediaType()))
-                        .build()
-                    executeForString(provider, req)
-                    Result.success("Uploaded '$safeRemote' to Dropbox (/PaperPilot/$safeRemote).")
+                    else -> throw IllegalArgumentException("Upload is not applicable to ${provider.displayName}.")
                 }
-
-                else -> Result.failure(IllegalArgumentException("Upload is not applicable to ${provider.displayName}."))
             }
+            Result.success(message)
         } catch (e: CancellationException) {
             throw e
         } catch (e: CloudAuthExpiredException) {
-            tokenStore.clearToken(provider)
             Result.failure(e)
         } catch (e: Exception) {
             Result.failure(e)
@@ -522,22 +583,6 @@ class CloudProvidersRepository(
         val req = Request.Builder().url(url).header("Authorization", "Bearer $accessToken").get().build()
         val raw = executeForString(CloudProviderId.GOOGLE_DRIVE, req)
         return parseGoogleDriveListJson(raw)
-    }
-
-    private fun listOneDriveFiles(accessToken: String, query: String, folderId: String): List<CloudFileItem> {
-        val url = when {
-            query.isNotBlank() -> {
-                val safe = URLEncoder.encode(query.replace("'", ""), "UTF-8")
-                "https://graph.microsoft.com/v1.0/me/drive/root/search(q='$safe')?\$top=50"
-            }
-            folderId.isNotBlank() ->
-                "https://graph.microsoft.com/v1.0/me/drive/items/${URLEncoder.encode(folderId, "UTF-8")}/children?\$top=50"
-            else ->
-                "https://graph.microsoft.com/v1.0/me/drive/root/children?\$top=50"
-        }
-        val req = Request.Builder().url(url).header("Authorization", "Bearer $accessToken").get().build()
-        val raw = executeForString(CloudProviderId.ONEDRIVE, req)
-        return parseOneDriveListJson(raw)
     }
 
     private fun listDropboxFiles(accessToken: String, query: String, folderPath: String): List<CloudFileItem> {
@@ -692,27 +737,6 @@ class CloudProvidersRepository(
                     sizeBytes = obj.optString("size", "0").toLongOrNull() ?: 0L,
                     modifiedLabel = obj.optString("modifiedTime", "").take(10),
                     isFolder = isFolder
-                )
-            }
-            return out
-        }
-
-        internal fun parseOneDriveListJson(rawJson: String): List<CloudFileItem> {
-            val values = JSONObject(rawJson).optJSONArray("value") ?: return emptyList()
-            val out = mutableListOf<CloudFileItem>()
-            for (i in 0 until values.length()) {
-                val obj = values.optJSONObject(i) ?: continue
-                val isFolder = obj.has("folder")
-                val name = obj.optString("name", "Untitled")
-                if (!isFolder && !name.endsWith(".pdf", true)) continue
-                out += CloudFileItem(
-                    id = obj.optString("id"),
-                    provider = CloudProviderId.ONEDRIVE,
-                    name = name,
-                    sizeBytes = obj.optLong("size", 0L),
-                    modifiedLabel = obj.optString("lastModifiedDateTime", "").take(10),
-                    isFolder = isFolder,
-                    downloadUrl = obj.optString("@microsoft.graph.downloadUrl", "")
                 )
             }
             return out

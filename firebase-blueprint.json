@@ -2,16 +2,62 @@
   "entities": {
     "UserProfile": {
       "title": "UserProfile",
-      "description": "Authenticated PaperPilot user profile and synced workspace preferences.",
+      "description": "Authenticated Mr PaperPilot user profile metadata.",
       "type": "object",
       "properties": {
         "userId": { "type": "string", "description": "Firebase Auth UID" },
         "displayName": { "type": "string", "description": "Display name" },
-        "planTier": { "type": "string", "enum": ["FREE", "PREMIUM", "AI_ADDON"] },
+        "email": { "type": "string", "description": "Authenticated account email" },
+        "photoUrl": { "type": "string", "description": "Optional profile avatar URL" },
+        "provider": { "type": "string", "description": "Auth provider identifier (e.g. google.com)" },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "lastLoginAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
       },
-      "required": ["userId", "displayName", "planTier", "createdAt", "updatedAt"]
+      "required": ["userId", "displayName", "email", "provider", "createdAt", "lastLoginAt", "updatedAt"]
+    },
+    "UserSettings": {
+      "title": "UserSettings",
+      "description": "Private per-user PaperPilot workspace preferences.",
+      "type": "object",
+      "properties": {
+        "themeMode": { "type": "string" },
+        "appLanguage": { "type": "string" },
+        "defaultReaderMode": { "type": "string" },
+        "ocrLanguage": { "type": "string" },
+        "scanQuality": { "type": "string" },
+        "compressionQuality": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["themeMode", "appLanguage", "defaultReaderMode", "ocrLanguage", "scanQuality", "compressionQuality", "updatedAt"]
+    },
+    "UserDocumentMetadata": {
+      "title": "UserDocumentMetadata",
+      "description": "Private lightweight PDF document metadata (no raw binary PDFs).",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "pageCount": { "type": "integer" },
+        "fileSizeBytes": { "type": "integer" },
+        "starred": { "type": "boolean" },
+        "encrypted": { "type": "boolean" },
+        "ocrProcessed": { "type": "boolean" },
+        "lastOpenedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "pageCount", "fileSizeBytes", "starred", "encrypted", "ocrProcessed", "lastOpenedAt", "updatedAt"]
+    },
+    "ToolActivity": {
+      "title": "ToolActivity",
+      "description": "Private per-user recent PDF tool execution history.",
+      "type": "object",
+      "properties": {
+        "toolId": { "type": "string" },
+        "documentName": { "type": "string" },
+        "succeeded": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["toolId", "documentName", "succeeded", "createdAt"]
     },
     "SharedDocument": {
       "title": "SharedDocument",
@@ -81,7 +127,7 @@
     },
     "MembershipRecord": {
       "title": "MembershipRecord",
-      "description": "Server-verified PaperPilot Pro subscription entitlement (read-only for authenticated owner).",
+      "description": "Legacy server-verified entitlement record (strictly read-only for owner).",
       "type": "object",
       "properties": {
         "userId": { "type": "string" },
@@ -108,7 +154,7 @@
       "properties": {
         "ownerId": { "type": "string" },
         "subject": { "type": "string" },
-        "category": { "type": "string", "enum": ["PDF_TOOLS", "SUBSCRIPTION", "ACCOUNT", "CLOUD_SYNC", "BUG_REPORT", "OTHER"] },
+        "category": { "type": "string", "enum": ["PDF_TOOLS", "ACCOUNT", "CLOUD_SYNC", "BUG_REPORT", "OTHER"] },
         "description": { "type": "string" },
         "includeDiagnostics": { "type": "boolean" },
         "diagnosticSummary": { "type": "string" },
@@ -141,11 +187,23 @@
   "firestore": {
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserProfile" },
-      "description": "Per-user profile and preference settings"
+      "description": "Private per-user profile metadata"
+    },
+    "/users/{userId}/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/UserSettings" },
+      "description": "Private per-user preferences synced across devices"
+    },
+    "/users/{userId}/documents/{docId}": {
+      "schema": { "$ref": "#/entities/UserDocumentMetadata" },
+      "description": "Private per-user PDF document metadata (no raw binaries)"
+    },
+    "/users/{userId}/activity/{activityId}": {
+      "schema": { "$ref": "#/entities/ToolActivity" },
+      "description": "Private per-user recent tool usage history"
     },
     "/memberships/{userId}": {
       "schema": { "$ref": "#/entities/MembershipRecord" },
-      "description": "Server-verified PaperPilot Pro subscription entitlements (client read-only)"
+      "description": "Legacy server-verified entitlement records (client read-only)"
     },
     "/shared_documents/{docId}": {
       "schema": { "$ref": "#/entities/SharedDocument" },

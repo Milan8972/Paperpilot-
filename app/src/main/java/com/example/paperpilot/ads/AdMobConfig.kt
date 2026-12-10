@@ -12,9 +12,10 @@ import com.example.BuildConfig
  * - Native
  *
  * Defaults to Google's official AdMob test IDs and accepts production overrides
- * via environment variables at build time (ADMOB_APP_ID, ADMOB_BANNER_ID, etc.).
+ * via build-time environment variables (ADMOB_APP_ID, ADMOB_BANNER_AD_UNIT_ID / ADMOB_BANNER_ID, etc.).
  */
 object AdMobConfig {
+    const val TEST_PUBLISHER_PREFIX = "ca-app-pub-3940256099942544"
     const val TEST_APP_ID = "ca-app-pub-3940256099942544~3347511713"
     const val TEST_APP_OPEN_ID = "ca-app-pub-3940256099942544/9257395921"
     const val TEST_BANNER_ID = "ca-app-pub-3940256099942544/9214589741"
@@ -22,6 +23,9 @@ object AdMobConfig {
     const val TEST_REWARDED_ID = "ca-app-pub-3940256099942544/5224354917"
     const val TEST_REWARDED_INTERSTITIAL_ID = "ca-app-pub-3940256099942544/5354046379"
     const val TEST_NATIVE_ID = "ca-app-pub-3940256099942544/2247696110"
+
+    private val APP_ID_REGEX = Regex("^ca-app-pub-\\d{16}~\\d{10}$")
+    private val AD_UNIT_ID_REGEX = Regex("^ca-app-pub-\\d{16}/\\d{10}$")
 
     val appId: String get() = BuildConfig.ADMOB_APP_ID.ifBlank { TEST_APP_ID }
     val appOpenUnitId: String get() = BuildConfig.ADMOB_APP_OPEN_ID.ifBlank { TEST_APP_OPEN_ID }
@@ -46,5 +50,15 @@ object AdMobConfig {
             "Native" to nativeUnitId
         )
 
-    fun isUsingTestIds(): Boolean = appId == TEST_APP_ID
+    fun isValidAppId(value: String): Boolean = APP_ID_REGEX.matches(value.trim())
+
+    fun isValidAdUnitId(value: String): Boolean = AD_UNIT_ID_REGEX.matches(value.trim())
+
+    fun isTestId(value: String): Boolean = value.trim().startsWith(TEST_PUBLISHER_PREFIX)
+
+    fun isUsingTestIds(): Boolean =
+        isTestId(appId) || allConfiguredUnitIds.values.any { isTestId(it) }
+
+    fun hasInvalidIds(): Boolean =
+        !isValidAppId(appId) || allConfiguredUnitIds.values.any { !isValidAdUnitId(it) }
 }

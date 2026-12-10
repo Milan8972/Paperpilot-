@@ -118,7 +118,6 @@ fun CloudSourceBrowserScreen(
 
     val supportsUpload = provider in setOf(
         CloudProviderId.GOOGLE_DRIVE,
-        CloudProviderId.ONEDRIVE,
         CloudProviderId.DROPBOX
     )
 

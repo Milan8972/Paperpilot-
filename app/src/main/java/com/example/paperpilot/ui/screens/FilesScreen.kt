@@ -271,19 +271,6 @@ fun FilesScreen(
                 )
                 HorizontalDivider(modifier = Modifier.padding(start = 66.dp), color = MaterialTheme.colorScheme.outlineVariant)
 
-                val oneDriveStatus = cloudStatuses[CloudProviderId.ONEDRIVE]
-                FileSourceRow(
-                    icon = Icons.Filled.Cloud,
-                    iconTint = Color(0xFF2563EB),
-                    title = "OneDrive",
-                    subtitle = oneDriveStatus?.statusDetail ?: "Microsoft cloud PDFs, upload & download",
-                    trailingIsPlus = oneDriveStatus?.isConnected != true,
-                    connected = oneDriveStatus?.isConnected == true,
-                    testTag = "source_onedrive",
-                    onClick = { activeCloudProvider = CloudProviderId.ONEDRIVE }
-                )
-                HorizontalDivider(modifier = Modifier.padding(start = 66.dp), color = MaterialTheme.colorScheme.outlineVariant)
-
                 val dropboxStatus = cloudStatuses[CloudProviderId.DROPBOX]
                 FileSourceRow(
                     icon = Icons.Filled.Cloud,
@@ -452,7 +439,7 @@ fun FilesScreen(
                     icon = Icons.Filled.CloudQueue,
                     iconTint = Color(0xFF16A34A),
                     title = "Import from Cloud",
-                    subtitle = "Browse Google Drive, OneDrive, Dropbox or Gmail",
+                    subtitle = "Browse Google Drive, Dropbox or Gmail",
                     testTag = "fab_action_import_cloud",
                     onClick = {
                         showFabMenuSheet = false

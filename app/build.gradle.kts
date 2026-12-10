@@ -1,4 +1,5 @@
 import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
+import java.util.Properties
 
 plugins {
   alias(libs.plugins.android.application)
@@ -24,28 +25,43 @@ android {
     }
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-    val googleDriveClientId = System.getenv("GOOGLE_DRIVE_CLIENT_ID") ?: ""
-    val oneDriveClientId = System.getenv("ONEDRIVE_CLIENT_ID") ?: ""
-    val dropboxAppKey = System.getenv("DROPBOX_APP_KEY") ?: ""
-    // Official Google AdMob test IDs by default so builds never crash; override via CI/Secrets for production.
-    val admobAppId = System.getenv("ADMOB_APP_ID")?.takeIf { it.isNotBlank() }
-      ?: "ca-app-pub-3940256099942544~3347511713"
-    val admobAppOpenId = System.getenv("ADMOB_APP_OPEN_ID")?.takeIf { it.isNotBlank() }
-      ?: "ca-app-pub-3940256099942544/9257395921"
-    val admobBannerId = System.getenv("ADMOB_BANNER_ID")?.takeIf { it.isNotBlank() }
-      ?: "ca-app-pub-3940256099942544/9214589741"
-    val admobInterstitialId = System.getenv("ADMOB_INTERSTITIAL_ID")?.takeIf { it.isNotBlank() }
-      ?: "ca-app-pub-3940256099942544/1033173712"
-    val admobRewardedId = System.getenv("ADMOB_REWARDED_ID")?.takeIf { it.isNotBlank() }
-      ?: "ca-app-pub-3940256099942544/5224354917"
-    val admobRewardedInterstitialId = System.getenv("ADMOB_REWARDED_INTERSTITIAL_ID")?.takeIf { it.isNotBlank() }
-      ?: "ca-app-pub-3940256099942544/5354046379"
-    val admobNativeId = System.getenv("ADMOB_NATIVE_ID")?.takeIf { it.isNotBlank() }
-      ?: "ca-app-pub-3940256099942544/2247696110"
+    val envFileProps = Properties().apply {
+      val f = rootProject.file(".env")
+      if (f.exists()) f.inputStream().use { load(it) }
+    }
+    fun resolveSecret(name: String): String {
+      return envFileProps.getProperty(name)?.trim()?.takeIf { it.isNotBlank() }
+        ?: System.getenv(name)?.trim()?.takeIf { it.isNotBlank() }
+        ?: ""
+    }
+    val googleDriveClientId = resolveSecret("GOOGLE_DRIVE_CLIENT_ID")
+    val gmailClientId = resolveSecret("GMAIL_CLIENT_ID").ifBlank { googleDriveClientId }
+    val dropboxAppKey = resolveSecret("DROPBOX_APP_KEY")
+    // Official Google AdMob test IDs by default so builds never crash; override via Secrets panel / CI for production.
+    val admobAppId = resolveSecret("ADMOB_APP_ID").ifBlank { "ca-app-pub-3940256099942544~3347511713" }
+    val admobAppOpenId = resolveSecret("ADMOB_APP_OPEN_AD_UNIT_ID")
+      .ifBlank { resolveSecret("ADMOB_APP_OPEN_ID") }
+      .ifBlank { "ca-app-pub-3940256099942544/9257395921" }
+    val admobBannerId = resolveSecret("ADMOB_BANNER_AD_UNIT_ID")
+      .ifBlank { resolveSecret("ADMOB_BANNER_ID") }
+      .ifBlank { "ca-app-pub-3940256099942544/9214589741" }
+    val admobInterstitialId = resolveSecret("ADMOB_INTERSTITIAL_AD_UNIT_ID")
+      .ifBlank { resolveSecret("ADMOB_INTERSTITIAL_ID") }
+      .ifBlank { "ca-app-pub-3940256099942544/1033173712" }
+    val admobRewardedId = resolveSecret("ADMOB_REWARDED_AD_UNIT_ID")
+      .ifBlank { resolveSecret("ADMOB_REWARDED_ID") }
+      .ifBlank { "ca-app-pub-3940256099942544/5224354917" }
+    val admobRewardedInterstitialId = resolveSecret("ADMOB_REWARDED_INTERSTITIAL_AD_UNIT_ID")
+      .ifBlank { resolveSecret("ADMOB_REWARDED_INTERSTITIAL_ID") }
+      .ifBlank { "ca-app-pub-3940256099942544/5354046379" }
+    val admobNativeId = resolveSecret("ADMOB_NATIVE_AD_UNIT_ID")
+      .ifBlank { resolveSecret("ADMOB_NATIVE_ID") }
+      .ifBlank { "ca-app-pub-3940256099942544/2247696110" }
+    val admobIsTestMode = admobAppId.startsWith("ca-app-pub-3940256099942544")
 
     manifestPlaceholders["ADMOB_APP_ID"] = admobAppId
     buildConfigField("String", "GOOGLE_DRIVE_CLIENT_ID", "\"$googleDriveClientId\"")
-    buildConfigField("String", "ONEDRIVE_CLIENT_ID", "\"$oneDriveClientId\"")
+    buildConfigField("String", "GMAIL_CLIENT_ID", "\"$gmailClientId\"")
     buildConfigField("String", "DROPBOX_APP_KEY", "\"$dropboxAppKey\"")
     buildConfigField("String", "ADMOB_APP_ID", "\"$admobAppId\"")
     buildConfigField("String", "ADMOB_APP_OPEN_ID", "\"$admobAppOpenId\"")
@@ -54,6 +70,7 @@ android {
     buildConfigField("String", "ADMOB_REWARDED_ID", "\"$admobRewardedId\"")
     buildConfigField("String", "ADMOB_REWARDED_INTERSTITIAL_ID", "\"$admobRewardedInterstitialId\"")
     buildConfigField("String", "ADMOB_NATIVE_ID", "\"$admobNativeId\"")
+    buildConfigField("boolean", "ADMOB_IS_TEST_MODE", "$admobIsTestMode")
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
@@ -125,6 +142,22 @@ secrets {
   propertiesFileName = ".env"
   defaultPropertiesFileName = ".env.example"
   ignoreList.add("FIREBASE_APPCHECK_DEBUG_TOKEN")
+  ignoreList.add("GOOGLE_DRIVE_CLIENT_ID")
+  ignoreList.add("GMAIL_CLIENT_ID")
+  ignoreList.add("DROPBOX_APP_KEY")
+  ignoreList.add("ADMOB_APP_ID")
+  ignoreList.add("ADMOB_BANNER_AD_UNIT_ID")
+  ignoreList.add("ADMOB_BANNER_ID")
+  ignoreList.add("ADMOB_APP_OPEN_AD_UNIT_ID")
+  ignoreList.add("ADMOB_APP_OPEN_ID")
+  ignoreList.add("ADMOB_INTERSTITIAL_AD_UNIT_ID")
+  ignoreList.add("ADMOB_INTERSTITIAL_ID")
+  ignoreList.add("ADMOB_REWARDED_AD_UNIT_ID")
+  ignoreList.add("ADMOB_REWARDED_ID")
+  ignoreList.add("ADMOB_REWARDED_INTERSTITIAL_AD_UNIT_ID")
+  ignoreList.add("ADMOB_REWARDED_INTERSTITIAL_ID")
+  ignoreList.add("ADMOB_NATIVE_AD_UNIT_ID")
+  ignoreList.add("ADMOB_NATIVE_ID")
 }
 
 googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }

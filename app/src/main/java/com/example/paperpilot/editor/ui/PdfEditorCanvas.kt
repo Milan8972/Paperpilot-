@@ -31,6 +31,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.FormatAlignLeft
 import androidx.compose.material.icons.automirrored.filled.FormatAlignRight
+import androidx.compose.material.icons.automirrored.filled.RotateLeft
+import androidx.compose.material.icons.automirrored.filled.RotateRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
@@ -47,7 +49,6 @@ import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Remove
-import androidx.compose.material.icons.filled.RotateRight
 import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material.icons.filled.ZoomOut
 import androidx.compose.material3.CircularProgressIndicator
@@ -63,6 +64,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -96,6 +98,8 @@ import com.example.paperpilot.editor.model.EditableTextBlock
 import com.example.paperpilot.editor.model.EditorColorPalette
 import com.example.paperpilot.editor.model.EditorTextAlignment
 import com.example.paperpilot.editor.model.EditorToolMode
+import com.example.paperpilot.editor.model.ImageOrigin
+import com.example.paperpilot.editor.model.ImageResizeCorner
 import com.example.paperpilot.editor.model.TextBlockOrigin
 import com.example.paperpilot.editor.viewmodel.PdfEditorUiState
 import com.example.paperpilot.engine.PdfEditorAndAnnotator
@@ -135,8 +139,12 @@ fun PdfEditorCanvasWorkspace(
     onResizeText: (String, Float, Float) -> Unit,
     onDeleteSelectedText: () -> Unit,
     onMoveImage: (String, Float, Float) -> Unit,
+    onMoveImageDelta: (String, Float, Float) -> Unit = { _, _, _ -> },
     onResizeImage: (String, Float, Float) -> Unit,
+    onResizeImageCorner: (String, ImageResizeCorner, Float, Float) -> Unit = { _, _, _, _ -> },
     onRotateSelectedImage: () -> Unit,
+    onRotateSelectedImageBy: (Float) -> Unit = { onRotateSelectedImage() },
+    onRotateImageDelta: (String, Float) -> Unit = { _, _ -> },
     onToggleImageAspectLock: () -> Unit,
     onRequestReplaceSelectedImage: () -> Unit,
     onDeleteSelectedImage: () -> Unit,
@@ -219,12 +227,14 @@ fun PdfEditorCanvasWorkspace(
                         Spacer(Modifier.height(8.dp))
                     }
 
-                    // Floating Contextual Image Action Bar (MobiPDF-inspired) when an image is selected
+                    // Floating Contextual Image / Signature Action Bar when selected
                     state.selectedImageObject?.let { selImg ->
                         FloatingImageActionBar(
                             image = selImg,
                             onReplace = onRequestReplaceSelectedImage,
-                            onRotate = onRotateSelectedImage,
+                            onRotateLeft15 = { onRotateSelectedImageBy(-15f) },
+                            onRotateRight15 = { onRotateSelectedImageBy(15f) },
+                            onRotate90 = onRotateSelectedImage,
                             onToggleLock = onToggleImageAspectLock,
                             onDelete = onDeleteSelectedImage
                         )
@@ -474,8 +484,8 @@ fun PdfEditorCanvasWorkspace(
                                 }
                             }
 
-                            // 6. Render independently selectable Image Object overlays (coral/crimson MobiPDF-style corner handles)
-                            //    Placed ABOVE text blocks in Z-order so image selection never selects underlying text!
+                            // 6. Render independently selectable Image & Signature overlays (4-corner resize + rotate handle)
+                            //    Placed ABOVE text blocks in Z-order so image/signature selection never selects underlying text!
                             state.currentPageImages.forEach { img ->
                                 val isSelected = img.id == state.selectedImageId
                                 val showOverlay = isSelected || state.editAllActive || img.isModified
@@ -488,10 +498,13 @@ fun PdfEditorCanvasWorkspace(
                                         onSelect = { onSelectImage(img.id) },
                                         onDragStart = { onRecordUndoCheckpoint() },
                                         onDragMove = { dxPx, dyPx ->
-                                            onMoveImage(img.id, img.x + dxPx / sheetWidthPx, img.y + dyPx / sheetHeightPx)
+                                            onMoveImageDelta(img.id, dxPx / sheetWidthPx, dyPx / sheetHeightPx)
                                         },
-                                        onResizeDrag = { dwPx, dhPx ->
-                                            onResizeImage(img.id, img.width + dwPx / sheetWidthPx, img.height + dhPx / sheetHeightPx)
+                                        onCornerResizeDrag = { corner, dxPx, dyPx ->
+                                            onResizeImageCorner(img.id, corner, dxPx / sheetWidthPx, dyPx / sheetHeightPx)
+                                        },
+                                        onRotateDrag = { deltaDeg ->
+                                            onRotateImageDelta(img.id, deltaDeg)
                                         }
                                     )
                                 }
@@ -744,14 +757,24 @@ private fun InteractiveImageObjectBox(
     onSelect: () -> Unit,
     onDragStart: () -> Unit,
     onDragMove: (Float, Float) -> Unit,
-    onResizeDrag: (Float, Float) -> Unit
+    onCornerResizeDrag: (ImageResizeCorner, Float, Float) -> Unit,
+    onRotateDrag: (Float) -> Unit
 ) {
     val density = LocalDensity.current
     val xPx = (image.x * sheetWidthPx).roundToInt()
     val yPx = (image.y * sheetHeightPx).roundToInt()
-    val widthDp = with(density) { (image.width * sheetWidthPx).coerceAtLeast(32f).toDp() }
-    val heightDp = with(density) { (image.height * sheetHeightPx).coerceAtLeast(32f).toDp() }
-    val imageAccent = Color(0xFFE11D48) // Crisp MobiPDF-inspired crimson handles distinguishing images from text
+    val widthDp = with(density) { (image.width * sheetWidthPx).coerceAtLeast(36f).toDp() }
+    val heightDp = with(density) { (image.height * sheetHeightPx).coerceAtLeast(24f).toDp() }
+    val imageAccent = if (image.origin == ImageOrigin.SIGNATURE) {
+        Color(0xFF1A73E8) // Crisp PaperPilot blue handles for signatures
+    } else {
+        Color(0xFFE11D48) // Crisp crimson handles distinguishing general images from text
+    }
+
+    val latestDragStart by rememberUpdatedState(onDragStart)
+    val latestDragMove by rememberUpdatedState(onDragMove)
+    val latestCornerResize by rememberUpdatedState(onCornerResizeDrag)
+    val latestRotateDrag by rememberUpdatedState(onRotateDrag)
 
     val previewBitmap = remember(image.replacementImagePath) {
         image.replacementImagePath?.let { path -> runCatching { BitmapFactory.decodeFile(path) }.getOrNull() }
@@ -763,8 +786,8 @@ private fun InteractiveImageObjectBox(
             .width(widthDp)
             .height(heightDp)
             .border(
-                width = if (isSelected) 2.2.dp else 1.2.dp,
-                color = if (isSelected) imageAccent else imageAccent.copy(alpha = 0.45f),
+                width = if (isSelected) 2.dp else if (image.origin == ImageOrigin.SIGNATURE) 0.dp else 1.2.dp,
+                color = if (isSelected) imageAccent else if (image.origin == ImageOrigin.SIGNATURE) Color.Transparent else imageAccent.copy(alpha = 0.45f),
                 shape = RoundedCornerShape(3.dp)
             )
             .pointerInput(image.id, isSelected) {
@@ -773,10 +796,10 @@ private fun InteractiveImageObjectBox(
             .pointerInput(image.id, isSelected) {
                 if (isSelected) {
                     detectDragGestures(
-                        onDragStart = { onDragStart() },
+                        onDragStart = { latestDragStart() },
                         onDrag = { change, dragAmount ->
                             change.consume()
-                            onDragMove(dragAmount.x, dragAmount.y)
+                            latestDragMove(dragAmount.x, dragAmount.y)
                         }
                     )
                 }
@@ -787,7 +810,11 @@ private fun InteractiveImageObjectBox(
             Image(
                 bitmap = previewBitmap.asImageBitmap(),
                 contentDescription = image.origin.badge,
-                contentScale = ContentScale.FillBounds,
+                contentScale = if (image.lockAspectRatio || image.origin == ImageOrigin.SIGNATURE) {
+                    ContentScale.Fit
+                } else {
+                    ContentScale.FillBounds
+                },
                 modifier = Modifier
                     .fillMaxSize()
                     .rotate(image.rotationDeg)
@@ -800,10 +827,10 @@ private fun InteractiveImageObjectBox(
                 color = imageAccent,
                 modifier = Modifier
                     .align(Alignment.TopStart)
-                    .offset(y = (-16).dp)
+                    .offset(y = (-18).dp)
             ) {
                 Text(
-                    text = "${image.origin.badge} ${image.rotationDeg.toInt()}°",
+                    text = "${image.origin.badge} ${image.rotationDeg.roundToInt()}°",
                     color = Color.White,
                     fontSize = 9.sp,
                     fontWeight = FontWeight.SemiBold,
@@ -811,31 +838,95 @@ private fun InteractiveImageObjectBox(
                 )
             }
 
-            SelectionHandleDot(Modifier.align(Alignment.TopStart).offset((-5).dp, (-5).dp), imageAccent, sizeDp = 11)
-            SelectionHandleDot(Modifier.align(Alignment.TopEnd).offset(5.dp, (-5).dp), imageAccent, sizeDp = 11)
-            SelectionHandleDot(Modifier.align(Alignment.BottomStart).offset((-5).dp, 5.dp), imageAccent, sizeDp = 11)
-            // Draggable Bottom-Right image resize handle
+            // All 4 corner handles are draggable for aspect-ratio-preserving resizing
+            CornerResizeHandle(
+                accent = imageAccent,
+                tag = "resize_image_handle_${image.id}_top_start",
+                modifier = Modifier.align(Alignment.TopStart).offset((-9).dp, (-9).dp),
+                onDragStart = { latestDragStart() },
+                onDrag = { dx, dy -> latestCornerResize(ImageResizeCorner.TOP_START, dx, dy) }
+            )
+            CornerResizeHandle(
+                accent = imageAccent,
+                tag = "resize_image_handle_${image.id}_top_end",
+                modifier = Modifier.align(Alignment.TopEnd).offset(9.dp, (-9).dp),
+                onDragStart = { latestDragStart() },
+                onDrag = { dx, dy -> latestCornerResize(ImageResizeCorner.TOP_END, dx, dy) }
+            )
+            CornerResizeHandle(
+                accent = imageAccent,
+                tag = "resize_image_handle_${image.id}_bottom_start",
+                modifier = Modifier.align(Alignment.BottomStart).offset((-9).dp, 9.dp),
+                onDragStart = { latestDragStart() },
+                onDrag = { dx, dy -> latestCornerResize(ImageResizeCorner.BOTTOM_START, dx, dy) }
+            )
+            CornerResizeHandle(
+                accent = imageAccent,
+                tag = "resize_image_handle_${image.id}",
+                modifier = Modifier.align(Alignment.BottomEnd).offset(9.dp, 9.dp),
+                onDragStart = { latestDragStart() },
+                onDrag = { dx, dy -> latestCornerResize(ImageResizeCorner.BOTTOM_END, dx, dy) }
+            )
+
+            // Interactive bottom-center drag handle for smooth arbitrary-angle rotation
             Box(
                 modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .offset(7.dp, 7.dp)
-                    .size(18.dp)
+                    .align(Alignment.BottomCenter)
+                    .offset(y = 26.dp)
+                    .size(26.dp)
                     .clip(CircleShape)
                     .background(imageAccent)
                     .border(2.dp, Color.White, CircleShape)
                     .pointerInput(image.id) {
                         detectDragGestures(
-                            onDragStart = { onDragStart() },
+                            onDragStart = { latestDragStart() },
                             onDrag = { change, dragAmount ->
                                 change.consume()
-                                onResizeDrag(dragAmount.x, dragAmount.y)
+                                latestRotateDrag(dragAmount.x * 0.55f)
                             }
                         )
                     }
-                    .testTag("resize_image_handle_${image.id}")
-            )
+                    .testTag("rotate_image_handle_${image.id}"),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.RotateRight,
+                    contentDescription = "Drag to rotate",
+                    tint = Color.White,
+                    modifier = Modifier.size(14.dp)
+                )
+            }
         }
     }
+}
+
+@Composable
+private fun CornerResizeHandle(
+    accent: Color,
+    tag: String,
+    modifier: Modifier,
+    onDragStart: () -> Unit,
+    onDrag: (Float, Float) -> Unit
+) {
+    val latestStart by rememberUpdatedState(onDragStart)
+    val latestDrag by rememberUpdatedState(onDrag)
+    Box(
+        modifier = modifier
+            .size(20.dp)
+            .clip(CircleShape)
+            .background(accent)
+            .border(2.dp, Color.White, CircleShape)
+            .pointerInput(tag) {
+                detectDragGestures(
+                    onDragStart = { latestStart() },
+                    onDrag = { change, dragAmount ->
+                        change.consume()
+                        latestDrag(dragAmount.x, dragAmount.y)
+                    }
+                )
+            }
+            .testTag(tag)
+    )
 }
 
 @Composable
@@ -1020,7 +1111,9 @@ private fun FloatingTextFormattingBar(
 private fun FloatingImageActionBar(
     image: EditableImageObject,
     onReplace: () -> Unit,
-    onRotate: () -> Unit,
+    onRotateLeft15: () -> Unit,
+    onRotateRight15: () -> Unit,
+    onRotate90: () -> Unit,
     onToggleLock: () -> Unit,
     onDelete: () -> Unit
 ) {
@@ -1033,9 +1126,11 @@ private fun FloatingImageActionBar(
         modifier = Modifier.testTag("floating_image_action_bar")
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            modifier = Modifier
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 8.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+            horizontalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             Surface(
                 shape = RoundedCornerShape(8.dp),
@@ -1054,8 +1149,22 @@ private fun FloatingImageActionBar(
                     Text("Replace", style = MaterialTheme.typography.labelMedium, color = cs.primary, fontWeight = FontWeight.SemiBold)
                 }
             }
-            IconButton(onClick = onRotate, modifier = Modifier.size(36.dp).testTag("image_rotate_button")) {
-                Icon(Icons.Filled.RotateRight, contentDescription = "Rotate image 90 degrees", modifier = Modifier.size(18.dp))
+            IconButton(onClick = onRotateLeft15, modifier = Modifier.size(36.dp).testTag("image_rotate_left_15")) {
+                Icon(Icons.AutoMirrored.Filled.RotateLeft, contentDescription = "Rotate left 15 degrees", modifier = Modifier.size(18.dp))
+            }
+            IconButton(onClick = onRotateRight15, modifier = Modifier.size(36.dp).testTag("image_rotate_right_15")) {
+                Icon(Icons.AutoMirrored.Filled.RotateRight, contentDescription = "Rotate right 15 degrees", modifier = Modifier.size(18.dp))
+            }
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = cs.surfaceContainerLow,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(onClick = onRotate90)
+                    .padding(horizontal = 7.dp, vertical = 6.dp)
+                    .testTag("image_rotate_button")
+            ) {
+                Text("90°", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
             }
             IconButton(onClick = onToggleLock, modifier = Modifier.size(36.dp).testTag("image_aspect_lock_button")) {
                 Icon(

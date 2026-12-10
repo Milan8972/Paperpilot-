@@ -11,24 +11,38 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -40,6 +54,9 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.material3.windowsizeclass.ExperimentalMaterial3WindowSizeClassApi
 import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
 import androidx.compose.material3.windowsizeclass.calculateWindowSizeClass
@@ -84,6 +101,7 @@ import com.example.paperpilot.ui.screens.AiWorkspaceScreen
 import com.example.paperpilot.ui.screens.AllToolsScreen
 import com.example.paperpilot.ui.screens.AuthScreen
 import com.example.paperpilot.ui.screens.CloudAndSettingsScreen
+import com.example.paperpilot.ui.screens.ConfigurationDashboardScreen
 import com.example.paperpilot.ui.screens.CreateScreen
 import com.example.paperpilot.ui.screens.CreateTemplateCatalog
 import com.example.paperpilot.ui.screens.FilesScreen
@@ -113,6 +131,7 @@ object PaperPilotRoutes {
     const val AUTH = "auth"
     const val PROFILE = "profile"
     const val SETTINGS = "settings"
+    const val CONFIGURATION = "configuration"
     const val PREFERENCES = "preferences"
     const val HELP_SUPPORT = "help_support"
     const val ABOUT = "about"
@@ -228,6 +247,7 @@ private fun PaperPilotRootApp(
     val localFolders by viewModel.localFolders.collectAsStateWithLifecycle()
     val preferences by viewModel.preferences.collectAsStateWithLifecycle()
     val authState by viewModel.authState.collectAsStateWithLifecycle()
+    val accessState by viewModel.accessState.collectAsStateWithLifecycle()
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
     val workspace by viewModel.workspace.collectAsStateWithLifecycle()
     val bookmarks by viewModel.activeBookmarks.collectAsStateWithLifecycle()
@@ -247,6 +267,7 @@ private fun PaperPilotRootApp(
     var pendingSafTargetTool by remember { mutableStateOf<PdfToolId?>(null) }
     var filesInitialLocalBrowser by remember { mutableStateOf(false) }
     var pendingPhotoComposerUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
+    var lockedToolPromptTarget by remember { mutableStateOf<PdfToolId?>(null) }
 
     // Attempt silent Google Sign-In once at launch
     LaunchedEffect(Unit) {
@@ -293,6 +314,10 @@ private fun PaperPilotRootApp(
     }
 
     fun executeToolWithSelection(tool: PdfToolId, selectedPaths: List<String>) {
+        if (!viewModel.toolAccessManager.isToolUnlocked(tool)) {
+            lockedToolPromptTarget = tool
+            return
+        }
         val firstPath = selectedPaths.firstOrNull()
         if (firstPath != null) {
             viewModel.openDocument(firstPath)
@@ -335,10 +360,15 @@ private fun PaperPilotRootApp(
     }
 
     /**
-     * Launches any of the 20 free PDF tools directly with the Universal Manual File Selection Workflow.
-     * Zero subscriptions or paywalls — every single tool is 100% free.
+     * Enforces Mr PaperPilot's 2-level free access model before launching any tool:
+     * - Guest Mode: 5 core tools unlocked (PDF Viewer, Merge, Split, Compress, Convert/JPG↔PDF)
+     * - Authenticated Mode (live Firebase session): all 20 PDF tools unlocked 100% free
      */
     fun launchTool(tool: PdfToolId, skipPickerBecauseAlreadyOpen: Boolean = false) {
+        if (!viewModel.toolAccessManager.isToolUnlocked(tool)) {
+            lockedToolPromptTarget = tool
+            return
+        }
         val req = ToolFileSelectionPolicy.requirementFor(tool)
         if (req == ToolSelectionRequirement.DIRECT_LAUNCH || skipPickerBecauseAlreadyOpen) {
             executeToolWithSelection(tool, emptyList())
@@ -433,9 +463,59 @@ private fun PaperPilotRootApp(
                 onCreatePdf = { orderedUris, outputName, preserveQuality ->
                     pendingPhotoComposerUris = emptyList()
                     viewModel.convertImageUrisToPdf(orderedUris, outputName, preserveQuality)
-                    activeWorkspaceMode = if (preferences.openImagesInEditor) WorkspaceMode.EDIT else WorkspaceMode.READ
+                    val canEdit = viewModel.toolAccessManager.isToolUnlocked(PdfToolId.PDF_EDITOR)
+                    activeWorkspaceMode = if (preferences.openImagesInEditor && canEdit) WorkspaceMode.EDIT else WorkspaceMode.READ
                     navController.navigate(PaperPilotRoutes.WORKSPACE)
                 }
+            )
+        }
+
+        // Login-to-Unlock Prompt for Guest Mode when tapping one of the 15 authenticated-only tools
+        lockedToolPromptTarget?.let { lockedTool ->
+            AlertDialog(
+                onDismissRequest = { lockedToolPromptTarget = null },
+                icon = {
+                    Icon(
+                        Icons.Filled.Lock,
+                        contentDescription = null,
+                        tint = PaperIndigo,
+                        modifier = Modifier.size(28.dp)
+                    )
+                },
+                title = {
+                    Text(
+                        text = "Sign in to unlock ${lockedTool.title}",
+                        fontWeight = FontWeight.Bold
+                    )
+                },
+                text = {
+                    Text(
+                        text = "You are currently in Guest Mode with 5 essential PDF tools unlocked (Viewer, Merge, Split, Compress, Convert). Sign in free with Google to unlock all 20 PDF tools and private cloud sync — zero subscriptions or paywalls."
+                    )
+                },
+                dismissButton = {
+                    TextButton(
+                        onClick = { lockedToolPromptTarget = null },
+                        modifier = Modifier.testTag("locked_tool_dismiss_button")
+                    ) {
+                        Text("Not Now")
+                    }
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            lockedToolPromptTarget = null
+                            navController.navigate(PaperPilotRoutes.AUTH)
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = PaperIndigo),
+                        modifier = Modifier.testTag("locked_tool_login_button")
+                    ) {
+                        Icon(Icons.Filled.AccountCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Login to Unlock")
+                    }
+                },
+                modifier = Modifier.testTag("locked_tool_dialog")
             )
         }
 
@@ -561,12 +641,14 @@ private fun PaperPilotRootApp(
                                 history = history,
                                 localFolders = localFolders,
                                 user = authState.user,
+                                accessState = accessState,
                                 showHomePromotions = preferences.showHomePromotions,
                                 themeMode = preferences.themeMode,
                                 isOnline = isOnline,
                                 onLogoClick = { navigateTopLevel(PaperPilotRoutes.HOME) },
                                 onOpenSearch = { navController.navigate(PaperPilotRoutes.SEARCH) },
                                 onOpenProfile = { navController.navigate(PaperPilotRoutes.PROFILE) },
+                                onOpenAuth = { navController.navigate(PaperPilotRoutes.AUTH) },
                                 onSetShowHomePromotions = { viewModel.setShowHomePromotions(it) },
                                 onCycleTheme = {
                                     val next = when (preferences.themeMode) {
@@ -596,7 +678,8 @@ private fun PaperPilotRootApp(
                                 },
                                 onCreateBlankPdf = {
                                     viewModel.createBlankPdf {
-                                        activeWorkspaceMode = WorkspaceMode.EDIT
+                                        val canEdit = viewModel.toolAccessManager.isToolUnlocked(PdfToolId.PDF_EDITOR)
+                                        activeWorkspaceMode = if (canEdit) WorkspaceMode.EDIT else WorkspaceMode.READ
                                         navController.navigate(PaperPilotRoutes.WORKSPACE)
                                     }
                                 },
@@ -616,46 +699,58 @@ private fun PaperPilotRootApp(
                                 onDeleteDocument = { viewModel.deleteDocument(it) },
                                 onShareDocument = { shareFile(it) },
                                 onLaunchTool = { launchTool(it) },
-                                onOpenCreateTab = { navController.navigate(PaperPilotRoutes.CREATE) },
+                                onOpenCreateTab = { launchTool(PdfToolId.PDF_TEMPLATES) },
                                 onOpenCreateTemplate = { cat ->
-                                    activeTemplatePreset = CreateTemplateCatalog.firstInCategory(cat)
-                                    navController.navigate(PaperPilotRoutes.TEMPLATE_EDITOR)
+                                    if (!viewModel.toolAccessManager.isToolUnlocked(PdfToolId.PDF_TEMPLATES)) {
+                                        lockedToolPromptTarget = PdfToolId.PDF_TEMPLATES
+                                    } else {
+                                        activeTemplatePreset = CreateTemplateCatalog.firstInCategory(cat)
+                                        navController.navigate(PaperPilotRoutes.TEMPLATE_EDITOR)
+                                    }
                                 },
                                 onOpenAllTools = { navigateTopLevel(PaperPilotRoutes.TOOLS) },
                                 onOpenSettings = { navController.navigate(PaperPilotRoutes.SETTINGS) }
                             )
                         }
 
-                        // TAB 2: CREATE
+                        // CREATE & TEMPLATES (Route-Guarded: Authenticated Only)
                         composable(PaperPilotRoutes.CREATE) {
-                            CreateScreen(
-                                user = authState.user,
-                                isGeneratingAi = workspace.isProcessing,
-                                onOpenSearch = { navController.navigate(PaperPilotRoutes.SEARCH) },
-                                onOpenProfile = { navController.navigate(PaperPilotRoutes.PROFILE) },
-                                onLogoClick = { navigateTopLevel(PaperPilotRoutes.HOME) },
-                                onOpenTemplateEditor = { preset ->
-                                    activeTemplatePreset = preset
-                                    navController.navigate(PaperPilotRoutes.TEMPLATE_EDITOR)
-                                },
-                                onLaunchTool = { launchTool(it) },
-                                onGenerateAiCreation = { prompt ->
-                                    viewModel.generateAiCreativeDraft(prompt) { heading, subheading, body ->
-                                        activeTemplatePreset = StudioTemplatePreset(
-                                            id = "ai_${System.currentTimeMillis()}",
-                                            title = prompt.take(28),
-                                            category = "AI Draft",
-                                            subtitle = "Generated with PaperPilot AI",
-                                            defaultHeading = heading,
-                                            defaultSubheading = subheading,
-                                            defaultBody = body,
-                                            accentHex = 0xFF2563EB,
-                                            surfaceTintHex = 0xFFEFF6FF
-                                        )
+                            if (PdfToolId.PDF_TEMPLATES !in accessState.availableToolIds) {
+                                LockedToolGateScreen(
+                                    tool = PdfToolId.PDF_TEMPLATES,
+                                    onBack = { navController.popBackStack() },
+                                    onLogin = { navController.navigate(PaperPilotRoutes.AUTH) }
+                                )
+                            } else {
+                                CreateScreen(
+                                    user = authState.user,
+                                    isGeneratingAi = workspace.isProcessing,
+                                    onOpenSearch = { navController.navigate(PaperPilotRoutes.SEARCH) },
+                                    onOpenProfile = { navController.navigate(PaperPilotRoutes.PROFILE) },
+                                    onLogoClick = { navigateTopLevel(PaperPilotRoutes.HOME) },
+                                    onOpenTemplateEditor = { preset ->
+                                        activeTemplatePreset = preset
                                         navController.navigate(PaperPilotRoutes.TEMPLATE_EDITOR)
+                                    },
+                                    onLaunchTool = { launchTool(it) },
+                                    onGenerateAiCreation = { prompt ->
+                                        viewModel.generateAiCreativeDraft(prompt) { heading, subheading, body ->
+                                            activeTemplatePreset = StudioTemplatePreset(
+                                                id = "ai_${System.currentTimeMillis()}",
+                                                title = prompt.take(28),
+                                                category = "AI Draft",
+                                                subtitle = "Generated with PaperPilot AI",
+                                                defaultHeading = heading,
+                                                defaultSubheading = subheading,
+                                                defaultBody = body,
+                                                accentHex = 0xFF2563EB,
+                                                surfaceTintHex = 0xFFEFF6FF
+                                            )
+                                            navController.navigate(PaperPilotRoutes.TEMPLATE_EDITOR)
+                                        }
                                     }
-                                }
-                            )
+                                )
+                            }
                         }
 
                         // TAB 2: FILES
@@ -695,8 +790,8 @@ private fun PaperPilotRootApp(
                                 onBrowseExternalStorageSaf = {
                                     importAnyLauncher.launch(arrayOf("application/pdf"))
                                 },
-                                onOpenCreatePdf = { navController.navigate(PaperPilotRoutes.CREATE) },
-                                onOpenScanDocument = { navController.navigate(PaperPilotRoutes.SCANNER) },
+                                onOpenCreatePdf = { launchTool(PdfToolId.PDF_TEMPLATES) },
+                                onOpenScanDocument = { launchTool(PdfToolId.SCAN_TO_PDF) },
                                 onConnectCloudOAuth = { provider ->
                                     viewModel.buildCloudOAuthUri(provider).fold(
                                         onSuccess = { authUri ->
@@ -737,14 +832,16 @@ private fun PaperPilotRootApp(
                             )
                         }
 
-                        // TAB 4: TOOLS (All 20 Free PDF Tools + AdMob Native Ad)
+                        // TAB 3: TOOLS (5 Free Guest Tools + All 20 Unlocked Free After Firebase Sign-In)
                         composable(PaperPilotRoutes.TOOLS) {
                             AllToolsScreen(
                                 isExpandedScreen = isExpandedScreen,
                                 isOnline = isOnline,
                                 user = authState.user,
+                                accessState = accessState,
                                 onOpenSearch = { navController.navigate(PaperPilotRoutes.SEARCH) },
                                 onOpenProfile = { navController.navigate(PaperPilotRoutes.PROFILE) },
+                                onOpenAuth = { navController.navigate(PaperPilotRoutes.AUTH) },
                                 onLogoClick = { navigateTopLevel(PaperPilotRoutes.HOME) },
                                 onSelectTool = { launchTool(it) }
                             )
@@ -754,6 +851,7 @@ private fun PaperPilotRootApp(
                         composable(PaperPilotRoutes.SEARCH) {
                             GlobalSearchScreen(
                                 documents = documents,
+                                accessState = accessState,
                                 onBack = { navController.popBackStack() },
                                 onOpenDocument = { path ->
                                     activeWorkspaceMode = WorkspaceMode.READ
@@ -762,28 +860,22 @@ private fun PaperPilotRootApp(
                                 },
                                 onSelectTool = { launchTool(it) },
                                 onOpenTemplate = { preset ->
-                                    activeTemplatePreset = preset
-                                    navController.navigate(PaperPilotRoutes.TEMPLATE_EDITOR)
+                                    if (!viewModel.toolAccessManager.isToolUnlocked(PdfToolId.PDF_TEMPLATES)) {
+                                        lockedToolPromptTarget = PdfToolId.PDF_TEMPLATES
+                                    } else {
+                                        activeTemplatePreset = preset
+                                        navController.navigate(PaperPilotRoutes.TEMPLATE_EDITOR)
+                                    }
                                 }
                             )
                         }
 
-                        // LOGIN & SIGNUP (Google Sign-In + Local Profile Sign-Up/Sign-In + Guest Mode)
+                        // LOGIN & SIGNUP (Strict Firebase Google Sign-In + Guest Mode)
                         composable(PaperPilotRoutes.AUTH) {
                             AuthScreen(
                                 authState = authState,
                                 onSignInWithGoogle = { act ->
                                     viewModel.signInWithGoogle(act) {
-                                        navController.popBackStack()
-                                    }
-                                },
-                                onCreateLocalProfile = { fullName, email ->
-                                    viewModel.createLocalProfile(fullName, email) {
-                                        navController.popBackStack()
-                                    }
-                                },
-                                onSignInLocalProfile = { email ->
-                                    viewModel.signInLocalProfile(email) {
                                         navController.popBackStack()
                                     }
                                 },
@@ -800,6 +892,7 @@ private fun PaperPilotRootApp(
                             val connectedClouds = cloudStatuses.values.count { it.isConnected && it.provider != com.example.paperpilot.cloud.CloudProviderId.PAPERPILOT_CLOUD }
                             ProfileScreen(
                                 authState = authState,
+                                accessState = accessState,
                                 documentCount = documents.size,
                                 totalWorkspaceBytes = documents.sumOf { it.fileSizeBytes.coerceAtLeast(0L) },
                                 connectedCloudCount = connectedClouds,
@@ -810,6 +903,7 @@ private fun PaperPilotRootApp(
                                 onOpenAboutPaperPilot = { navController.navigate(PaperPilotRoutes.ABOUT) },
                                 onRevokeAllCloudAccounts = { viewModel.revokeAllCloudAccounts() },
                                 onOpenSettings = { navController.navigate(PaperPilotRoutes.SETTINGS) },
+                                onOpenConfiguration = { navController.navigate(PaperPilotRoutes.CONFIGURATION) },
                                 onUpdateDisplayName = { viewModel.updateDisplayName(it) },
                                 onSignOut = { viewModel.signOut(context) },
                                 onDeleteAccount = { viewModel.deleteAccount(context) },
@@ -887,74 +981,108 @@ private fun PaperPilotRootApp(
                                 onSetScanQuality = { viewModel.setScanQuality(it) },
                                 onSetOcrLanguage = { viewModel.setOcrLanguage(it) },
                                 onSetCompressionQuality = { viewModel.setCompressionQuality(it) },
-                                onClearTempCache = { viewModel.clearTempCache() }
+                                onClearTempCache = { viewModel.clearTempCache() },
+                                onOpenConfiguration = { navController.navigate(PaperPilotRoutes.CONFIGURATION) }
                             )
                         }
 
-                        // TEMPLATE STUDIO EDITOR
+                        // CONFIGURATION & CREDENTIALS DIAGNOSTICS DASHBOARD
+                        composable(PaperPilotRoutes.CONFIGURATION) {
+                            ConfigurationDashboardScreen(
+                                onBack = { navController.popBackStack() },
+                                onShowMessage = { viewModel.showStatusMessage(it) }
+                            )
+                        }
+
+                        // TEMPLATE STUDIO EDITOR (Route-Guarded: Authenticated Only)
                         composable(PaperPilotRoutes.TEMPLATE_EDITOR) {
-                            TemplateStudioEditorScreen(
-                                preset = activeTemplatePreset,
-                                onBack = { navController.popBackStack() },
-                                onExportedPdfReady = { file ->
-                                    activeWorkspaceMode = WorkspaceMode.READ
-                                    viewModel.registerAndOpenGeneratedPdf(file)
-                                    navController.navigate(PaperPilotRoutes.WORKSPACE)
-                                },
-                                onExportedImageReady = { file ->
-                                    viewModel.showStatusMessage("Exported image '${file.name}'")
-                                    shareFile(file.absolutePath)
-                                }
-                            )
+                            if (PdfToolId.PDF_TEMPLATES !in accessState.availableToolIds) {
+                                LockedToolGateScreen(
+                                    tool = PdfToolId.PDF_TEMPLATES,
+                                    onBack = { navController.popBackStack() },
+                                    onLogin = { navController.navigate(PaperPilotRoutes.AUTH) }
+                                )
+                            } else {
+                                TemplateStudioEditorScreen(
+                                    preset = activeTemplatePreset,
+                                    onBack = { navController.popBackStack() },
+                                    onExportedPdfReady = { file ->
+                                        activeWorkspaceMode = WorkspaceMode.READ
+                                        viewModel.registerAndOpenGeneratedPdf(file)
+                                        navController.navigate(PaperPilotRoutes.WORKSPACE)
+                                    },
+                                    onExportedImageReady = { file ->
+                                        viewModel.showStatusMessage("Exported image '${file.name}'")
+                                        shareFile(file.absolutePath)
+                                    }
+                                )
+                            }
                         }
 
-                        // DOCUMENT SCANNER
+                        // DOCUMENT SCANNER (Route-Guarded: Authenticated Only)
                         composable(PaperPilotRoutes.SCANNER) {
-                            ScannerScreen(
-                                onBack = { navController.popBackStack() },
-                                onSaveScansAsPdf = { scans, mode, filter, crop, title ->
-                                    activeWorkspaceMode = WorkspaceMode.READ
-                                    viewModel.saveScannedBitmapsAsPdf(scans, mode, filter, crop, title)
-                                    navController.navigate(PaperPilotRoutes.WORKSPACE)
-                                },
-                                onSaveScansAsImages = { pngFile ->
-                                    viewModel.showStatusMessage("Saved scan image '${pngFile.name}'")
-                                    shareFile(pngFile.absolutePath)
-                                }
-                            )
+                            if (PdfToolId.SCAN_TO_PDF !in accessState.availableToolIds) {
+                                LockedToolGateScreen(
+                                    tool = PdfToolId.SCAN_TO_PDF,
+                                    onBack = { navController.popBackStack() },
+                                    onLogin = { navController.navigate(PaperPilotRoutes.AUTH) }
+                                )
+                            } else {
+                                ScannerScreen(
+                                    onBack = { navController.popBackStack() },
+                                    onSaveScansAsPdf = { scans, mode, filter, crop, title ->
+                                        activeWorkspaceMode = WorkspaceMode.READ
+                                        viewModel.saveScannedBitmapsAsPdf(scans, mode, filter, crop, title)
+                                        navController.navigate(PaperPilotRoutes.WORKSPACE)
+                                    },
+                                    onSaveScansAsImages = { pngFile ->
+                                        viewModel.showStatusMessage("Saved scan image '${pngFile.name}'")
+                                        shareFile(pngFile.absolutePath)
+                                    }
+                                )
+                            }
                         }
 
-                        // AI PDF ASSISTANT
+                        // AI PDF ASSISTANT (Route-Guarded: Authenticated Only)
                         composable(PaperPilotRoutes.AI) {
-                            AiWorkspaceScreen(
-                                documents = documents,
-                                workspace = workspace,
-                                aiState = aiState,
-                                isOnline = isOnline,
-                                generativeAiEnabled = preferences.generativeAiEnabled,
-                                studentExperienceEnabled = preferences.studentExperienceEnabled,
-                                onBack = { navController.popBackStack() },
-                                onOpenPreferences = { navController.navigate(PaperPilotRoutes.PREFERENCES) },
-                                onGrantConsent = { viewModel.grantAiConsentForDocument(it) },
-                                onRunOfflineAnalysis = { path, q -> viewModel.runOfflineDocumentAnalysis(path, q) },
-                                onRunAiAction = { path, action, q, lang -> viewModel.runAiWorkspaceAction(path, action, q, lang) },
-                                onSaveOutputAsPdf = { title, text -> viewModel.saveAiOutputAsPdf(title, text) },
-                                onOpenPageCitation = { path, pageIdx ->
-                                    activeWorkspaceMode = WorkspaceMode.READ
-                                    viewModel.openDocument(path, initialPageIndex = pageIdx)
-                                    navController.navigate(PaperPilotRoutes.WORKSPACE)
-                                }
-                            )
+                            if (PdfToolId.AI_ASSISTANT !in accessState.availableToolIds) {
+                                LockedToolGateScreen(
+                                    tool = PdfToolId.AI_ASSISTANT,
+                                    onBack = { navController.popBackStack() },
+                                    onLogin = { navController.navigate(PaperPilotRoutes.AUTH) }
+                                )
+                            } else {
+                                AiWorkspaceScreen(
+                                    documents = documents,
+                                    workspace = workspace,
+                                    aiState = aiState,
+                                    isOnline = isOnline,
+                                    generativeAiEnabled = preferences.generativeAiEnabled,
+                                    studentExperienceEnabled = preferences.studentExperienceEnabled,
+                                    onBack = { navController.popBackStack() },
+                                    onOpenPreferences = { navController.navigate(PaperPilotRoutes.PREFERENCES) },
+                                    onGrantConsent = { viewModel.grantAiConsentForDocument(it) },
+                                    onRunOfflineAnalysis = { path, q -> viewModel.runOfflineDocumentAnalysis(path, q) },
+                                    onRunAiAction = { path, action, q, lang -> viewModel.runAiWorkspaceAction(path, action, q, lang) },
+                                    onSaveOutputAsPdf = { title, text -> viewModel.saveAiOutputAsPdf(title, text) },
+                                    onOpenPageCitation = { path, pageIdx ->
+                                        activeWorkspaceMode = WorkspaceMode.READ
+                                        viewModel.openDocument(path, initialPageIndex = pageIdx)
+                                        navController.navigate(PaperPilotRoutes.WORKSPACE)
+                                    }
+                                )
+                            }
                         }
 
-                        // FULL-SCREEN PDF VIEWER & ADVANCED EDITOR
+                        // FULL-SCREEN PDF VIEWER & ADVANCED EDITOR (READ mode always unlocked; editing modes require auth)
                         composable(PaperPilotRoutes.WORKSPACE) {
                             val activeEntity = documents.firstOrNull { it.filePath == workspace.activeDocPath }
+                            val safeInitialMode = if (accessState.isAuthenticated) activeWorkspaceMode else WorkspaceMode.READ
                             PaperPilotEditorScreen(
                                 activeDocPath = workspace.activeDocPath,
                                 openTabPaths = workspace.openTabPaths,
                                 initialPageIndex = workspace.currentPageIndex,
-                                initialMode = activeWorkspaceMode,
+                                initialMode = safeInitialMode,
                                 formFields = workspace.formFields,
                                 bookmarks = bookmarks,
                                 isStarred = activeEntity?.starred == true,
@@ -1048,72 +1176,146 @@ private fun PaperPilotRootApp(
                             )
                         }
 
-                        // BULK SIGNATURE STUDIO
+                        // BULK SIGNATURE STUDIO (Route-Guarded: Authenticated Only)
                         composable(PaperPilotRoutes.BULK_SIGN) {
-                            BulkSignatureStudioScreen(
-                                workspaceDocuments = documents,
-                                onBack = { navController.popBackStack() },
-                                onOpenSignedPdfInWorkspace = { path ->
-                                    activeWorkspaceMode = WorkspaceMode.READ
-                                    viewModel.openDocument(path)
-                                    navController.navigate(PaperPilotRoutes.WORKSPACE)
-                                },
-                                onShareFile = { shareFile(it) }
-                            )
+                            if (PdfToolId.BULK_SIGN_PDF !in accessState.availableToolIds) {
+                                LockedToolGateScreen(
+                                    tool = PdfToolId.BULK_SIGN_PDF,
+                                    onBack = { navController.popBackStack() },
+                                    onLogin = { navController.navigate(PaperPilotRoutes.AUTH) }
+                                )
+                            } else {
+                                BulkSignatureStudioScreen(
+                                    workspaceDocuments = documents,
+                                    onBack = { navController.popBackStack() },
+                                    onOpenSignedPdfInWorkspace = { path ->
+                                        activeWorkspaceMode = WorkspaceMode.READ
+                                        viewModel.openDocument(path)
+                                        navController.navigate(PaperPilotRoutes.WORKSPACE)
+                                    },
+                                    onShareFile = { shareFile(it) }
+                                )
+                            }
                         }
 
-                        // STANDALONE TOOL WORKFLOWS
+                        // STANDALONE TOOL WORKFLOWS (Route-Guarded against Guest deep links)
                         composable(
                             route = PaperPilotRoutes.TOOL_DETAIL,
                             arguments = listOf(navArgument("toolName") { type = NavType.StringType })
                         ) { entry ->
                             val raw = entry.arguments?.getString("toolName")
                             val toolId = PdfToolId.entries.firstOrNull { it.name == raw } ?: PdfToolId.MERGE_PDF
-                            ToolsWorkflowScreen(
-                                toolId = toolId,
-                                documents = documents,
-                                workspace = workspace,
-                                onBack = { navController.popBackStack() },
-                                onOpenDocumentInWorkspace = { path ->
-                                    activeWorkspaceMode = WorkspaceMode.READ
-                                    viewModel.openDocument(path)
-                                    navController.navigate(PaperPilotRoutes.WORKSPACE)
-                                },
-                                onImportExternalDocument = {
-                                    importAnyLauncher.launch(
-                                        arrayOf(
-                                            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                                            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                                            "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-                                            "application/pdf"
+                            if (toolId !in accessState.availableToolIds) {
+                                LockedToolGateScreen(
+                                    tool = toolId,
+                                    onBack = { navController.popBackStack() },
+                                    onLogin = { navController.navigate(PaperPilotRoutes.AUTH) }
+                                )
+                            } else {
+                                ToolsWorkflowScreen(
+                                    toolId = toolId,
+                                    documents = documents,
+                                    workspace = workspace,
+                                    onBack = { navController.popBackStack() },
+                                    onOpenDocumentInWorkspace = { path ->
+                                        activeWorkspaceMode = WorkspaceMode.READ
+                                        viewModel.openDocument(path)
+                                        navController.navigate(PaperPilotRoutes.WORKSPACE)
+                                    },
+                                    onImportExternalDocument = {
+                                        importAnyLauncher.launch(
+                                            arrayOf(
+                                                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                                                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                                                "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+                                                "application/pdf"
+                                            )
                                         )
-                                    )
-                                },
-                                onMergePdfs = { paths, out -> viewModel.mergeDocuments(paths, out) },
-                                onSplitRange = { path, s, e -> viewModel.splitDocumentByRange(path, s, e) },
-                                onSplitSingles = { path -> viewModel.splitDocumentIntoSingles(path) },
-                                onSplitEqualSections = { path, parts -> viewModel.splitDocumentIntoEqualSections(path, parts) },
-                                onSplitByFileSize = { path, maxKb -> viewModel.splitDocumentByFileSize(path, maxKb) },
-                                onOrganizePages = { path, order, rots, crop, blank ->
-                                    viewModel.applyPageOrganization(path, order, rots, crop, blank)
-                                },
-                                onCompressPdf = { path, preset, qual, kb -> viewModel.compressDocument(path, preset, qual, kb) },
-                                onRepairValidatePdf = { path -> viewModel.repairAndValidateDocument(path) },
-                                onConvertPdf = { path, fmt -> viewModel.convertPdfToOfficeOrFormat(path, fmt) },
-                                onConvertTextOrHtml = { title, body, isHtml -> viewModel.convertTextOrHtmlToPdf(title, body, isHtml) },
-                                onConvertImagesToPdf = { uris, name -> viewModel.convertImageUrisToPdf(uris, name) },
-                                onProtectPdf = { path, u, o, p, c, m, s -> viewModel.protectDocument(path, u, o, p, c, m, s) },
-                                onUnlockPdf = { path, pass -> viewModel.unlockDocument(path, pass) },
-                                onScrubMetadata = { path -> viewModel.scrubMetadata(path) },
-                                onComparePdfs = { l, r -> viewModel.compareTwoDocuments(l, r) },
-                                onRunOcr = { path, lang, searchable, extractTxt -> viewModel.runOcr(path, lang, searchable, extractTxt) },
-                                onRunBatch = { paths, op, wm -> viewModel.runBatch(paths, op, wm) },
-                                onCreateFromTemplate = { tpl, h, b, name -> viewModel.createFromTemplate(tpl, h, b, name) }
-                            )
+                                    },
+                                    onMergePdfs = { paths, out -> viewModel.mergeDocuments(paths, out) },
+                                    onSplitRange = { path, s, e -> viewModel.splitDocumentByRange(path, s, e) },
+                                    onSplitSingles = { path -> viewModel.splitDocumentIntoSingles(path) },
+                                    onSplitEqualSections = { path, parts -> viewModel.splitDocumentIntoEqualSections(path, parts) },
+                                    onSplitByFileSize = { path, maxKb -> viewModel.splitDocumentByFileSize(path, maxKb) },
+                                    onOrganizePages = { path, order, rots, crop, blank ->
+                                        viewModel.applyPageOrganization(path, order, rots, crop, blank)
+                                    },
+                                    onCompressPdf = { path, preset, qual, kb -> viewModel.compressDocument(path, preset, qual, kb) },
+                                    onRepairValidatePdf = { path -> viewModel.repairAndValidateDocument(path) },
+                                    onConvertPdf = { path, fmt -> viewModel.convertPdfToOfficeOrFormat(path, fmt) },
+                                    onConvertTextOrHtml = { title, body, isHtml -> viewModel.convertTextOrHtmlToPdf(title, body, isHtml) },
+                                    onConvertImagesToPdf = { uris, name -> viewModel.convertImageUrisToPdf(uris, name) },
+                                    onProtectPdf = { path, u, o, p, c, m, s -> viewModel.protectDocument(path, u, o, p, c, m, s) },
+                                    onUnlockPdf = { path, pass -> viewModel.unlockDocument(path, pass) },
+                                    onScrubMetadata = { path -> viewModel.scrubMetadata(path) },
+                                    onComparePdfs = { l, r -> viewModel.compareTwoDocuments(l, r) },
+                                    onRunOcr = { path, lang, searchable, extractTxt -> viewModel.runOcr(path, lang, searchable, extractTxt) },
+                                    onRunBatch = { paths, op, wm -> viewModel.runBatch(paths, op, wm) },
+                                    onCreateFromTemplate = { tpl, h, b, name -> viewModel.createFromTemplate(tpl, h, b, name) }
+                                )
+                            }
                         }
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun LockedToolGateScreen(
+    tool: PdfToolId,
+    onBack: () -> Unit,
+    onLogin: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(24.dp)
+            .testTag("locked_tool_gate_screen"),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        IconButton(
+            onClick = onBack,
+            modifier = Modifier.align(Alignment.Start)
+        ) {
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+        }
+        Spacer(Modifier.height(24.dp))
+        Icon(
+            Icons.Filled.Lock,
+            contentDescription = null,
+            tint = PaperIndigo,
+            modifier = Modifier.size(48.dp)
+        )
+        Spacer(Modifier.height(14.dp))
+        Text(
+            text = "${tool.title} requires a free account",
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
+            textAlign = TextAlign.Center
+        )
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = "Guest Mode includes 5 essential PDF tools. Sign in free with Google to unlock all 20 PDF tools and private cloud sync with zero subscriptions.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center
+        )
+        Spacer(Modifier.height(22.dp))
+        Button(
+            onClick = onLogin,
+            shape = RoundedCornerShape(12.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = PaperIndigo),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(50.dp)
+                .testTag("locked_gate_login_button")
+        ) {
+            Icon(Icons.Filled.AccountCircle, contentDescription = null, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(8.dp))
+            Text("Login to Unlock All 20 Tools Free", fontWeight = FontWeight.SemiBold)
         }
     }
 }

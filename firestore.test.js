@@ -345,3 +345,150 @@ test("Support tickets & feature requests: owner create/query allowed; cross-user
   );
 });
 
+test("Private user profile & subcollections (settings, documents, activity): owner CRUD/list allowed; cross-user, unauth, and tampering denied", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const created = new Date(Date.now() - 5000);
+  const updated = new Date(Date.now() - 1000);
+
+  // 1. User profile create (exact UserCloudRepository.syncUserProfileOnLogin payload)
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      displayName: "Alice Pilot",
+      email: "alice@example.com",
+      photoUrl: "https://example.com/alice.png",
+      provider: "google.com",
+      createdAt: created,
+      lastLoginAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Owner read succeeds; collection list, cross-user read, and unauth read denied
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).get());
+  await assertFails(aliceDb.collection("users").get());
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).get());
+  await assertFails(unauthDb.collection("users").doc(ALICE_UID).get());
+
+  // Ghost field / planTier spoofing rejected on create
+  await assertFails(
+    bobDb.collection("users").doc(BOB_UID).set({
+      userId: BOB_UID,
+      displayName: "Bob",
+      email: "bob@example.com",
+      provider: "google.com",
+      role: "admin",
+      createdAt: created,
+      lastLoginAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Owner update displayName & lastLoginAt succeeds; immutable createdAt/provider tamper denied
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      displayName: "Alice Updated",
+      lastLoginAt: updated,
+      updatedAt: updated,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      provider: "spoofed",
+      updatedAt: updated,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      createdAt: updated,
+      updatedAt: updated,
+    })
+  );
+
+  // 2. Private settings subcollection (users/{uid}/settings/preferences)
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("settings").doc("preferences").set({
+      themeMode: "LIGHT",
+      appLanguage: "English",
+      defaultReaderMode: "CONTINUOUS",
+      ocrLanguage: "Latin / English",
+      scanQuality: "High",
+      compressionQuality: "Medium",
+      updatedAt: updated,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("settings").doc("preferences").get()
+  );
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("settings").doc("preferences").get()
+  );
+  await assertFails(
+    unauthDb.collection("users").doc(ALICE_UID).collection("settings").doc("preferences").get()
+  );
+
+  // 3. Private document metadata subcollection (users/{uid}/documents/{docId})
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("documents").doc("doc_a1b2c3d4e5f6").set({
+      title: "Signed_Contract.pdf",
+      pageCount: 4,
+      fileSizeBytes: 245760,
+      starred: true,
+      encrypted: false,
+      ocrProcessed: true,
+      lastOpenedAt: updated,
+      updatedAt: updated,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("documents").get()
+  );
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("documents").get()
+  );
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("documents").doc("doc_a1b2c3d4e5f6").delete()
+  );
+  // Future timestamp rejected
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("documents").doc("doc_future").set({
+      title: "Future.pdf",
+      pageCount: 1,
+      fileSizeBytes: 1024,
+      starred: false,
+      encrypted: false,
+      ocrProcessed: false,
+      lastOpenedAt: new Date(Date.now() + 120000),
+      updatedAt: new Date(Date.now() + 120000),
+    })
+  );
+
+  // 4. Private activity subcollection (users/{uid}/activity/{activityId})
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("activity").doc("act_123456789abc").set({
+      toolId: "MERGE_PDF",
+      documentName: "Merged_Report.pdf",
+      succeeded: true,
+      createdAt: updated,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("activity").get()
+  );
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("activity").get()
+  );
+  // Activity records are append-only (update denied)
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("activity").doc("act_123456789abc").update({
+      succeeded: false,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("activity").doc("act_123456789abc").delete()
+  );
+});
+
+

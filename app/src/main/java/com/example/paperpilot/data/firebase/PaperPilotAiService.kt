@@ -1,8 +1,10 @@
 package com.example.paperpilot.data.firebase
 
+import android.content.Context
 import android.util.Log
 import com.example.paperpilot.domain.model.AiWorkspaceAction
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.QuotaExceededException
@@ -37,10 +39,10 @@ private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
 )
 
 /**
- * Module 13: AI Workspace powered by Firebase AI Logic (Gemini 4 Hydrogen -> Gemini 3.5 Flash-Lite failover).
- * Requires explicit user upload consent before being invoked from the UI.
+ * Tool 16: AI Workspace powered by Firebase AI Logic (Gemini 4 Hydrogen -> Gemini 3.5 Flash-Lite failover).
+ * Requires verified Firebase App initialization, App Check attestation, and explicit per-document user consent.
  */
-class PaperPilotAiService {
+class PaperPilotAiService(private val appContext: Context? = null) {
 
     private val systemPrompt = content {
         text(
@@ -50,8 +52,24 @@ class PaperPilotAiService {
         )
     }
 
-    private fun createModel(modelName: String, level: ThinkingLevel): GenerativeModel =
-        Firebase.ai.generativeModel(
+    private fun ensureFirebaseInitialized() {
+        val ctx = appContext?.applicationContext
+        if (ctx != null && FirebaseApp.getApps(ctx).isEmpty()) {
+            runCatching { FirebaseApp.initializeApp(ctx) }
+        }
+        val initialized = if (ctx != null) {
+            FirebaseApp.getApps(ctx).isNotEmpty()
+        } else {
+            runCatching { FirebaseApp.getInstance() }.isSuccess
+        }
+        check(initialized) {
+            "Online AI Chat is unavailable because Firebase is not initialized in this build. Use the 100% Offline Analyzer tab instead."
+        }
+    }
+
+    private fun createModel(modelName: String, level: ThinkingLevel): GenerativeModel {
+        ensureFirebaseInitialized()
+        return Firebase.ai.generativeModel(
             modelName = modelName,
             generationConfig = generationConfig {
                 thinkingConfig = thinkingConfig {
@@ -60,6 +78,7 @@ class PaperPilotAiService {
             },
             systemInstruction = systemPrompt
         )
+    }
 
     private val primaryModel by lazy {
         createModel(modelName = "gemini-4-hydrogen", level = ThinkingLevel.LOW)
@@ -83,6 +102,7 @@ class PaperPilotAiService {
     }
 
     private suspend fun <T> runWithFallback(block: suspend (GenerativeModel) -> T): T {
+        ensureFirebaseInitialized()
         try {
             return withTimeout(PRIMARY_TIMEOUT_MS) { block(primaryModel) }
         } catch (e: TimeoutCancellationException) {
@@ -137,10 +157,6 @@ class PaperPilotAiService {
         }
     }
 
-    /**
-     * Generates a clean structured document draft (Heading / Subheading / Body) for the Create Studio
-     * using Firebase AI Logic with automatic model failover.
-     */
     suspend fun generateCreativeDraft(userPrompt: String): Triple<String, String, String> {
         val prompt = """
             Create a polished, ready-to-print document for this request: "$userPrompt".

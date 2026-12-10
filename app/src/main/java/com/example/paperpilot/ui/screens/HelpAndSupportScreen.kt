@@ -126,7 +126,7 @@ object PaperPilotHelpCatalog {
         HelpArticle(
             id = "cloud_oauth",
             category = "Cloud & Files",
-            title = "Connect or revoke Google Drive, OneDrive, Dropbox & Gmail",
+            title = "Connect or revoke Google Drive, Dropbox & Gmail",
             summary = "Secure OAuth 2.0 PKCE access with zero cloud password storage.",
             steps = "1. Open Files and select a cloud provider.\n2. Tap Connect OAuth (or use Android System Picker immediately).\n3. To disconnect, open the provider in Files and tap Revoke — tokens are wiped from Android Keystore immediately."
         ),

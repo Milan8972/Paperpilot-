@@ -64,6 +64,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -83,6 +84,7 @@ import com.example.paperpilot.domain.model.AnnotationTool
 import com.example.paperpilot.domain.model.FormFieldType
 import com.example.paperpilot.domain.model.FormFieldValue
 import com.example.paperpilot.domain.model.WorkspaceMode
+import com.example.paperpilot.editor.engine.SignatureImageStore
 import com.example.paperpilot.editor.model.EditorTab
 import com.example.paperpilot.editor.model.EditorToolMode
 import com.example.paperpilot.editor.viewmodel.PdfEditorViewModel
@@ -196,6 +198,13 @@ fun PaperPilotEditorScreen(
     var isLoadingLiquidMode by remember(activeDocPath) { mutableStateOf(false) }
     var liquidModeDoc by remember(activeDocPath) { mutableStateOf<LiquidModeDocument?>(null) }
     var liquidFontScale by remember { mutableFloatStateOf(1.0f) }
+    var savedSignatureStoreVersion by remember { mutableIntStateOf(0) }
+    val savedSignatureImageFile = remember(savedSignatureStoreVersion) {
+        SignatureImageStore.getReusableSignatureFile(context, isInitials = false)
+    }
+    val savedInitialsImageFile = remember(savedSignatureStoreVersion) {
+        SignatureImageStore.getReusableSignatureFile(context, isInitials = true)
+    }
 
     LaunchedEffect(activeDocPath, initialPageIndex, mappedInitialTab) {
         if (activeDocPath != null) {
@@ -710,8 +719,12 @@ fun PaperPilotEditorScreen(
                 onResizeText = { id, w, h -> editorViewModel.resizeTextBlock(id, w, h, recordUndo = false) },
                 onDeleteSelectedText = { editorViewModel.deleteSelectedText() },
                 onMoveImage = { id, x, y -> editorViewModel.moveImageObject(id, x, y, recordUndo = false) },
+                onMoveImageDelta = { id, dx, dy -> editorViewModel.moveImageObjectByDelta(id, dx, dy) },
                 onResizeImage = { id, w, h -> editorViewModel.resizeImageObject(id, w, h, recordUndo = false) },
+                onResizeImageCorner = { id, corner, dx, dy -> editorViewModel.resizeImageObjectFromCorner(id, corner, dx, dy) },
                 onRotateSelectedImage = { editorViewModel.rotateSelectedImage(90f) },
+                onRotateSelectedImageBy = { deg -> editorViewModel.rotateSelectedImage(deg) },
+                onRotateImageDelta = { id, deg -> editorViewModel.rotateImageByDelta(id, deg) },
                 onToggleImageAspectLock = { editorViewModel.toggleSelectedImageAspectLock() },
                 onRequestReplaceSelectedImage = {
                     photoPickerIsReplacing = true
@@ -773,6 +786,8 @@ fun PaperPilotEditorScreen(
                 FillAndSignBottomDock(
                     savedSignature = savedSignatureText,
                     savedInitials = savedInitialsText,
+                    savedSignatureImageFile = savedSignatureImageFile,
+                    savedInitialsImageFile = savedInitialsImageFile,
                     onOpenSignatureDialog = { isInitials -> signatureDialogIsInitials = isInitials },
                     onStampSavedSignature = { sigText ->
                         val blk = editorViewModel.addNewTextBlock(0.28f, 0.72f, sigText)
@@ -783,6 +798,10 @@ fun PaperPilotEditorScreen(
                             italic = true,
                             bold = true
                         )
+                    },
+                    onStampSavedSignatureImage = { savedFile, isInitials ->
+                        val stampCopy = SignatureImageStore.createStampCopy(context, savedFile, isInitials)
+                        editorViewModel.insertSignatureImage(stampCopy, isInitials = isInitials)
                     },
                     onStampSymbol = { label, glyph ->
                         val blk = editorViewModel.addNewTextBlock(0.35f, 0.50f, glyph)
@@ -889,6 +908,12 @@ fun PaperPilotEditorScreen(
                     italic = true,
                     bold = true
                 )
+            },
+            onSaveAndStampImage = { stampFile, initials ->
+                editorViewModel.insertSignatureImage(stampFile, isInitials = initials)
+            },
+            onSavedSignatureImageChanged = {
+                savedSignatureStoreVersion++
             }
         )
     }
