@@ -18,17 +18,10 @@ data class CredentialValidationResult(
 }
 
 /**
- * Pure format validators and credential masking helpers.
- * Rejects blank strings, placeholder tokens, and malformed IDs so integrations never
- * silently treat fake values as configured.
+ * Pure format validators and credential masking helpers for Firebase AI Logic and AdMob.
  */
 object CredentialValidators {
 
-    private val GOOGLE_OAUTH_CLIENT_ID_REGEX =
-        Regex("^\\d{6,20}-[A-Za-z0-9_-]{10,90}\\.apps\\.googleusercontent\\.com$")
-    private val DROPBOX_APP_KEY_REGEX = Regex("^[a-z0-9]{10,32}$")
-    private val ONEDRIVE_UUID_REGEX =
-        Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
     private val FIREBASE_PROJECT_ID_REGEX = Regex("^[a-z][a-z0-9-]{4,29}$")
 
     private val PLACEHOLDER_MARKERS = listOf(
@@ -67,87 +60,6 @@ object CredentialValidators {
             CredentialValidationResult(
                 CredentialValidationState.INVALID,
                 "Firebase project ID format is invalid (expected lowercase letters, digits, hyphens)."
-            )
-        }
-    }
-
-    fun validateGoogleOAuthClientId(raw: String): CredentialValidationResult {
-        val value = raw.trim()
-        if (value.isEmpty()) {
-            return CredentialValidationResult(
-                CredentialValidationState.MISSING,
-                "Not configured in AI Studio Secrets or CI environment."
-            )
-        }
-        if (isPlaceholderValue(value)) {
-            return CredentialValidationResult(
-                CredentialValidationState.INVALID,
-                "Placeholder value detected — provide a real Google Cloud OAuth 2.0 Client ID."
-            )
-        }
-        return if (GOOGLE_OAUTH_CLIENT_ID_REGEX.matches(value)) {
-            CredentialValidationResult(
-                CredentialValidationState.VALID_PRODUCTION,
-                "Valid Google OAuth 2.0 Client ID format."
-            )
-        } else {
-            CredentialValidationResult(
-                CredentialValidationState.INVALID,
-                "Invalid format — expected '<project-number>-<hash>.apps.googleusercontent.com'."
-            )
-        }
-    }
-
-    fun validateDropboxAppKey(raw: String): CredentialValidationResult {
-        val value = raw.trim()
-        if (value.isEmpty()) {
-            return CredentialValidationResult(
-                CredentialValidationState.MISSING,
-                "Not configured in AI Studio Secrets or CI environment."
-            )
-        }
-        if (isPlaceholderValue(value)) {
-            return CredentialValidationResult(
-                CredentialValidationState.INVALID,
-                "Placeholder value detected — provide a real Dropbox App Key."
-            )
-        }
-        return if (DROPBOX_APP_KEY_REGEX.matches(value)) {
-            CredentialValidationResult(
-                CredentialValidationState.VALID_PRODUCTION,
-                "Valid Dropbox OAuth 2.0 App Key format."
-            )
-        } else {
-            CredentialValidationResult(
-                CredentialValidationState.INVALID,
-                "Invalid format — Dropbox App Keys are 10–32 lowercase alphanumeric characters."
-            )
-        }
-    }
-
-    fun validateOneDriveClientId(raw: String): CredentialValidationResult {
-        val value = raw.trim()
-        if (value.isEmpty()) {
-            return CredentialValidationResult(
-                CredentialValidationState.MISSING,
-                "Not configured in AI Studio Secrets or CI environment."
-            )
-        }
-        if (isPlaceholderValue(value)) {
-            return CredentialValidationResult(
-                CredentialValidationState.INVALID,
-                "Placeholder value detected — provide a real Microsoft Entra ID Application (Client) ID."
-            )
-        }
-        return if (ONEDRIVE_UUID_REGEX.matches(value)) {
-            CredentialValidationResult(
-                CredentialValidationState.VALID_PRODUCTION,
-                "Valid Microsoft Entra ID Application (Client) UUID."
-            )
-        } else {
-            CredentialValidationResult(
-                CredentialValidationState.INVALID,
-                "Invalid format — expected standard UUID (xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx)."
             )
         }
     }

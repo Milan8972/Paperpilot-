@@ -26,16 +26,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Cloud
-import androidx.compose.material.icons.filled.CloudDone
-import androidx.compose.material.icons.filled.CloudQueue
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DocumentScanner
 import androidx.compose.material.icons.filled.DriveFileMove
 import androidx.compose.material.icons.filled.DriveFileRenameOutline
-import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Info
@@ -83,16 +79,11 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.example.paperpilot.auth.PaperPilotUser
-import com.example.paperpilot.cloud.CloudFileItem
-import com.example.paperpilot.cloud.CloudProviderConnectionStatus
-import com.example.paperpilot.cloud.CloudProviderId
 import com.example.paperpilot.data.local.LocalDocumentEntity
 import com.example.paperpilot.data.local.ProcessingJobEntity
 import com.example.paperpilot.engine.PdfEngineCore
 import com.example.paperpilot.ui.components.PaperPilotAppTopBar
 import com.example.paperpilot.ui.components.PdfThumbnailBox
-import com.example.paperpilot.ui.viewmodel.CloudTransferState
 import com.example.ui.theme.PaperIndigo
 import com.example.ui.theme.StatusAmber
 import com.example.ui.theme.StatusCrimson
@@ -103,12 +94,11 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * MODULE 1: Complete PaperPilot Files Screen:
- * Header: PaperPilot logo, Search icon, User profile icon, Files heading.
- * 8 File Sources: On This Device, Photos (with reorder-to-PDF), Google Drive, OneDrive,
- * Dropbox, PDFs from Emails (Gmail), Browse More Files, and PaperPilot Cloud Storage.
- * Bottom-right blue circular + FAB with 6 functional actions:
- * Select PDF, Select Images, Create PDF, Scan Document, Import from Cloud, Import from Device.
+ * Local-First PaperPilot Files Screen:
+ * Header: PaperPilot logo, Search icon, Settings & Menu icon, Files heading.
+ * Local Sources: On This Device, Photos (with reorder-to-PDF), and Android System File Picker (SAF).
+ * Bottom-right blue circular + FAB with 5 local actions:
+ * Select PDF, Select Images, Create PDF, Scan Document, Import from Device.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -117,14 +107,7 @@ fun FilesScreen(
     starredDocuments: List<LocalDocumentEntity>,
     history: List<ProcessingJobEntity>,
     localFolders: List<String>,
-    user: PaperPilotUser? = null,
     initialInLocalBrowser: Boolean = false,
-    cloudStatuses: Map<CloudProviderId, CloudProviderConnectionStatus> = emptyMap(),
-    cloudItems: List<CloudFileItem> = emptyList(),
-    isCloudLoading: Boolean = false,
-    cloudErrorMessage: String? = null,
-    cloudSuccessMessage: String? = null,
-    cloudTransfer: CloudTransferState? = null,
     onOpenSearch: () -> Unit = {},
     onOpenProfile: () -> Unit = {},
     onOpenPickerPdf: () -> Unit,
@@ -133,18 +116,6 @@ fun FilesScreen(
     onBrowseExternalStorageSaf: () -> Unit = onOpenPickerPdf,
     onOpenCreatePdf: () -> Unit = {},
     onOpenScanDocument: () -> Unit = {},
-    onConnectCloudOAuth: (CloudProviderId) -> Unit = {},
-    onDisconnectCloudRevoke: (CloudProviderId) -> Unit = {},
-    onRefreshCloudFiles: (CloudProviderId, String, String) -> Unit = { _, _, _ -> },
-    onDownloadCloudFile: (CloudFileItem) -> Unit = {},
-    onDownloadMultipleCloudFiles: (List<CloudFileItem>) -> Unit = {},
-    onUploadLocalPdfToCloud: (CloudProviderId, LocalDocumentEntity, String) -> Unit = { _, _, _ -> },
-    onCreateCloudFolder: (CloudProviderId, String, String) -> Unit = { _, _, _ -> },
-    onRenameCloudItem: (CloudProviderId, CloudFileItem, String, String) -> Unit = { _, _, _, _ -> },
-    onDeleteCloudItems: (CloudProviderId, List<CloudFileItem>, String) -> Unit = { _, _, _ -> },
-    onOpenConfigDiagnostics: () -> Unit = {},
-    onDismissCloudFeedback: () -> Unit = {},
-    onOpenSignIn: () -> Unit = {},
     onOpenDocument: (String) -> Unit,
     onToggleStar: (LocalDocumentEntity) -> Unit,
     onRenameDocument: (LocalDocumentEntity, String) -> Unit,
@@ -156,7 +127,6 @@ fun FilesScreen(
     onLogoClick: () -> Unit = {}
 ) {
     var inLocalBrowser by remember { mutableStateOf(initialInLocalBrowser) }
-    var activeCloudProvider by remember { mutableStateOf<CloudProviderId?>(null) }
     var showFabMenuSheet by remember { mutableStateOf(false) }
 
     if (inLocalBrowser) {
@@ -181,41 +151,6 @@ fun FilesScreen(
         return
     }
 
-    activeCloudProvider?.let { provider ->
-        val status = cloudStatuses[provider] ?: CloudProviderConnectionStatus(
-            provider = provider,
-            isOAuthConfigured = false,
-            isConnected = false,
-            statusDetail = "Tap Connect or use Android System Picker"
-        )
-        CloudSourceBrowserScreen(
-            provider = provider,
-            connectionStatus = status,
-            items = cloudItems.filter { it.provider == provider },
-            localDocuments = documents,
-            isLoading = isCloudLoading,
-            errorMessage = cloudErrorMessage,
-            successMessage = cloudSuccessMessage,
-            transferState = cloudTransfer,
-            onBack = { activeCloudProvider = null },
-            onSwitchProvider = { target -> activeCloudProvider = target },
-            onConnectOAuth = onConnectCloudOAuth,
-            onDisconnectRevoke = onDisconnectCloudRevoke,
-            onRefreshFiles = onRefreshCloudFiles,
-            onDownloadAndOpen = onDownloadCloudFile,
-            onDownloadMultiple = onDownloadMultipleCloudFiles,
-            onUploadLocalPdf = onUploadLocalPdfToCloud,
-            onCreateFolder = onCreateCloudFolder,
-            onRenameItem = onRenameCloudItem,
-            onDeleteItems = onDeleteCloudItems,
-            onBrowseViaSystemPicker = onOpenPickerPdf,
-            onOpenConfigDiagnostics = onOpenConfigDiagnostics,
-            onDismissFeedback = onDismissCloudFeedback,
-            onOpenSignIn = onOpenSignIn
-        )
-        return
-    }
-
     val workspaceBytes = remember(documents) { documents.sumOf { it.fileSizeBytes.coerceAtLeast(0L) } }
 
     Box(
@@ -229,7 +164,6 @@ fun FilesScreen(
         ) {
             item {
                 PaperPilotAppTopBar(
-                    user = user,
                     onOpenSearch = onOpenSearch,
                     onOpenProfile = onOpenProfile,
                     onLogoClick = onLogoClick
@@ -251,7 +185,7 @@ fun FilesScreen(
                     icon = Icons.Filled.PhoneAndroid,
                     iconTint = Color(0xFF1F2937),
                     title = "On This Device",
-                    subtitle = "${documents.size} PDF(s) • ${PdfEngineCore.formatBytes(workspaceBytes)} • SAF & External Storage",
+                    subtitle = "${documents.size} PDF(s) • ${PdfEngineCore.formatBytes(workspaceBytes)}",
                     trailingIsPlus = false,
                     connected = false,
                     testTag = "source_on_this_device",
@@ -270,121 +204,6 @@ fun FilesScreen(
                     onClick = onImportImages
                 )
                 HorizontalDivider(modifier = Modifier.padding(start = 66.dp), color = MaterialTheme.colorScheme.outlineVariant)
-            }
-
-            // Unified Cloud Storage Quick Selector (Google Drive • Dropbox • Android System Picker)
-            item {
-                val gdriveStatusQuick = cloudStatuses[CloudProviderId.GOOGLE_DRIVE]
-                val dropboxStatusQuick = cloudStatuses[CloudProviderId.DROPBOX]
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 18.dp, vertical = 12.dp)
-                        .testTag("unified_cloud_storage_hub"),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text(
-                        text = "Cloud Storage",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        UnifiedCloudProviderTile(
-                            icon = Icons.Filled.CloudQueue,
-                            tint = Color(0xFF16A34A),
-                            title = "Google Drive",
-                            badge = when {
-                                gdriveStatusQuick?.isConnected == true -> "Connected"
-                                gdriveStatusQuick?.isOAuthConfigured == true -> "Connect"
-                                else -> "Setup"
-                            },
-                            badgeColor = when {
-                                gdriveStatusQuick?.isConnected == true -> StatusEmerald
-                                gdriveStatusQuick?.isOAuthConfigured == true -> PaperIndigo
-                                else -> StatusAmber
-                            },
-                            testTag = "hub_provider_google_drive",
-                            modifier = Modifier.weight(1f),
-                            onClick = { activeCloudProvider = CloudProviderId.GOOGLE_DRIVE }
-                        )
-                        UnifiedCloudProviderTile(
-                            icon = Icons.Filled.Cloud,
-                            tint = Color(0xFF0284C7),
-                            title = "Dropbox",
-                            badge = when {
-                                dropboxStatusQuick?.isConnected == true -> "Connected"
-                                dropboxStatusQuick?.isOAuthConfigured == true -> "Connect"
-                                else -> "Setup"
-                            },
-                            badgeColor = when {
-                                dropboxStatusQuick?.isConnected == true -> StatusEmerald
-                                dropboxStatusQuick?.isOAuthConfigured == true -> PaperIndigo
-                                else -> StatusAmber
-                            },
-                            testTag = "hub_provider_dropbox",
-                            modifier = Modifier.weight(1f),
-                            onClick = { activeCloudProvider = CloudProviderId.DROPBOX }
-                        )
-                        UnifiedCloudProviderTile(
-                            icon = Icons.Filled.FolderOpen,
-                            tint = PaperIndigo,
-                            title = "System Picker",
-                            badge = "Ready",
-                            badgeColor = StatusEmerald,
-                            testTag = "hub_provider_system_picker",
-                            modifier = Modifier.weight(1f),
-                            onClick = onOpenPickerPdf
-                        )
-                    }
-                }
-            }
-
-            // 3. Google Drive, 4. Dropbox, 5. PDFs from Emails, 6. Browse More Files, 7. PaperPilot Cloud Storage
-            item {
-                Spacer(Modifier.height(4.dp))
-
-                val gdriveStatus = cloudStatuses[CloudProviderId.GOOGLE_DRIVE]
-                FileSourceRow(
-                    icon = Icons.Filled.CloudQueue,
-                    iconTint = Color(0xFF16A34A),
-                    title = "Google Drive",
-                    subtitle = gdriveStatus?.statusDetail ?: "Browse, search, download & save PDFs",
-                    trailingIsPlus = gdriveStatus?.isConnected != true,
-                    connected = gdriveStatus?.isConnected == true,
-                    testTag = "source_google_drive",
-                    onClick = { activeCloudProvider = CloudProviderId.GOOGLE_DRIVE }
-                )
-                HorizontalDivider(modifier = Modifier.padding(start = 66.dp), color = MaterialTheme.colorScheme.outlineVariant)
-
-                val dropboxStatus = cloudStatuses[CloudProviderId.DROPBOX]
-                FileSourceRow(
-                    icon = Icons.Filled.Cloud,
-                    iconTint = Color(0xFF0284C7),
-                    title = "Dropbox",
-                    subtitle = dropboxStatus?.statusDetail ?: "Browse Dropbox folders, download & upload PDFs",
-                    trailingIsPlus = dropboxStatus?.isConnected != true,
-                    connected = dropboxStatus?.isConnected == true,
-                    testTag = "source_dropbox",
-                    onClick = { activeCloudProvider = CloudProviderId.DROPBOX }
-                )
-                HorizontalDivider(modifier = Modifier.padding(start = 66.dp), color = MaterialTheme.colorScheme.outlineVariant)
-
-                val gmailStatus = cloudStatuses[CloudProviderId.GMAIL_ATTACHMENTS]
-                FileSourceRow(
-                    icon = Icons.Filled.Email,
-                    iconTint = Color(0xFFDC2626),
-                    title = "PDFs from Emails",
-                    subtitle = gmailStatus?.statusDetail ?: "Read-only Gmail PDF attachment finder",
-                    trailingIsPlus = gmailStatus?.isConnected != true,
-                    connected = gmailStatus?.isConnected == true,
-                    testTag = "source_email_pdfs",
-                    onClick = { activeCloudProvider = CloudProviderId.GMAIL_ATTACHMENTS }
-                )
-                HorizontalDivider(modifier = Modifier.padding(start = 66.dp), color = MaterialTheme.colorScheme.outlineVariant)
 
                 FileSourceRow(
                     icon = Icons.Filled.FolderOpen,
@@ -395,19 +214,6 @@ fun FilesScreen(
                     connected = false,
                     testTag = "source_browse_more",
                     onClick = onImportAnyDocument
-                )
-                HorizontalDivider(modifier = Modifier.padding(start = 66.dp), color = MaterialTheme.colorScheme.outlineVariant)
-
-                val ppCloudStatus = cloudStatuses[CloudProviderId.PAPERPILOT_CLOUD]
-                FileSourceRow(
-                    icon = Icons.Filled.CloudDone,
-                    iconTint = PaperIndigo,
-                    title = "PaperPilot Cloud Storage",
-                    subtitle = ppCloudStatus?.statusDetail ?: "Synced cloud documents & local cloud cache",
-                    trailingIsPlus = false,
-                    connected = ppCloudStatus?.isConnected == true,
-                    testTag = "source_paperpilot_cloud",
-                    onClick = { activeCloudProvider = CloudProviderId.PAPERPILOT_CLOUD }
                 )
             }
 
@@ -523,17 +329,6 @@ fun FilesScreen(
                     subtitle = "Capture multi-page document scans with camera",
                     testTag = "fab_action_scan_document",
                     onClick = { showFabMenuSheet = false; onOpenScanDocument() }
-                )
-                FabSheetActionRow(
-                    icon = Icons.Filled.CloudQueue,
-                    iconTint = Color(0xFF16A34A),
-                    title = "Import from Cloud",
-                    subtitle = "Browse Google Drive, Dropbox or Gmail",
-                    testTag = "fab_action_import_cloud",
-                    onClick = {
-                        showFabMenuSheet = false
-                        activeCloudProvider = CloudProviderId.GOOGLE_DRIVE
-                    }
                 )
                 FabSheetActionRow(
                     icon = Icons.Filled.FolderOpen,
@@ -805,12 +600,12 @@ private fun OnThisDeviceFileBrowser(
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = onOpenPickerPdf, modifier = Modifier.weight(1f).testTag("files_open_pdf_button")) {
-                    Text("Browse SAF")
+                    Text("Open PDF")
                 }
                 OutlinedButton(onClick = onBrowseExternalStorageSaf, modifier = Modifier.weight(1f).testTag("files_external_saf_button")) {
                     Icon(Icons.Filled.FolderOpen, null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("External")
+                    Text("Add PDFs")
                 }
                 OutlinedButton(onClick = onImportAnyDocument, modifier = Modifier.weight(1f).testTag("files_import_button")) {
                     Icon(Icons.Filled.UploadFile, null, modifier = Modifier.size(16.dp))
@@ -976,58 +771,4 @@ private fun OnThisDeviceFileBrowser(
     }
 }
 
-@Composable
-private fun UnifiedCloudProviderTile(
-    icon: ImageVector,
-    tint: Color,
-    title: String,
-    badge: String,
-    badgeColor: Color,
-    testTag: String,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit
-) {
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = modifier
-            .clickable(onClick = onClick)
-            .testTag(testTag)
-    ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 12.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(36.dp)
-                    .background(tint.copy(alpha = 0.12f), CircleShape),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
-            }
-            Text(
-                text = title,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Surface(
-                shape = RoundedCornerShape(50),
-                color = badgeColor.copy(alpha = 0.14f)
-            ) {
-                Text(
-                    text = badge,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = badgeColor,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                )
-            }
-        }
-    }
-}
 

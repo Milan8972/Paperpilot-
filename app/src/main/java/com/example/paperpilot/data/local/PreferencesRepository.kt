@@ -56,14 +56,12 @@ data class UserPreferences(
     val defaultScanQuality: String = "High",
     val defaultOcrLanguage: String = "English",
     val defaultCompressionQuality: String = "Balanced",
-    val isGuestMode: Boolean = false,
     val hasCompletedOnboarding: Boolean = true,
     val savedSignatureText: String = "",
     val savedInitialsText: String = "",
 
     // Module 3: Preferences — Notifications
     val processingNotificationsEnabled: Boolean = true,
-    val cloudUploadNotificationsEnabled: Boolean = true,
 
     // Module 3: Generative AI & Study Experience
     val generativeAiEnabled: Boolean = true,
@@ -112,13 +110,11 @@ class PreferencesRepository(private val context: Context) {
         val SCAN_QUALITY = stringPreferencesKey("scan_quality")
         val OCR_LANGUAGE = stringPreferencesKey("ocr_language")
         val COMPRESSION_QUALITY = stringPreferencesKey("compression_quality")
-        val GUEST_MODE = booleanPreferencesKey("guest_mode")
         val ONBOARDING_DONE = booleanPreferencesKey("onboarding_done")
         val SAVED_SIGNATURE_TEXT = stringPreferencesKey("saved_signature_text")
         val SAVED_INITIALS_TEXT = stringPreferencesKey("saved_initials_text")
 
         val PROCESSING_NOTIFICATIONS = booleanPreferencesKey("processing_notifications_enabled")
-        val CLOUD_UPLOAD_NOTIFICATIONS = booleanPreferencesKey("cloud_upload_notifications_enabled")
         val GENERATIVE_AI_ENABLED = booleanPreferencesKey("generative_ai_enabled")
         val STUDENT_EXPERIENCE_ENABLED = booleanPreferencesKey("student_experience_enabled")
         val OPEN_IMAGES_IN_EDITOR = booleanPreferencesKey("open_images_in_editor")
@@ -154,12 +150,10 @@ class PreferencesRepository(private val context: Context) {
             defaultScanQuality = prefs[Keys.SCAN_QUALITY] ?: "High",
             defaultOcrLanguage = prefs[Keys.OCR_LANGUAGE] ?: "English",
             defaultCompressionQuality = prefs[Keys.COMPRESSION_QUALITY] ?: "Balanced",
-            isGuestMode = prefs[Keys.GUEST_MODE] ?: false,
             hasCompletedOnboarding = prefs[Keys.ONBOARDING_DONE] ?: true,
             savedSignatureText = prefs[Keys.SAVED_SIGNATURE_TEXT] ?: "",
             savedInitialsText = prefs[Keys.SAVED_INITIALS_TEXT] ?: "",
             processingNotificationsEnabled = prefs[Keys.PROCESSING_NOTIFICATIONS] ?: true,
-            cloudUploadNotificationsEnabled = prefs[Keys.CLOUD_UPLOAD_NOTIFICATIONS] ?: true,
             generativeAiEnabled = prefs[Keys.GENERATIVE_AI_ENABLED] ?: true,
             studentExperienceEnabled = prefs[Keys.STUDENT_EXPERIENCE_ENABLED] ?: false,
             openImagesInEditor = prefs[Keys.OPEN_IMAGES_IN_EDITOR] ?: true,
@@ -213,10 +207,6 @@ class PreferencesRepository(private val context: Context) {
         context.paperPilotDataStore.edit { it[Keys.COMPRESSION_QUALITY] = quality }
     }
 
-    suspend fun setGuestMode(enabled: Boolean) {
-        context.paperPilotDataStore.edit { it[Keys.GUEST_MODE] = enabled }
-    }
-
     suspend fun setOnboardingCompleted() {
         context.paperPilotDataStore.edit { it[Keys.ONBOARDING_DONE] = true }
     }
@@ -230,10 +220,6 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setProcessingNotificationsEnabled(enabled: Boolean) {
         context.paperPilotDataStore.edit { it[Keys.PROCESSING_NOTIFICATIONS] = enabled }
-    }
-
-    suspend fun setCloudUploadNotificationsEnabled(enabled: Boolean) {
-        context.paperPilotDataStore.edit { it[Keys.CLOUD_UPLOAD_NOTIFICATIONS] = enabled }
     }
 
     suspend fun setGenerativeAiEnabled(enabled: Boolean) {

@@ -64,7 +64,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.example.paperpilot.auth.PaperPilotUser
 import com.example.paperpilot.domain.model.PdfToolId
 import com.example.paperpilot.ui.components.PaperPilotAppTopBar
 import com.example.ui.theme.PaperIndigo
@@ -272,7 +271,6 @@ private data class CreateQuickTile(
  */
 @Composable
 fun CreateScreen(
-    user: PaperPilotUser? = null,
     isGeneratingAi: Boolean = false,
     onOpenSearch: () -> Unit,
     onOpenProfile: () -> Unit,
@@ -328,7 +326,6 @@ fun CreateScreen(
         ) {
             item {
                 PaperPilotAppTopBar(
-                    user = user,
                     onOpenSearch = onOpenSearch,
                     onOpenProfile = onOpenProfile,
                     onLogoClick = onLogoClick

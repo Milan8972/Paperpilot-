@@ -57,7 +57,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.example.paperpilot.auth.PaperPilotUser
 import com.example.paperpilot.data.local.LocalDocumentEntity
 import com.example.paperpilot.engine.PdfEngineCore
 import com.example.paperpilot.ui.components.PaperPilotAppTopBar
@@ -81,7 +80,6 @@ data class PdfSpaceCollection(
 fun PdfSpacesScreen(
     spaces: List<PdfSpaceCollection>,
     documents: List<LocalDocumentEntity>,
-    user: PaperPilotUser?,
     generativeAiEnabled: Boolean,
     studentExperienceEnabled: Boolean,
     onOpenSearch: () -> Unit,
@@ -107,7 +105,6 @@ fun PdfSpacesScreen(
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
             PaperPilotAppTopBar(
-                user = user,
                 onOpenSearch = onOpenSearch,
                 onOpenProfile = onOpenProfile,
                 onLogoClick = onLogoClick

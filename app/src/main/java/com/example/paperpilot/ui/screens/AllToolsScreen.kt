@@ -30,7 +30,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudOff
-import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Card
@@ -57,10 +56,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.example.paperpilot.access.ToolAccessState
 import com.example.paperpilot.ads.PaperPilotAdManager
 import com.example.paperpilot.ads.PaperPilotNativeAdCard
-import com.example.paperpilot.auth.PaperPilotUser
 import com.example.paperpilot.domain.model.ExecutionLocality
 import com.example.paperpilot.domain.model.PdfToolId
 import com.example.paperpilot.domain.model.ToolCategory
@@ -68,7 +65,6 @@ import com.example.paperpilot.ui.components.PaperPilotAppTopBar
 import com.example.paperpilot.ui.components.ToolIconBadge
 import com.example.ui.theme.PaperIndigo
 import com.example.ui.theme.StatusAmber
-import com.example.ui.theme.StatusEmerald
 
 /**
  * Mr PaperPilot Tools Screen (100% Free — zero crowns, zero subscriptions, zero paywalls):
@@ -82,11 +78,8 @@ import com.example.ui.theme.StatusEmerald
 fun AllToolsScreen(
     isExpandedScreen: Boolean,
     isOnline: Boolean,
-    user: PaperPilotUser? = null,
-    accessState: ToolAccessState = ToolAccessState(),
     onOpenSearch: () -> Unit = {},
     onOpenProfile: () -> Unit = {},
-    onOpenAuth: () -> Unit = {},
     onLogoClick: () -> Unit = {},
     onSelectTool: (PdfToolId) -> Unit
 ) {
@@ -124,57 +117,17 @@ fun AllToolsScreen(
             .testTag("all_tools_screen")
     ) {
         PaperPilotAppTopBar(
-            user = user,
             onOpenSearch = onOpenSearch,
             onOpenProfile = onOpenProfile,
             onLogoClick = onLogoClick
         )
 
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 18.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Text(
-                text = "Tools",
-                style = MaterialTheme.typography.headlineMedium,
-                fontWeight = FontWeight.Bold
-            )
-            Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = if (accessState.isAuthenticated) StatusEmerald.copy(alpha = 0.12f) else PaperIndigo.copy(alpha = 0.12f),
-                modifier = Modifier
-                    .clickable(enabled = !accessState.isAuthenticated, onClick = onOpenAuth)
-                    .testTag("tools_access_status_pill")
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    if (!accessState.isAuthenticated) {
-                        Icon(
-                            Icons.Filled.Lock,
-                            contentDescription = "Login to unlock all tools",
-                            tint = PaperIndigo,
-                            modifier = Modifier.size(12.dp)
-                        )
-                    }
-                    Text(
-                        text = if (accessState.isAuthenticated) {
-                            "All ${accessState.totalToolCount} Free"
-                        } else {
-                            "${accessState.unlockedCount}/${accessState.totalToolCount} Guest • Login Free"
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = if (accessState.isAuthenticated) StatusEmerald else PaperIndigo
-                    )
-                }
-            }
-        }
+        Text(
+            text = "Tools",
+            style = MaterialTheme.typography.headlineMedium,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp)
+        )
 
         // Clean underlined "Search tools" bar with mic icon
         Row(
@@ -284,11 +237,9 @@ fun AllToolsScreen(
             modifier = Modifier.fillMaxSize()
         ) {
             items(visibleTools, key = { it.name }) { tool ->
-                val isLocked = tool !in accessState.availableToolIds
                 MinimalToolCard(
                     tool = tool,
                     isOnline = isOnline,
-                    isLocked = isLocked,
                     onSelectTool = onSelectTool
                 )
             }
@@ -337,22 +288,11 @@ private fun ToolsCategoryTab(
 private fun MinimalToolCard(
     tool: PdfToolId,
     isOnline: Boolean,
-    isLocked: Boolean,
     onSelectTool: (PdfToolId) -> Unit
 ) {
     val isAi = tool.locality == ExecutionLocality.ONLINE_OPTIONAL
-    val badgeColor = when {
-        isLocked -> MaterialTheme.colorScheme.onSurfaceVariant
-        isAi && !isOnline -> StatusAmber
-        isAi -> PaperIndigo
-        else -> StatusEmerald
-    }
-    val badgeText = when {
-        isLocked -> "Login"
-        isAi && !isOnline -> "Offline"
-        isAi -> "AI"
-        else -> "Free"
-    }
+    val aiBadgeColor = if (!isOnline) StatusAmber else PaperIndigo
+    val aiBadgeText = if (!isOnline) "Offline" else "AI"
 
     Card(
         shape = RoundedCornerShape(14.dp),
@@ -374,29 +314,17 @@ private fun MinimalToolCard(
                 verticalAlignment = Alignment.Top
             ) {
                 ToolIconBadge(tool)
-                Surface(
-                    shape = RoundedCornerShape(6.dp),
-                    color = badgeColor.copy(alpha = 0.11f),
-                    modifier = if (isLocked) Modifier.testTag("tool_lock_${tool.name.lowercase()}") else Modifier
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                if (isAi) {
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = aiBadgeColor.copy(alpha = 0.11f)
                     ) {
-                        if (isLocked) {
-                            Icon(
-                                Icons.Filled.Lock,
-                                contentDescription = "Login to unlock ${tool.title}",
-                                tint = badgeColor,
-                                modifier = Modifier.size(10.dp)
-                            )
-                        }
                         Text(
-                            text = badgeText,
+                            text = aiBadgeText,
                             style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
                             fontWeight = FontWeight.SemiBold,
-                            color = badgeColor
+                            color = aiBadgeColor,
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
                         )
                     }
                 }

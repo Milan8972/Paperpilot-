@@ -55,7 +55,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationManagerCompat
-import com.example.paperpilot.cloud.CloudProvidersRepository
 import com.example.paperpilot.data.local.CrashReportMode
 import com.example.paperpilot.data.local.StarredFileLocation
 import com.example.paperpilot.data.local.SupportedOcrLanguages
@@ -79,7 +78,6 @@ fun PreferencesScreen(
     preferences: UserPreferences,
     onBack: () -> Unit,
     onSetProcessingNotifications: (Boolean) -> Unit,
-    onSetCloudUploadNotifications: (Boolean) -> Unit,
     onSetGenerativeAiEnabled: (Boolean) -> Unit,
     onSetStudentExperienceEnabled: (Boolean) -> Unit,
     onSetOpenImagesInEditor: (Boolean) -> Unit,
@@ -95,7 +93,7 @@ fun PreferencesScreen(
     onClearFormSuggestions: () -> Unit,
     onSetAuthorName: (String) -> Unit,
     onSetScreenBrightnessLock: (Boolean) -> Unit,
-    onClearCloudAndTempCache: () -> Long,
+    onClearTempCacheWithReport: () -> Long,
     onSetThemeMode: (ThemeMode) -> Unit,
     onSetReaderMode: (ReaderViewMode) -> Unit,
     onSetScanQuality: (String) -> Unit,
@@ -105,8 +103,8 @@ fun PreferencesScreen(
     val notificationsEnabled = remember(context) {
         runCatching { NotificationManagerCompat.from(context).areNotificationsEnabled() }.getOrDefault(true)
     }
-    var cacheBytes by remember { mutableLongStateOf(CloudProvidersRepository.getCloudCacheBytes(context)) }
-    val cacheDirPath = remember(context) { CloudProvidersRepository.cloudCacheDir(context).absolutePath }
+    var cacheBytes by remember { mutableLongStateOf(PdfEngineCore.getTempCacheBytes(context)) }
+    val cacheDirPath = remember(context) { PdfEngineCore.tempWorkDir(context).absolutePath }
 
     var showOcrDialog by remember { mutableStateOf(false) }
     var showUsagePrivacyDialog by remember { mutableStateOf(false) }
@@ -209,13 +207,6 @@ fun PreferencesScreen(
                     checked = preferences.processingNotificationsEnabled,
                     onCheckedChange = onSetProcessingNotifications,
                     testTag = "pref_processing_notifications_switch"
-                )
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                PrefSwitchRow(
-                    title = "Cloud upload & sync notifications",
-                    checked = preferences.cloudUploadNotificationsEnabled,
-                    onCheckedChange = onSetCloudUploadNotifications,
-                    testTag = "pref_cloud_notifications_switch"
                 )
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             }
@@ -509,15 +500,15 @@ fun PreferencesScreen(
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             }
 
-            // O. CLOUD STORAGE CACHE
+            // O. TEMPORARY PROCESSING CACHE
             item {
-                PrefSectionHeader("PaperPilot cloud storage Cache Location")
+                PrefSectionHeader("Temporary Processing Cache")
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(MaterialTheme.colorScheme.surface)
                         .padding(horizontal = 18.dp, vertical = 14.dp)
-                        .testTag("pref_cloud_cache_section"),
+                        .testTag("pref_temp_cache_section"),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text("Internal storage (App Cache)", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
@@ -531,8 +522,8 @@ fun PreferencesScreen(
                     }
                     OutlinedButton(
                         onClick = {
-                            val freed = onClearCloudAndTempCache()
-                            cacheBytes = CloudProvidersRepository.getCloudCacheBytes(context)
+                            val freed = onClearTempCacheWithReport()
+                            cacheBytes = PdfEngineCore.getTempCacheBytes(context)
                             showCacheClearedMessage = "Cleared ${PdfEngineCore.formatBytes(freed)} of temporary cache safely. Original PDFs preserved."
                         },
                         modifier = Modifier.fillMaxWidth().testTag("pref_clear_cache_button")

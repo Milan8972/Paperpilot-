@@ -64,7 +64,6 @@ import com.example.paperpilot.data.firebase.SupportCategory
 import com.example.paperpilot.data.firebase.SupportRepository
 import com.example.paperpilot.data.firebase.SupportTicketRecord
 import com.example.ui.theme.PaperIndigo
-import com.example.ui.theme.StatusAmber
 import com.example.ui.theme.StatusEmerald
 
 private val HelpBlueLink = Color(0xFF1473E6)
@@ -85,7 +84,7 @@ data class HelpArticle(
 )
 
 object PaperPilotHelpCatalog {
-    val categories = listOf("All", "PDF Tools", "Account & Login", "Cloud & Files", "Troubleshooting")
+    val categories = listOf("All", "PDF Tools", "Local Files", "Troubleshooting")
 
     val articles: List<HelpArticle> = listOf(
         HelpArticle(
@@ -113,22 +112,15 @@ object PaperPilotHelpCatalog {
             id = "free_all_tools",
             category = "PDF Tools",
             title = "All 20 PDF tools are 100% free",
-            summary = "No paid subscriptions or paywalls — every PDF editor, converter, OCR & security tool is unlocked.",
-            steps = "1. Open the Tools tab in the bottom navigation bar.\n2. Pick any of the 20 PDF tools (Edit, Convert, Merge, Split, Compress, OCR, Protect, Redact, Fill & Sign, AI Assistant, and more).\n3. Mr PaperPilot is kept completely free through non-intrusive Google AdMob ads."
+            summary = "No login, no subscriptions, and no paywalls — every PDF editor, converter, OCR & security tool is unlocked.",
+            steps = "1. Open the Tools tab in the bottom navigation bar.\n2. Pick any of the 20 PDF tools (Edit, Convert, Merge, Split, Compress, OCR, Protect, Redact, Fill & Sign, AI Assistant, and more).\n3. Mr PaperPilot requires zero accounts and keeps all tools completely free."
         ),
         HelpArticle(
-            id = "account_signin",
-            category = "Account & Login",
-            title = "Google Sign-In, Local Profiles & Offline Guest Mode",
-            summary = "How account sync, local profiles, and device privacy work.",
-            steps = "1. Local PDF tools work offline in Guest Mode without an account.\n2. Sign in with Google or create a Mr PaperPilot profile from Profile → Account.\n3. You can sign out anytime from Profile without losing local PDFs."
-        ),
-        HelpArticle(
-            id = "cloud_oauth",
-            category = "Cloud & Files",
-            title = "Connect or revoke Google Drive, Dropbox & Gmail",
-            summary = "Secure OAuth 2.0 PKCE access with zero cloud password storage.",
-            steps = "1. Open Files and select a cloud provider.\n2. Tap Connect OAuth (or use Android System Picker immediately).\n3. To disconnect, open the provider in Files and tap Revoke — tokens are wiped from Android Keystore immediately."
+            id = "local_files_picker",
+            category = "Local Files",
+            title = "Open and organize PDFs on your device",
+            summary = "All documents remain privately stored on your Android device.",
+            steps = "1. Open the Files tab and tap On This Device to browse and organize your local workspace folders.\n2. Tap Browse More Files to import PDFs, Office documents, or images from your device storage.\n3. Your PDFs stay privately on your device with zero cloud uploads."
         ),
         HelpArticle(
             id = "troubleshoot_ocr",
@@ -141,8 +133,8 @@ object PaperPilotHelpCatalog {
             id = "troubleshoot_cache",
             category = "Troubleshooting",
             title = "Free up space safely without losing PDFs",
-            summary = "Clear temporary processing and cloud caches safely.",
-            steps = "1. Open Profile → Preferences → PaperPilot cloud storage Cache Location.\n2. Review the current cache size and tap Clear Cache.\n3. Only temporary cache files are removed — your saved PDFs and cloud files remain untouched."
+            summary = "Clear temporary processing caches safely.",
+            steps = "1. Open Settings & Menu → Preferences → Temporary Processing Cache.\n2. Review the current cache size and tap Clear Temporary Cache.\n3. Only temporary cache files are removed — your saved PDFs remain untouched."
         )
     )
 
@@ -167,11 +159,9 @@ object PaperPilotHelpCatalog {
  */
 @Composable
 fun HelpAndSupportScreen(
-    isSignedIn: Boolean,
     supportTickets: List<SupportTicketRecord>,
     featureRequests: List<FeatureRequestRecord>,
     onBack: () -> Unit,
-    onOpenSignIn: () -> Unit,
     onSubmitSupportTicket: (
         subject: String,
         category: SupportCategory,
@@ -259,18 +249,14 @@ fun HelpAndSupportScreen(
         HelpSupportSubPage.HELP_CENTER -> HelpCenterSubScreen(onBack = { subPage = HelpSupportSubPage.MENU })
 
         HelpSupportSubPage.ASK_EXPERTS -> AskOurExpertsSubScreen(
-            isSignedIn = isSignedIn,
             tickets = supportTickets,
             onBack = { subPage = HelpSupportSubPage.MENU },
-            onOpenSignIn = onOpenSignIn,
             onSubmit = onSubmitSupportTicket
         )
 
         HelpSupportSubPage.REQUEST_FEATURE -> RequestFeatureSubScreen(
-            isSignedIn = isSignedIn,
             existingRequests = featureRequests,
             onBack = { subPage = HelpSupportSubPage.MENU },
-            onOpenSignIn = onOpenSignIn,
             onSubmit = onSubmitFeatureRequest
         )
     }
@@ -416,10 +402,8 @@ private fun HelpCenterSubScreen(onBack: () -> Unit) {
 
 @Composable
 private fun AskOurExpertsSubScreen(
-    isSignedIn: Boolean,
     tickets: List<SupportTicketRecord>,
     onBack: () -> Unit,
-    onOpenSignIn: () -> Unit,
     onSubmit: (String, SupportCategory, String, Boolean, String, (Result<String>) -> Unit) -> Unit
 ) {
     val context = LocalContext.current
@@ -463,25 +447,6 @@ private fun AskOurExpertsSubScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            if (!isSignedIn) {
-                item {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = StatusAmber.copy(alpha = 0.14f),
-                        border = BorderStroke(1.dp, StatusAmber.copy(alpha = 0.45f)),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("Sign in to create & track support tickets", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                            Text(
-                                "Support tickets and responses are synced securely to your PaperPilot account in Firestore.",
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                            Button(onClick = onOpenSignIn) { Text("Sign In with Google") }
-                        }
-                    }
-                }
-            }
 
             item {
                 OutlinedTextField(
@@ -561,7 +526,7 @@ private fun AskOurExpertsSubScreen(
 
             item {
                 Button(
-                    enabled = !isSubmitting && isSignedIn,
+                    enabled = !isSubmitting,
                     onClick = {
                         isSubmitting = true
                         errorMessage = null
@@ -650,7 +615,7 @@ private fun AskOurExpertsSubScreen(
             onDismissRequest = { confirmationId = null },
             icon = { Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = StatusEmerald) },
             title = { Text("Support Ticket Created") },
-            text = { Text("Your support request ($id) has been recorded in Firestore. You can track status and replies right here.") },
+            text = { Text("Your support request ($id) has been saved locally on your device. You can view and track your entries right here.") },
             confirmButton = { TextButton(onClick = { confirmationId = null }) { Text("Done") } }
         )
     }
@@ -658,10 +623,8 @@ private fun AskOurExpertsSubScreen(
 
 @Composable
 private fun RequestFeatureSubScreen(
-    isSignedIn: Boolean,
     existingRequests: List<FeatureRequestRecord>,
     onBack: () -> Unit,
-    onOpenSignIn: () -> Unit,
     onSubmit: (String, FeatureCategory, String, String, (Result<String>) -> Unit) -> Unit
 ) {
     var title by remember { mutableStateOf("") }
@@ -701,22 +664,6 @@ private fun RequestFeatureSubScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            if (!isSignedIn) {
-                item {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = StatusAmber.copy(alpha = 0.14f),
-                        border = BorderStroke(1.dp, StatusAmber.copy(alpha = 0.45f)),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("Sign in to submit feature requests", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                            Text("Signing in ties your request to your account and prevents duplicate submissions.", style = MaterialTheme.typography.bodySmall)
-                            Button(onClick = onOpenSignIn) { Text("Sign In with Google") }
-                        }
-                    }
-                }
-            }
 
             item {
                 OutlinedTextField(
@@ -779,7 +726,7 @@ private fun RequestFeatureSubScreen(
 
             item {
                 Button(
-                    enabled = !isSubmitting && isSignedIn,
+                    enabled = !isSubmitting,
                     onClick = {
                         isSubmitting = true
                         errorMessage = null
@@ -851,7 +798,7 @@ private fun RequestFeatureSubScreen(
             onDismissRequest = { confirmationId = null },
             icon = { Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = StatusEmerald) },
             title = { Text("Feature Request Submitted") },
-            text = { Text("Thank you! Your request ($id) has been saved to PaperPilot's roadmap queue.") },
+            text = { Text("Thank you! Your request ($id) has been saved locally on your device.") },
             confirmButton = { TextButton(onClick = { confirmationId = null }) { Text("Done") } }
         )
     }

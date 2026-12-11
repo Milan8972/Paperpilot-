@@ -20,7 +20,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CleaningServices
-import androidx.compose.material.icons.filled.CloudQueue
 import androidx.compose.material.icons.filled.Compress
 import androidx.compose.material.icons.filled.DocumentScanner
 import androidx.compose.material.icons.filled.FolderOpen
@@ -270,15 +269,15 @@ fun CloudAndSettingsScreen(
             }
         }
 
-        // 5. Cloud Storage Status (Honest)
+        // 5. Local-First Storage
         item {
-            SettingsCard("Cloud Storage Connectors") {
+            SettingsCard("Local-First Storage") {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(Icons.Filled.CloudQueue, contentDescription = null, tint = PaperIndigo, modifier = Modifier.size(18.dp))
-                    Text("Google Drive, Dropbox & Gmail", style = MaterialTheme.typography.labelLarge)
+                    Icon(Icons.Filled.Storage, contentDescription = null, tint = PaperIndigo, modifier = Modifier.size(18.dp))
+                    Text("On-Device Workspace", style = MaterialTheme.typography.labelLarge)
                 }
                 Text(
-                    "Open files directly from Google Drive, Dropbox, or Gmail via Android's built-in Storage Access Framework (Files → Browse More Files). Direct background cloud API sync requires OAuth credentials configured for each provider.",
+                    "All documents stay privately on your device with zero cloud upload or login requirements. Browse and import PDFs anytime from Files → On This Device or Browse More Files.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -289,7 +288,7 @@ fun CloudAndSettingsScreen(
                 ) {
                     Icon(Icons.Filled.VerifiedUser, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text("Configuration & Credentials Status")
+                    Text("App Diagnostics & Status")
                 }
             }
         }
@@ -308,9 +307,9 @@ fun CloudAndSettingsScreen(
                         Text("Privacy Policy & Terms", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     }
                     Text(
-                        "• 100% Free PaperPilot Suite: Zero subscriptions, zero paywalls, zero ads.\n" +
+                        "• 100% Free PaperPilot Suite: All 20 PDF tools unlocked with zero login, zero subscriptions, and zero paywalls.\n" +
                             "• Local-First Privacy: PDF editing, scanning, OCR, redaction, encryption, and bulk signing run on-device.\n" +
-                            "• Optional Online AI (${if (isOnline) "Online" else "Offline"}): Powered by Firebase AI Logic with explicit per-document consent.",
+                            "• Optional Online AI (${if (isOnline) "Online" else "Offline"}): Powered by keyless Firebase AI Logic with explicit per-document consent.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -320,7 +319,7 @@ fun CloudAndSettingsScreen(
                         Text("About PaperPilot • v1.0.0", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
                     }
                     Text(
-                        "Engine: Apache-2.0 PDFBox-Android, Android PdfRenderer, CameraX, ML Kit OCR, Room, DataStore & Firebase Auth / AI Logic.",
+                        "Engine: Apache-2.0 PDFBox-Android, Android PdfRenderer, CameraX, ML Kit OCR, Room, DataStore & keyless Firebase AI Logic.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

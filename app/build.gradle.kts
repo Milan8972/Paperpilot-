@@ -34,9 +34,6 @@ android {
         ?: System.getenv(name)?.trim()?.takeIf { it.isNotBlank() }
         ?: ""
     }
-    val googleDriveClientId = resolveSecret("GOOGLE_DRIVE_CLIENT_ID")
-    val gmailClientId = resolveSecret("GMAIL_CLIENT_ID").ifBlank { googleDriveClientId }
-    val dropboxAppKey = resolveSecret("DROPBOX_APP_KEY")
     // Official Google AdMob test IDs by default so builds never crash; override via Secrets panel / CI for production.
     val admobAppId = resolveSecret("ADMOB_APP_ID").ifBlank { "ca-app-pub-3940256099942544~3347511713" }
     val admobAppOpenId = resolveSecret("ADMOB_APP_OPEN_AD_UNIT_ID")
@@ -60,9 +57,6 @@ android {
     val admobIsTestMode = admobAppId.startsWith("ca-app-pub-3940256099942544")
 
     manifestPlaceholders["ADMOB_APP_ID"] = admobAppId
-    buildConfigField("String", "GOOGLE_DRIVE_CLIENT_ID", "\"$googleDriveClientId\"")
-    buildConfigField("String", "GMAIL_CLIENT_ID", "\"$gmailClientId\"")
-    buildConfigField("String", "DROPBOX_APP_KEY", "\"$dropboxAppKey\"")
     buildConfigField("String", "ADMOB_APP_ID", "\"$admobAppId\"")
     buildConfigField("String", "ADMOB_APP_OPEN_ID", "\"$admobAppOpenId\"")
     buildConfigField("String", "ADMOB_BANNER_ID", "\"$admobBannerId\"")
@@ -142,9 +136,6 @@ secrets {
   propertiesFileName = ".env"
   defaultPropertiesFileName = ".env.example"
   ignoreList.add("FIREBASE_APPCHECK_DEBUG_TOKEN")
-  ignoreList.add("GOOGLE_DRIVE_CLIENT_ID")
-  ignoreList.add("GMAIL_CLIENT_ID")
-  ignoreList.add("DROPBOX_APP_KEY")
   ignoreList.add("ADMOB_APP_ID")
   ignoreList.add("ADMOB_BANNER_AD_UNIT_ID")
   ignoreList.add("ADMOB_BANNER_ID")
@@ -191,12 +182,12 @@ dependencies {
   implementation(libs.coil.compose)
   // implementation(libs.converter.moshi)
   implementation(libs.firebase.ai)
-  implementation(libs.firebase.firestore)
-  implementation(libs.firebase.auth)
+  // implementation(libs.firebase.firestore)
+  // implementation(libs.firebase.auth)
   // implementation(libs.billing.ktx)
-  implementation(libs.androidx.credentials)
-  implementation(libs.androidx.credentials.play.services)
-  implementation(libs.googleid)
+  // implementation(libs.androidx.credentials)
+  // implementation(libs.androidx.credentials.play.services)
+  // implementation(libs.googleid)
   implementation(libs.firebase.appcheck.recaptcha)
   implementation(libs.firebase.appcheck.debug)
   implementation(libs.kotlinx.coroutines.android)
@@ -208,7 +199,7 @@ dependencies {
   implementation(libs.user.messaging.platform)
   // implementation(libs.logging.interceptor)
   // implementation(libs.moshi.kotlin)
-  implementation(libs.okhttp)
+  // implementation(libs.okhttp)
   // implementation(libs.play.services.location)
   // implementation(libs.retrofit)
   testImplementation(libs.androidx.compose.ui.test.junit4)

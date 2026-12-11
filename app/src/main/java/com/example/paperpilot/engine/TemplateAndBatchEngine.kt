@@ -411,7 +411,7 @@ object TemplateAndBatchEngine {
                     val bullets = listOf(
                         "- Original files are preserved non-destructively unless explicitly overwritten.",
                         "- Every workflow validates input headers, reports progress, verifies output, and cleans temp files.",
-                        "- Guest Mode enables full offline local PDF productivity with zero mandatory sign-in.",
+                        "- All 20 PDF tools are 100% free locally on device with zero login or cloud uploads.",
                         "- Quarterly Review Budget: $48,500 | Release Target: Q1 2027 | Status: Approved."
                     )
                     var y = p2.mediaBox.height - 94f

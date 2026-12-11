@@ -141,12 +141,12 @@ fun ConfigurationDashboardScreen(
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        "Configuration & Credentials",
+                        "App Diagnostics & Status",
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        "Auto-detected Firebase, signing, OAuth PKCE & AdMob status",
+                        "Local PDF engine, keyless AI Logic & AdMob diagnostics",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -239,7 +239,7 @@ private fun ConfigurationSummaryCard(
             }
 
             Text(
-                text = "Guest Mode (5 essential tools) and all on-device PDF processing stay 100% operational even when optional cloud OAuth keys are missing. Confidential secrets are never embedded in the APK.",
+                text = "All 20 PDF tools are 100% free and run privately on your device with zero login, sign-up, or cloud upload required.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -321,9 +321,7 @@ private fun AppIdentityCard(
             }
             IdentityRow("Package Name", id.packageName, onCopy = { onCopy("Package Name", id.packageName) })
             IdentityRow("Version / SDK", "v${id.versionName} (code ${id.versionCode}) • minSdk ${id.minSdk} / targetSdk ${id.targetSdk}")
-            IdentityRow("OAuth Redirect Base", id.oauthRedirectBase, onCopy = { onCopy("OAuth Redirect Base", id.oauthRedirectBase) })
             IdentityRow("Firebase Project ID", id.firebaseProjectId.ifBlank { "Not detected" })
-            IdentityRow("Firestore Named DB", id.firestoreDatabaseId.ifBlank { "Not detected" })
             IdentityRow("App Check (reCAPTCHA)", if (id.appCheckConfigured) "Configured" else "Missing")
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             IdentityRow("APK Signing SHA-1", id.signingSha1, monospace = true, onCopy = { onCopy("SHA-1", id.signingSha1) })
@@ -533,7 +531,7 @@ private fun IntegrationDiagnosticCard(
                         ) {
                             Icon(Icons.Filled.VerifiedUser, contentDescription = null, tint = StatusEmerald, modifier = Modifier.size(16.dp))
                             Text(
-                                text = "Offline / Guest Mode: ${item.guestFallbackNote}",
+                                text = "Offline Mode: ${item.offlineFallbackNote}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurface
                             )

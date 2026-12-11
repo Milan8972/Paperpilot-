@@ -80,11 +80,9 @@ object PaperPilotLegalCatalog {
         OpenSourceLibraryNotice("Android Jetpack Compose & Material 3", "Apache License 2.0", "Declarative Android UI toolkit, Material 3 components, and adaptive layouts."),
         OpenSourceLibraryNotice("AndroidX Room & DataStore", "Apache License 2.0", "Local SQLite document indexing and persistent key-value preferences storage."),
         OpenSourceLibraryNotice("AndroidX CameraX", "Apache License 2.0", "Camera capture pipeline for the multi-page Document Scanner."),
-        OpenSourceLibraryNotice("AndroidX Credentials & Google Identity", "Apache License 2.0", "Secure Google Sign-In via Jetpack Credential Manager."),
         OpenSourceLibraryNotice("Google ML Kit Text Recognition", "Google APIs Terms of Service", "On-device OCR text recognition for scanned documents and images."),
-        OpenSourceLibraryNotice("OkHttp (Square)", "Apache License 2.0", "HTTPS networking for OAuth cloud APIs."),
-        OpenSourceLibraryNotice("Coil Compose", "Apache License 2.0", "Asynchronous image decoding and thumbnails for Photo Picker and avatars."),
-        OpenSourceLibraryNotice("Firebase Auth, Firestore & AI Logic SDKs", "Apache License 2.0", "User authentication, encrypted cloud workspace sync, support ticketing, and optional Gemini AI assistance."),
+        OpenSourceLibraryNotice("Coil Compose", "Apache License 2.0", "Asynchronous image decoding and thumbnails for Photo Picker."),
+        OpenSourceLibraryNotice("Firebase AI Logic SDK", "Apache License 2.0", "Optional keyless Gemini AI document assistance when explicitly enabled."),
         OpenSourceLibraryNotice("Google Mobile Ads (AdMob) & UMP SDK", "Google APIs Terms of Service", "Non-intrusive ad services and GDPR/CPRA privacy consent that keep all Mr PaperPilot PDF tools 100% free."),
         OpenSourceLibraryNotice("Kotlin Coroutines", "Apache License 2.0", "Structured asynchronous concurrency on Android.")
     )
@@ -96,24 +94,23 @@ object PaperPilotLegalCatalog {
             "2. Local Processing & User Content\n" +
             "You retain 100% ownership of all PDF files, images, annotations, and scans created or opened in Mr PaperPilot. Core PDF operations run locally on your device.\n\n" +
             "3. Free Access & Advertising\n" +
-            "All Mr PaperPilot PDF tools are provided 100% free with zero paid subscriptions. The app is supported by Google AdMob advertising with privacy consent controls.\n\n" +
-            "4. Optional Cloud & Generative AI Services\n" +
-            "Cloud connectors (Google Drive, Dropbox, Gmail) operate strictly via user-authorized OAuth 2.0 scopes. Generative AI features require explicit opt-in and can be disabled anytime in Preferences."
+            "All 20 Mr PaperPilot PDF tools are provided 100% free with zero login requirements and zero paid subscriptions. The app is supported by Google AdMob advertising with privacy consent controls.\n\n" +
+            "4. Optional Generative AI Services\n" +
+            "Generative AI features require explicit opt-in and can be disabled anytime in Preferences. No user accounts or cloud storage uploads are required."
 
     const val PRIVACY_POLICY_TEXT =
         "Mr PaperPilot Privacy Policy (Effective 2026)\n\n" +
             "1. On-Device First Architecture\n" +
             "PDF viewing, editing, merging, splitting, compression, redaction, password protection, scanning, and ML Kit OCR run directly on your Android device.\n\n" +
             "2. What Data Is Stored\n" +
-            "• Local workspace metadata (file names, bookmarks, preferences) stays in app-private Room and DataStore storage.\n" +
-            "• Cloud OAuth tokens are encrypted using Android Keystore AES-256-GCM. Mr PaperPilot never collects or stores cloud passwords.\n" +
-            "• If you sign in with Google, your Firebase Auth profile and any Support Tickets or Feature Requests you submit are stored securely in Firestore isolated to your account.\n\n" +
+            "• Local workspace metadata (file names, bookmarks, preferences, and local support notes) stays in app-private Room, DataStore, and SharedPreferences storage.\n" +
+            "• Mr PaperPilot requires no login, no account registration, and does not upload your PDFs to external cloud storage providers.\n\n" +
             "3. Advertising & Consent\n" +
-            "Google AdMob displays non-intrusive ads so every PDF tool remains 100% free. You can manage ad privacy consent anytime via the User Messaging Platform (UMP) options in Profile.\n\n" +
+            "Google AdMob displays non-intrusive ads so every PDF tool remains 100% free. You can manage ad privacy consent anytime via the User Messaging Platform (UMP) options.\n\n" +
             "4. Optional Generative AI Processing\n" +
             "When 'Enable generative AI features' is turned ON and you explicitly approve a document, extracted text excerpts are processed via Firebase AI Logic (Gemini) solely to fulfill your request. Turning AI OFF blocks all external AI transmissions.\n\n" +
             "5. Diagnostics & Controls\n" +
-            "You can turn off usage analytics, control crash reporting, clear temporary caches, revoke cloud tokens, or exercise 'Do Not Sell or Share My Personal Information' at any time."
+            "You can turn off usage analytics, control crash reporting, clear temporary caches, or exercise 'Do Not Sell or Share My Personal Information' at any time."
 
     const val COPYRIGHT_STATEMENT =
         "Copyright © 2026 Mr PaperPilot PDF Suite Developers. All rights reserved. Mr PaperPilot and the red geometric M logo are original trademarks of Mr PaperPilot. All other third-party names and trademarks are the property of their respective owners."

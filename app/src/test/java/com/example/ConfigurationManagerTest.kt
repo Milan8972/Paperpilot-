@@ -11,6 +11,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -19,9 +20,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * Verifies automatic configuration detection, strict credential format validation,
- * security boundaries (no client secrets or GEMINI_API_KEY in APK), Guest Mode continuity,
- * and honest live connection verification in ConfigurationManager.
+ * Verifies local-first configuration detection, credential format validation for Firebase AI Logic & AdMob,
+ * and complete removal of Google Drive, Dropbox, Gmail, and login/auth cloud integrations.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -38,26 +38,7 @@ class ConfigurationManagerTest {
 
     @Test
     fun validators_rejectBlankPlaceholdersAndMalformedCredentials() {
-        assertEquals(CredentialValidationState.MISSING, CredentialValidators.validateGoogleOAuthClientId("").state)
-        assertEquals(CredentialValidationState.INVALID, CredentialValidators.validateGoogleOAuthClientId("YOUR_GOOGLE_CLIENT_ID").state)
-        assertEquals(CredentialValidationState.INVALID, CredentialValidators.validateGoogleOAuthClientId("not-a-valid-client-id").state)
-        assertEquals(
-            CredentialValidationState.VALID_PRODUCTION,
-            CredentialValidators.validateGoogleOAuthClientId("864579033310-pp16v44v4idbeu7cmeb5ri50f1h9etl7.apps.googleusercontent.com").state
-        )
-
-        assertEquals(CredentialValidationState.MISSING, CredentialValidators.validateDropboxAppKey("").state)
-        assertEquals(CredentialValidationState.INVALID, CredentialValidators.validateDropboxAppKey("YOUR_DROPBOX_KEY").state)
-        assertEquals(CredentialValidationState.INVALID, CredentialValidators.validateDropboxAppKey("short").state)
-        assertEquals(CredentialValidationState.VALID_PRODUCTION, CredentialValidators.validateDropboxAppKey("ab12cd34ef56gh7").state)
-
-        assertEquals(CredentialValidationState.MISSING, CredentialValidators.validateOneDriveClientId("").state)
-        assertEquals(CredentialValidationState.INVALID, CredentialValidators.validateOneDriveClientId("TODO-client-id").state)
-        assertEquals(
-            CredentialValidationState.VALID_PRODUCTION,
-            CredentialValidators.validateOneDriveClientId("123e4567-e89b-12d3-a456-426614174000").state
-        )
-
+        assertEquals(CredentialValidationState.MISSING, CredentialValidators.validateFirebaseProjectId("").state)
         assertEquals(CredentialValidationState.INVALID, CredentialValidators.validateFirebaseProjectId("remixed-project-id").state)
         assertEquals(CredentialValidationState.VALID_PRODUCTION, CredentialValidators.validateFirebaseProjectId("gen-lang-client-0678944869").state)
     }
@@ -81,19 +62,17 @@ class ConfigurationManagerTest {
     @Test
     fun maskCredential_neverExposesRawSecret() {
         assertEquals("Not set", CredentialValidators.maskCredential(""))
-        val masked = CredentialValidators.maskCredential("864579033310-pp16v44v4idbeu7cmeb5ri50f1h9etl7.apps.googleusercontent.com")
-        assertTrue(masked.startsWith("864579"))
+        val masked = CredentialValidators.maskCredential("ca-app-pub-1234567890123456/1234567890")
+        assertTrue(masked.startsWith("ca-app"))
         assertTrue(masked.contains("…"))
-        assertFalse(masked.contains("pp16v44v4idbeu7cmeb5ri50f1h9etl7"))
+        assertFalse(masked.contains("1234567890123456"))
     }
 
     @Test
-    fun inspectStaticConfiguration_detectsIdentityFirebaseAndSecurityBoundaries() {
+    fun inspectStaticConfiguration_verifiesLocalFirstSuiteAndRemovalOfCloudOAuth() {
         val report = configManager.inspectStaticConfiguration()
 
         assertEquals("com.aistudio.paperpilot.vkmrqx", report.identity.packageName)
-        assertEquals("com.aistudio.paperpilot.vkmrqx://oauth2redirect", report.identity.oauthRedirectBase)
-        assertTrue(report.identity.firestoreDatabaseId.isNotBlank())
         assertTrue(report.identity.appCheckConfigured)
 
         val checklistByVar = report.checklist.associateBy { it.variableName }
@@ -108,42 +87,35 @@ class ConfigurationManagerTest {
         } else {
             assertEquals(ConfigStatus.MISSING, checklistByVar["FIREBASE_PROJECT_ID"]?.status)
         }
-        assertEquals(ConfigStatus.BACKEND_ONLY_NOT_REQUIRED, checklistByVar["GOOGLE_DRIVE_CLIENT_SECRET"]?.status)
         assertEquals(ConfigStatus.BACKEND_ONLY_NOT_REQUIRED, checklistByVar["GEMINI_API_KEY"]?.status)
-        assertNotNull(checklistByVar["GOOGLE_DRIVE_CLIENT_ID"])
-        assertNotNull(checklistByVar["GMAIL_CLIENT_ID"])
-        assertNotNull(checklistByVar["DROPBOX_APP_KEY"])
-        assertEquals(null, checklistByVar["ONEDRIVE_CLIENT_ID"])
+        assertNull(checklistByVar["GOOGLE_DRIVE_CLIENT_ID"])
+        assertNull(checklistByVar["GMAIL_CLIENT_ID"])
+        assertNull(checklistByVar["DROPBOX_APP_KEY"])
+        assertNull(checklistByVar["GOOGLE_DRIVE_CLIENT_SECRET"])
         assertNotNull(checklistByVar["ADMOB_APP_ID"])
         assertNotNull(checklistByVar["ADMOB_BANNER_AD_UNIT_ID"])
 
-        val guestEngine = report.integrations.first { it.id == "guest_local_pdf" }
-        assertEquals(ConfigStatus.CONFIGURED, guestEngine.status)
+        val localEngine = report.integrations.first { it.id == "local_pdf_engine" }
+        assertEquals(ConfigStatus.CONFIGURED, localEngine.status)
     }
 
     @Test
-    fun runLiveConnectionTests_isHonestAboutMissingOAuthAndVerifiesGuestMode() = runBlocking {
+    fun runLiveConnectionTests_verifiesLocalPdfEngineAndExcludesCloudProviders() = runBlocking {
         val report = configManager.runLiveConnectionTests()
 
         assertTrue(report.liveChecksExecuted)
 
-        val guestEngine = report.integrations.first { it.id == "guest_local_pdf" }
-        assertEquals(ConfigStatus.CONFIGURED, guestEngine.status)
-        assertTrue(guestEngine.connectionVerified)
+        val localEngine = report.integrations.first { it.id == "local_pdf_engine" }
+        assertEquals(ConfigStatus.CONFIGURED, localEngine.status)
+        assertTrue(localEngine.connectionVerified)
 
-        // Any OAuth provider whose client ID is missing MUST NOT falsely claim connectionVerified == true
-        listOf("google_drive", "gmail", "dropbox").forEach { id ->
-            val integration = report.integrations.first { it.id == id }
-            if (integration.status == ConfigStatus.MISSING || integration.status == ConfigStatus.INVALID) {
-                assertFalse("Unconfigured provider $id must not report live verified", integration.connectionVerified)
-            }
+        listOf("google_drive", "gmail", "dropbox", "onedrive", "firebase_auth", "firestore").forEach { removedId ->
+            assertTrue("Removed integration $removedId must not appear", report.integrations.none { it.id == removedId })
         }
-        assertTrue(report.integrations.none { it.id == "onedrive" })
 
         val plainReport = configManager.buildPlainTextReport(report)
         assertTrue(plainReport.contains("com.aistudio.paperpilot.vkmrqx"))
         assertTrue(plainReport.contains("FIREBASE_PROJECT_ID"))
-        assertTrue(plainReport.contains("GOOGLE_DRIVE_CLIENT_SECRET"))
         assertTrue(plainReport.contains("GEMINI_API_KEY"))
         assertTrue(plainReport.contains("ADMOB_BANNER_AD_UNIT_ID"))
     }

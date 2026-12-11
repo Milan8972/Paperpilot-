@@ -17,14 +17,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.PersonOutline
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -39,12 +38,9 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import coil.compose.AsyncImage
 import com.example.R
-import com.example.paperpilot.auth.PaperPilotUser
 import com.example.paperpilot.engine.PdfReaderRenderer
 import com.example.ui.theme.PaperCrimson
 import com.example.ui.theme.PaperIndigo
@@ -53,13 +49,12 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 /**
- * Clean minimal top header matching Reference Image 2:
+ * Clean minimal top header:
  * Left: Official red geometric M logo (clickable to return to Home).
- * Right: Search icon + circular User Profile icon (or signed-in avatar).
+ * Right: Search icon + Settings & Menu icon.
  */
 @Composable
 fun PaperPilotAppTopBar(
-    user: PaperPilotUser?,
     onOpenSearch: () -> Unit,
     onOpenProfile: () -> Unit,
     onLogoClick: () -> Unit = {},
@@ -107,62 +102,19 @@ fun PaperPilotAppTopBar(
                 )
             }
 
-            Box(
+            IconButton(
+                onClick = onOpenProfile,
                 modifier = Modifier
                     .size(48.dp)
                     .clip(CircleShape)
-                    .clickable(onClick = onOpenProfile)
-                    .testTag("top_profile_button"),
-                contentAlignment = Alignment.Center
+                    .testTag("top_profile_button")
             ) {
-                if (!user?.photoUrl.isNullOrBlank()) {
-                    AsyncImage(
-                        model = user.photoUrl,
-                        contentDescription = "Profile",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .size(32.dp)
-                            .clip(CircleShape)
-                    )
-                } else if (user != null) {
-                    Box(
-                        modifier = Modifier
-                            .size(32.dp)
-                            .clip(CircleShape)
-                            .background(PaperIndigo),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = user.displayName.firstOrNull()?.uppercase() ?: "M",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White
-                        )
-                    }
-                } else {
-                    Surface(
-                        shape = CircleShape,
-                        color = Color.Transparent,
-                        border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.onSurfaceVariant),
-                        modifier = Modifier.size(32.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(2.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.PersonOutline,
-                                contentDescription = "Profile & Account",
-                                tint = Color.White,
-                                modifier = Modifier.size(19.dp)
-                            )
-                        }
-                    }
-                }
+                Icon(
+                    imageVector = Icons.Filled.Tune,
+                    contentDescription = "Settings & Menu",
+                    tint = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.size(24.dp)
+                )
             }
         }
     }

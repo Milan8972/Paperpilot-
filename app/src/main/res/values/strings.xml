@@ -11,7 +11,7 @@
     <string name="action_ai_assistant">AI Workspace</string>
     <string name="action_new_template">Templates</string>
     <string name="search_documents_hint">Search documents, tools, or content…</string>
-    <string name="guest_mode_label">Guest Mode (Local Storage)</string>
+    <string name="local_workspace_label">Local Storage • All 20 Tools</string>
     <string name="consent_ai_title">Explicit AI Upload Consent</string>
     <string name="consent_ai_body">PaperPilot stores and processes your PDFs locally on your device. To run Online AI Workspace analysis, selected text excerpts from this document will be transmitted securely over HTTPS via Firebase AI Logic (Gemini). No file is uploaded silently or stored on external servers.</string>
     <string name="permission_limitation_notice">Notice: PDF password encryption secures file opening using AES encryption. Viewer-enforced permission flags (printing, copying, editing) depend on compliance by the receiving PDF viewer and cannot guarantee absolute prevention against non-compliant readers.</string>

@@ -1,6 +1,5 @@
 package com.example.paperpilot.ui.viewmodel
 
-import android.app.Activity
 import android.app.Application
 import android.content.Context
 import android.content.Intent
@@ -19,22 +18,12 @@ import android.util.Log
 import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.example.paperpilot.access.AuthSessionVerifier
-import com.example.paperpilot.access.ToolAccessManager
-import com.example.paperpilot.access.ToolAccessState
-import com.example.paperpilot.auth.AuthUiState
-import com.example.paperpilot.auth.PaperPilotAuthManager
-import com.example.paperpilot.cloud.CloudFileItem
-import com.example.paperpilot.cloud.CloudProviderConnectionStatus
-import com.example.paperpilot.cloud.CloudProviderId
-import com.example.paperpilot.cloud.CloudProvidersRepository
 import com.example.paperpilot.data.firebase.FeatureCategory
 import com.example.paperpilot.data.firebase.FeatureRequestRecord
 import com.example.paperpilot.data.firebase.PaperPilotAiService
 import com.example.paperpilot.data.firebase.SupportCategory
 import com.example.paperpilot.data.firebase.SupportRepository
 import com.example.paperpilot.data.firebase.SupportTicketRecord
-import com.example.paperpilot.data.firebase.UserCloudRepository
 import com.example.paperpilot.data.local.BookmarkEntity
 import com.example.paperpilot.data.local.CrashReportMode
 import com.example.paperpilot.data.local.LocalDocumentEntity
@@ -43,7 +32,6 @@ import com.example.paperpilot.data.local.PreferencesRepository
 import com.example.paperpilot.data.local.ProcessingJobEntity
 import com.example.paperpilot.data.local.StarredFileLocation
 import com.example.paperpilot.data.local.UserPreferences
-import com.example.paperpilot.domain.model.PdfToolId
 import com.example.paperpilot.ui.screens.PdfSpaceCollection
 import org.json.JSONArray
 import org.json.JSONObject
@@ -103,12 +91,6 @@ sealed interface AiUiState {
     data class Error(val message: String) : AiUiState
 }
 
-data class CloudTransferState(
-    val label: String,
-    val progress: Float,
-    val isUpload: Boolean
-)
-
 data class WorkspaceUiState(
     val openTabPaths: List<String> = emptyList(),
     val activeDocPath: String? = null,
@@ -142,11 +124,9 @@ data class WorkspaceUiState(
     val statusBanner: String? = null
 )
 
-class PaperPilotViewModel internal constructor(
-    application: Application,
-    customAccessVerifier: AuthSessionVerifier?
+class PaperPilotViewModel(
+    application: Application
 ) : AndroidViewModel(application) {
-    constructor(application: Application) : this(application, null)
 
     private val appContext = application.applicationContext
     private val db = PaperPilotDatabase.getInstance(appContext)
@@ -155,19 +135,8 @@ class PaperPilotViewModel internal constructor(
     private val historyDao = db.historyDao()
     private val prefsRepo = PreferencesRepository(appContext)
     private val aiService = PaperPilotAiService(appContext)
-    private val authManager = PaperPilotAuthManager(appContext)
-    private val userCloudRepo = UserCloudRepository(appContext)
-    val toolAccessManager = if (customAccessVerifier != null) {
-        ToolAccessManager(customAccessVerifier)
-    } else {
-        ToolAccessManager(appContext)
-    }
-    private val cloudRepo = CloudProvidersRepository(appContext)
     private val supportRepo = SupportRepository(appContext)
     private val spacesPrefs = appContext.getSharedPreferences("paperpilot_pdf_spaces", Context.MODE_PRIVATE)
-
-    val authState: StateFlow<AuthUiState> = authManager.state
-    val accessState: StateFlow<ToolAccessState> = toolAccessManager.accessState
 
     val documents: StateFlow<List<LocalDocumentEntity>> = docDao.observeAllDocuments()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
@@ -193,35 +162,13 @@ class PaperPilotViewModel internal constructor(
     private val _aiState = MutableStateFlow<AiUiState>(AiUiState.Idle)
     val aiState: StateFlow<AiUiState> = _aiState.asStateFlow()
 
-    private val _cloudStatuses = MutableStateFlow<Map<CloudProviderId, CloudProviderConnectionStatus>>(emptyMap())
-    val cloudStatuses: StateFlow<Map<CloudProviderId, CloudProviderConnectionStatus>> = _cloudStatuses.asStateFlow()
-
-    private val _cloudItems = MutableStateFlow<List<CloudFileItem>>(emptyList())
-    val cloudItems: StateFlow<List<CloudFileItem>> = _cloudItems.asStateFlow()
-
-    private val _isCloudLoading = MutableStateFlow(false)
-    val isCloudLoading: StateFlow<Boolean> = _isCloudLoading.asStateFlow()
-
-    private val _cloudError = MutableStateFlow<String?>(null)
-    val cloudError: StateFlow<String?> = _cloudError.asStateFlow()
-
-    private val _cloudSuccess = MutableStateFlow<String?>(null)
-    val cloudSuccess: StateFlow<String?> = _cloudSuccess.asStateFlow()
-
-    private val _cloudTransfer = MutableStateFlow<CloudTransferState?>(null)
-    val cloudTransfer: StateFlow<CloudTransferState?> = _cloudTransfer.asStateFlow()
-
     private val _pdfSpaces = MutableStateFlow<List<PdfSpaceCollection>>(emptyList())
     val pdfSpaces: StateFlow<List<PdfSpaceCollection>> = _pdfSpaces.asStateFlow()
 
-    @Suppress("OPT_IN_USAGE")
-    val supportTickets: StateFlow<List<SupportTicketRecord>> = authState
-        .flatMapLatest { auth -> supportRepo.observeSupportTickets(auth.user?.uid) }
+    val supportTickets: StateFlow<List<SupportTicketRecord>> = supportRepo.observeSupportTickets()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
-    @Suppress("OPT_IN_USAGE")
-    val featureRequests: StateFlow<List<FeatureRequestRecord>> = authState
-        .flatMapLatest { auth -> supportRepo.observeFeatureRequests(auth.user?.uid) }
+    val featureRequests: StateFlow<List<FeatureRequestRecord>> = supportRepo.observeFeatureRequests()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
     @Suppress("OPT_IN_USAGE")
@@ -245,32 +192,7 @@ class PaperPilotViewModel internal constructor(
             .onFailure { Log.w("PaperPilotVM", "PDF engine init deferred", it) }
         initializeTts()
         seedAndIndexLocalWorkspace()
-        runCatching { refreshCloudStatuses() }
         runCatching { loadPdfSpaces() }
-        viewModelScope.launch {
-            authState.collect { auth ->
-                toolAccessManager.refreshAccessState()
-                runCatching { refreshCloudStatuses() }
-                if (auth.isSignedIn && auth.user != null) {
-                    launch(Dispatchers.IO) {
-                        runCatching { userCloudRepo.syncUserProfileOnLogin(auth.user) }
-                        runCatching { userCloudRepo.syncUserSettings(preferences.value) }
-                    }
-                }
-            }
-        }
-    }
-
-    /**
-     * Execution-level access guard enforcing the 2-level model even if navigation or UI is bypassed.
-     * Guest Mode: 5 core tools unlocked. Authenticated Mode (live Firebase session): all 20 tools free.
-     */
-    private fun guardToolExecution(toolId: PdfToolId): Boolean {
-        if (toolAccessManager.isToolUnlocked(toolId)) return true
-        _workspace.update {
-            it.copy(statusBanner = "Sign in free to unlock ${toolId.title} and all 20 PDF tools.")
-        }
-        return false
     }
 
     private fun initializeTts() {
@@ -338,35 +260,17 @@ class PaperPilotViewModel internal constructor(
             lastOpenedAt = existing?.lastOpenedAt ?: System.currentTimeMillis()
         )
         docDao.upsertDocument(entity)
-        if (authState.value.isSignedIn) {
-            viewModelScope.launch(Dispatchers.IO) {
-                runCatching { userCloudRepo.syncDocumentMetadata(entity) }
-            }
-        }
     }
 
     // --- PREFERENCES ---
 
-    private fun syncCurrentSettingsIfSignedIn() {
-        if (!authState.value.isSignedIn) return
-        viewModelScope.launch(Dispatchers.IO) {
-            runCatching { userCloudRepo.syncUserSettings(preferences.value) }
-        }
-    }
-
     fun setThemeMode(mode: ThemeMode) {
-        viewModelScope.launch {
-            prefsRepo.setThemeMode(mode)
-            syncCurrentSettingsIfSignedIn()
-        }
+        viewModelScope.launch { prefsRepo.setThemeMode(mode) }
     }
 
     fun setReaderMode(mode: ReaderViewMode) {
         _workspace.update { it.copy(viewMode = mode) }
-        viewModelScope.launch {
-            prefsRepo.setDefaultReaderMode(mode)
-            syncCurrentSettingsIfSignedIn()
-        }
+        viewModelScope.launch { prefsRepo.setDefaultReaderMode(mode) }
         renderActivePage()
     }
 
@@ -378,10 +282,7 @@ class PaperPilotViewModel internal constructor(
     }
 
     fun setAppLanguage(language: String) {
-        viewModelScope.launch {
-            prefsRepo.setAppLanguage(language)
-            syncCurrentSettingsIfSignedIn()
-        }
+        viewModelScope.launch { prefsRepo.setAppLanguage(language) }
     }
 
     fun setDefaultSaveLocation(location: String) {
@@ -389,24 +290,15 @@ class PaperPilotViewModel internal constructor(
     }
 
     fun setScanQuality(quality: String) {
-        viewModelScope.launch {
-            prefsRepo.setScanQuality(quality)
-            syncCurrentSettingsIfSignedIn()
-        }
+        viewModelScope.launch { prefsRepo.setScanQuality(quality) }
     }
 
     fun setOcrLanguage(language: String) {
-        viewModelScope.launch {
-            prefsRepo.setOcrLanguage(language)
-            syncCurrentSettingsIfSignedIn()
-        }
+        viewModelScope.launch { prefsRepo.setOcrLanguage(language) }
     }
 
     fun setCompressionQuality(quality: String) {
-        viewModelScope.launch {
-            prefsRepo.setCompressionQuality(quality)
-            syncCurrentSettingsIfSignedIn()
-        }
+        viewModelScope.launch { prefsRepo.setCompressionQuality(quality) }
     }
 
     fun setSavedSignatureDefaults(signature: String, initials: String) {
@@ -417,10 +309,6 @@ class PaperPilotViewModel internal constructor(
 
     fun setProcessingNotificationsEnabled(enabled: Boolean) {
         viewModelScope.launch { prefsRepo.setProcessingNotificationsEnabled(enabled) }
-    }
-
-    fun setCloudUploadNotificationsEnabled(enabled: Boolean) {
-        viewModelScope.launch { prefsRepo.setCloudUploadNotificationsEnabled(enabled) }
     }
 
     fun setGenerativeAiEnabled(enabled: Boolean) {
@@ -510,332 +398,17 @@ class PaperPilotViewModel internal constructor(
         viewModelScope.launch { prefsRepo.setShowHomePromotions(enabled) }
     }
 
-    fun clearCloudAndTempCache(): Long {
-        val cleared = CloudProvidersRepository.clearCloudAndTempCache(appContext)
+    fun clearTempCacheWithReport(): Long {
+        val cleared = PdfEngineCore.clearTempCacheBytes(appContext)
         _workspace.update {
             it.copy(
-                statusBanner = "Cleared ${PdfEngineCore.formatBytes(cleared)} of cloud & temporary cache. Your PDFs were preserved."
+                statusBanner = "Cleared ${PdfEngineCore.formatBytes(cleared)} of temporary cache. Your PDFs were preserved."
             )
         }
         return cleared
     }
 
-    // --- MODULE 1: CLOUD STORAGE & GMAIL ATTACHMENTS ---
-
-    fun refreshCloudStatuses() {
-        _cloudStatuses.value = CloudProviderId.entries.associateWith { cloudRepo.getConnectionStatus(it) }
-    }
-
-    fun buildCloudOAuthUri(provider: CloudProviderId): Result<Uri> {
-        return cloudRepo.buildOAuthAuthorizationUri(provider)
-    }
-
-    fun clearCloudFeedback() {
-        _cloudError.value = null
-        _cloudSuccess.value = null
-    }
-
-    fun handleCloudOAuthRedirect(uri: Uri) {
-        viewModelScope.launch {
-            _isCloudLoading.value = true
-            _cloudError.value = null
-            _cloudSuccess.value = null
-            cloudRepo.handleOAuthRedirect(uri).fold(
-                onSuccess = { provider ->
-                    refreshCloudStatuses()
-                    _isCloudLoading.value = false
-                    val msg = "${provider.displayName} connected securely."
-                    _cloudSuccess.value = msg
-                    _workspace.update { it.copy(statusBanner = msg) }
-                    refreshCloudFiles(provider)
-                },
-                onFailure = { err ->
-                    _isCloudLoading.value = false
-                    _cloudError.value = err.localizedMessage ?: "OAuth sign-in failed."
-                    _workspace.update { it.copy(statusBanner = _cloudError.value) }
-                }
-            )
-        }
-    }
-
-    fun disconnectCloudProvider(provider: CloudProviderId) {
-        viewModelScope.launch {
-            cloudRepo.disconnectAndRevoke(provider)
-            refreshCloudStatuses()
-            _cloudItems.value = emptyList()
-            _cloudError.value = null
-            val msg = "${provider.displayName} disconnected and local tokens revoked."
-            _cloudSuccess.value = msg
-            _workspace.update { it.copy(statusBanner = msg) }
-        }
-    }
-
-    fun revokeAllCloudAccounts() {
-        viewModelScope.launch {
-            CloudProviderId.entries
-                .filter { it != CloudProviderId.PAPERPILOT_CLOUD }
-                .forEach { cloudRepo.disconnectAndRevoke(it) }
-            refreshCloudStatuses()
-            _cloudItems.value = emptyList()
-            _workspace.update { it.copy(statusBanner = "All connected cloud OAuth accounts have been revoked.") }
-        }
-    }
-
-    fun refreshCloudFiles(provider: CloudProviderId, query: String = "", folderPathOrId: String = "") {
-        viewModelScope.launch {
-            _isCloudLoading.value = true
-            _cloudError.value = null
-            cloudRepo.listFiles(provider, query, folderPathOrId).fold(
-                onSuccess = { list ->
-                    _cloudItems.value = list
-                    _isCloudLoading.value = false
-                    refreshCloudStatuses()
-                },
-                onFailure = { err ->
-                    _cloudItems.value = emptyList()
-                    _isCloudLoading.value = false
-                    _cloudError.value = err.localizedMessage ?: "Unable to load files from ${provider.displayName}."
-                    refreshCloudStatuses()
-                }
-            )
-        }
-    }
-
-    fun downloadAndOpenCloudFile(item: CloudFileItem, onOpened: (String) -> Unit) {
-        viewModelScope.launch {
-            _cloudError.value = null
-            _cloudSuccess.value = null
-            _cloudTransfer.value = CloudTransferState(
-                label = "Downloading ${item.name}…",
-                progress = 0.05f,
-                isUpload = false
-            )
-            _workspace.update { it.copy(isProcessing = true, processingProgress = 0.05f, processingLabel = "Downloading ${item.name}…") }
-            cloudRepo.downloadFileToWorkspace(item) { progress ->
-                _cloudTransfer.value = CloudTransferState(
-                    label = "Downloading ${item.name}…",
-                    progress = progress,
-                    isUpload = false
-                )
-                _workspace.update { it.copy(processingProgress = progress) }
-            }.fold(
-                onSuccess = { file ->
-                    indexFileInRoom(file)
-                    openDocument(file.absolutePath)
-                    _cloudTransfer.value = null
-                    val msg = "Downloaded '${file.name}' from ${item.provider.displayName}."
-                    _cloudSuccess.value = msg
-                    _workspace.update {
-                        it.copy(
-                            isProcessing = false,
-                            processingProgress = 0f,
-                            statusBanner = msg
-                        )
-                    }
-                    onOpened(file.absolutePath)
-                },
-                onFailure = { err ->
-                    _cloudTransfer.value = null
-                    val msg = err.localizedMessage ?: "Download failed."
-                    _cloudError.value = msg
-                    _workspace.update {
-                        it.copy(
-                            isProcessing = false,
-                            processingProgress = 0f,
-                            statusBanner = msg
-                        )
-                    }
-                }
-            )
-        }
-    }
-
-    fun downloadMultipleCloudFiles(items: List<CloudFileItem>) {
-        val filesOnly = items.filter { !it.isFolder }
-        if (filesOnly.isEmpty()) return
-        viewModelScope.launch {
-            _cloudError.value = null
-            _cloudSuccess.value = null
-            var downloadedCount = 0
-            var lastError: String? = null
-            filesOnly.forEachIndexed { idx, item ->
-                val baseFraction = idx.toFloat() / filesOnly.size.toFloat()
-                val slice = 1f / filesOnly.size.toFloat()
-                _cloudTransfer.value = CloudTransferState(
-                    label = "Downloading ${idx + 1}/${filesOnly.size}: ${item.name}…",
-                    progress = baseFraction.coerceAtLeast(0.05f),
-                    isUpload = false
-                )
-                cloudRepo.downloadFileToWorkspace(item) { p ->
-                    _cloudTransfer.value = CloudTransferState(
-                        label = "Downloading ${idx + 1}/${filesOnly.size}: ${item.name}…",
-                        progress = (baseFraction + p * slice).coerceIn(0f, 1f),
-                        isUpload = false
-                    )
-                }.fold(
-                    onSuccess = { file ->
-                        indexFileInRoom(file)
-                        downloadedCount++
-                    },
-                    onFailure = { err ->
-                        lastError = err.localizedMessage ?: "Download failed for ${item.name}."
-                    }
-                )
-            }
-            _cloudTransfer.value = null
-            if (downloadedCount > 0) {
-                val msg = "Downloaded $downloadedCount PDF(s) to your local workspace."
-                _cloudSuccess.value = msg
-                _workspace.update { it.copy(statusBanner = msg) }
-            }
-            if (lastError != null) {
-                _cloudError.value = lastError
-            }
-        }
-    }
-
-    fun uploadLocalPdfToCloud(
-        provider: CloudProviderId,
-        doc: LocalDocumentEntity,
-        targetFolderIdOrPath: String = ""
-    ) {
-        viewModelScope.launch {
-            _cloudError.value = null
-            _cloudSuccess.value = null
-            _cloudTransfer.value = CloudTransferState(
-                label = "Uploading ${doc.displayName}…",
-                progress = 0.05f,
-                isUpload = true
-            )
-            _workspace.update {
-                it.copy(
-                    isProcessing = true,
-                    processingProgress = 0.05f,
-                    processingLabel = "Uploading ${doc.displayName} to ${provider.displayName}…"
-                )
-            }
-            cloudRepo.uploadPdf(
-                provider = provider,
-                localFile = File(doc.filePath),
-                remoteName = doc.displayName,
-                targetFolderIdOrPath = targetFolderIdOrPath,
-                onProgress = { progress ->
-                    _cloudTransfer.value = CloudTransferState(
-                        label = "Uploading ${doc.displayName}…",
-                        progress = progress,
-                        isUpload = true
-                    )
-                    _workspace.update { it.copy(processingProgress = progress) }
-                }
-            ).fold(
-                onSuccess = { msg ->
-                    _cloudTransfer.value = null
-                    _cloudSuccess.value = msg
-                    _workspace.update { it.copy(isProcessing = false, processingProgress = 0f, statusBanner = msg) }
-                    refreshCloudFiles(provider, "", targetFolderIdOrPath)
-                },
-                onFailure = { err ->
-                    _cloudTransfer.value = null
-                    val msg = err.localizedMessage ?: "Upload to ${provider.displayName} failed."
-                    _cloudError.value = msg
-                    _workspace.update {
-                        it.copy(
-                            isProcessing = false,
-                            processingProgress = 0f,
-                            statusBanner = msg
-                        )
-                    }
-                }
-            )
-        }
-    }
-
-    fun createCloudFolder(
-        provider: CloudProviderId,
-        folderName: String,
-        parentFolderIdOrPath: String = ""
-    ) {
-        viewModelScope.launch {
-            _isCloudLoading.value = true
-            _cloudError.value = null
-            _cloudSuccess.value = null
-            cloudRepo.createFolder(provider, folderName, parentFolderIdOrPath).fold(
-                onSuccess = { msg ->
-                    _cloudSuccess.value = msg
-                    _workspace.update { it.copy(statusBanner = msg) }
-                    refreshCloudFiles(provider, "", parentFolderIdOrPath)
-                },
-                onFailure = { err ->
-                    _isCloudLoading.value = false
-                    val msg = err.localizedMessage ?: "Could not create folder."
-                    _cloudError.value = msg
-                    _workspace.update { it.copy(statusBanner = msg) }
-                }
-            )
-        }
-    }
-
-    fun renameCloudItem(
-        provider: CloudProviderId,
-        item: CloudFileItem,
-        newName: String,
-        currentFolderIdOrPath: String = ""
-    ) {
-        viewModelScope.launch {
-            _isCloudLoading.value = true
-            _cloudError.value = null
-            _cloudSuccess.value = null
-            cloudRepo.renameItem(provider, item, newName).fold(
-                onSuccess = { msg ->
-                    _cloudSuccess.value = msg
-                    _workspace.update { it.copy(statusBanner = msg) }
-                    refreshCloudFiles(provider, "", currentFolderIdOrPath)
-                },
-                onFailure = { err ->
-                    _isCloudLoading.value = false
-                    val msg = err.localizedMessage ?: "Rename failed."
-                    _cloudError.value = msg
-                    _workspace.update { it.copy(statusBanner = msg) }
-                }
-            )
-        }
-    }
-
-    fun deleteCloudItems(
-        provider: CloudProviderId,
-        items: List<CloudFileItem>,
-        currentFolderIdOrPath: String = ""
-    ) {
-        if (items.isEmpty()) return
-        viewModelScope.launch {
-            _isCloudLoading.value = true
-            _cloudError.value = null
-            _cloudSuccess.value = null
-            var deletedCount = 0
-            var lastError: String? = null
-            items.forEach { item ->
-                cloudRepo.deleteItem(provider, item).fold(
-                    onSuccess = { deletedCount++ },
-                    onFailure = { err -> lastError = err.localizedMessage ?: "Failed to delete ${item.name}." }
-                )
-            }
-            if (deletedCount > 0) {
-                val msg = if (deletedCount == 1) {
-                    "Deleted '${items.first().name}' from ${provider.displayName}."
-                } else {
-                    "Deleted $deletedCount item(s) from ${provider.displayName}."
-                }
-                _cloudSuccess.value = msg
-                _workspace.update { it.copy(statusBanner = msg) }
-            }
-            if (lastError != null) {
-                _cloudError.value = lastError
-            }
-            refreshCloudFiles(provider, "", currentFolderIdOrPath)
-        }
-    }
-
-    // --- MODULE 4: HELP & SUPPORT (FIRESTORE) ---
+    // --- MODULE 4: HELP & SUPPORT (LOCAL ON-DEVICE) ---
 
     fun submitSupportTicket(
         subject: String,
@@ -949,84 +522,6 @@ class PaperPilotViewModel internal constructor(
         persistPdfSpaces(updated)
     }
 
-    fun attemptSilentGoogleSignIn(activity: Activity) {
-        viewModelScope.launch {
-            runCatching { authManager.attemptSilentGoogleSignIn(activity) }
-            toolAccessManager.refreshAccessState()
-        }
-    }
-
-    fun signInWithGoogle(activity: Activity, onSuccess: () -> Unit = {}) {
-        viewModelScope.launch {
-            authManager.signInWithGoogle(activity)
-                .onSuccess {
-                    prefsRepo.setGuestMode(false)
-                    toolAccessManager.refreshAccessState()
-                    _workspace.update {
-                        it.copy(statusBanner = "Signed in with Google. All 20 PDF tools unlocked free!")
-                    }
-                    onSuccess()
-                }
-                .onFailure { err ->
-                    toolAccessManager.refreshAccessState()
-                    _workspace.update {
-                        it.copy(statusBanner = err.localizedMessage ?: "Google Sign-In failed. Please try again.")
-                    }
-                }
-        }
-    }
-
-    fun continueAsGuest() {
-        viewModelScope.launch {
-            prefsRepo.setGuestMode(true)
-            authManager.setGuestModeActive(true)
-            toolAccessManager.refreshAccessState()
-        }
-    }
-
-    fun updateDisplayName(newName: String) {
-        viewModelScope.launch {
-            authManager.updateDisplayName(newName).onSuccess {
-                userCloudRepo.updateDisplayName(newName)
-            }
-        }
-    }
-
-    fun signOut(context: Context) {
-        viewModelScope.launch {
-            authManager.signOut(context)
-            toolAccessManager.refreshAccessState()
-            prefsRepo.setGuestMode(true)
-            _aiState.value = AiUiState.Idle
-            _cloudItems.value = emptyList()
-            _cloudError.value = null
-            _workspace.update {
-                it.copy(
-                    aiConsentApprovedPaths = emptySet(),
-                    statusBanner = "Signed out. Guest Mode active (5 free tools); your local PDFs remain intact."
-                )
-            }
-        }
-    }
-
-    fun deleteAccount(context: Context) {
-        viewModelScope.launch {
-            authManager.deleteAccount(context).onSuccess {
-                toolAccessManager.refreshAccessState()
-                prefsRepo.setGuestMode(true)
-                _aiState.value = AiUiState.Idle
-                _cloudItems.value = emptyList()
-                _cloudError.value = null
-                _workspace.update {
-                    it.copy(
-                        aiConsentApprovedPaths = emptySet(),
-                        statusBanner = "Account deleted. Guest Mode active; local PDFs were preserved."
-                    )
-                }
-            }
-        }
-    }
-
     fun registerAndOpenGeneratedPdf(file: File) {
         viewModelScope.launch {
             indexFileInRoom(file)
@@ -1043,7 +538,6 @@ class PaperPilotViewModel internal constructor(
         prompt: String,
         onDraftReady: (heading: String, subheading: String, body: String) -> Unit
     ) {
-        if (!guardToolExecution(PdfToolId.AI_ASSISTANT)) return
         if (!preferences.value.generativeAiEnabled) {
             _workspace.update {
                 it.copy(statusBanner = "Generative AI is disabled in Preferences. Opening editable offline template.")
@@ -1265,11 +759,6 @@ class PaperPilotViewModel internal constructor(
             File(doc.filePath).delete()
             docDao.deleteByPath(doc.filePath)
             bookmarkDao.deleteByFilePath(doc.filePath)
-            if (authState.value.isSignedIn) {
-                launch(Dispatchers.IO) {
-                    runCatching { userCloudRepo.deleteDocumentMetadata(doc.filePath) }
-                }
-            }
             _workspace.update { state ->
                 val tabs = state.openTabPaths.filterNot { it == doc.filePath }
                 val active = if (state.activeDocPath == doc.filePath) tabs.firstOrNull() else state.activeDocPath
@@ -1587,17 +1076,6 @@ class PaperPilotViewModel internal constructor(
                     summary = outcome.message
                 )
             )
-            if (authState.value.isSignedIn) {
-                launch(Dispatchers.IO) {
-                    runCatching {
-                        userCloudRepo.logToolActivity(
-                            toolId = outcome.operationName,
-                            documentName = outcome.outputFile?.name ?: sourceDocName,
-                            succeeded = outcome.success
-                        )
-                    }
-                }
-            }
             _workspace.update { it.copy(isProcessing = false, processingProgress = 0f, lastOutcome = outcome) }
         }
     }
@@ -1613,7 +1091,6 @@ class PaperPilotViewModel internal constructor(
         yFrac: Float,
         hyperlinkUrl: String
     ) {
-        if (!guardToolExecution(PdfToolId.PDF_EDITOR)) return
         val path = _workspace.value.activeDocPath ?: return
         val pageIdx = _workspace.value.currentPageIndex
         launchPdfWork("Writing text into PDF stream...", pushUndo = true) {
@@ -1635,7 +1112,6 @@ class PaperPilotViewModel internal constructor(
     }
 
     fun findAndReplaceText(find: String, replace: String) {
-        if (!guardToolExecution(PdfToolId.PDF_EDITOR)) return
         val path = _workspace.value.activeDocPath ?: return
         launchPdfWork("Updating PDF content streams...", pushUndo = true) {
             PdfEditorAndAnnotator.findAndReplaceStreamText(appContext, File(path), find, replace)
@@ -1643,7 +1119,6 @@ class PaperPilotViewModel internal constructor(
     }
 
     fun insertImageIntoActivePage(uri: Uri, xFrac: Float, yFrac: Float, widthFrac: Float, rotationDeg: Float) {
-        if (!guardToolExecution(PdfToolId.PDF_EDITOR)) return
         val path = _workspace.value.activeDocPath ?: return
         val pageIdx = _workspace.value.currentPageIndex
         launchPdfWork("Embedding image into PDF...", pushUndo = true) {
@@ -1665,7 +1140,6 @@ class PaperPilotViewModel internal constructor(
         yFrac: Float,
         freehandPoints: List<Pair<Float, Float>> = emptyList()
     ) {
-        if (!guardToolExecution(PdfToolId.ANNOTATE_PDF)) return
         val path = _workspace.value.activeDocPath ?: return
         val pageIdx = _workspace.value.currentPageIndex
         launchPdfWork("Saving ${tool.label} annotation...", pushUndo = true) {
@@ -1694,7 +1168,6 @@ class PaperPilotViewModel internal constructor(
         border: Boolean,
         tintBg: Boolean
     ) {
-        if (!guardToolExecution(PdfToolId.WATERMARK_DESIGN)) return
         val path = _workspace.value.activeDocPath ?: return
         launchPdfWork("Applying page design...", pushUndo = true) {
             PdfEditorAndAnnotator.applyPageDesign(
@@ -1723,7 +1196,6 @@ class PaperPilotViewModel internal constructor(
         defaultValue: String = "",
         dropdownOptions: List<String> = listOf("Option A", "Option B", "Option C")
     ) {
-        if (!guardToolExecution(PdfToolId.CREATE_FORM)) return
         val path = _workspace.value.activeDocPath ?: return
         val pageIdx = _workspace.value.currentPageIndex
         launchPdfWork("Adding ${type.label}...", pushUndo = true) {
@@ -1743,7 +1215,6 @@ class PaperPilotViewModel internal constructor(
     }
 
     fun fillFormFieldsActiveDocument(values: Map<String, String>) {
-        if (!guardToolExecution(PdfToolId.CREATE_FORM)) return
         val path = _workspace.value.activeDocPath ?: return
         launchPdfWork("Saving form values...", pushUndo = true) {
             PdfSecurityAndFormsEngine.fillFormFields(
@@ -1755,7 +1226,6 @@ class PaperPilotViewModel internal constructor(
     }
 
     fun runPermanentRedaction(sourcePath: String, termsCsv: String, scrubMetadata: Boolean) {
-        if (!guardToolExecution(PdfToolId.REDACT_PDF)) return
         val terms = termsCsv.split(",", "\n").map { it.trim() }.filter { it.isNotEmpty() }
         viewModelScope.launch {
             _workspace.update { it.copy(isProcessing = true, processingProgress = 0.25f, processingLabel = "Stripping content streams & verifying redaction...") }
@@ -1834,7 +1304,6 @@ class PaperPilotViewModel internal constructor(
         cropPct: Float,
         insertBlankAfter: Int?
     ) {
-        if (!guardToolExecution(PdfToolId.ORGANIZE_PAGES)) return
         launchPdfWork("Saving organized pages...", pushUndo = true) { progress ->
             PdfPageManager.organizePages(appContext, File(path), order, rotations, cropPct, insertBlankAfter, progress)
         }
@@ -1847,7 +1316,6 @@ class PaperPilotViewModel internal constructor(
     }
 
     fun repairAndValidateDocument(path: String) {
-        if (!guardToolExecution(PdfToolId.COMPRESS_PDF)) return
         viewModelScope.launch {
             _workspace.update { it.copy(isProcessing = true, processingProgress = 0.4f, processingLabel = "Validating PDF integrity...") }
             val res = PdfCompressRepairCompareEngine.validateAndRepairPdf(appContext, File(path), attemptRepair = true)
@@ -1864,21 +1332,18 @@ class PaperPilotViewModel internal constructor(
     }
 
     fun protectDocument(path: String, userPass: String, ownerPass: String, allowPrint: Boolean, allowCopy: Boolean, allowModify: Boolean, scrubMeta: Boolean) {
-        if (!guardToolExecution(PdfToolId.PROTECT_PDF)) return
         launchPdfWork("Encrypting PDF (AES-128)...", openResultInWorkspace = false) {
             PdfSecurityAndFormsEngine.protectPdf(appContext, File(path), userPass, ownerPass, allowPrint, allowCopy, allowModify, scrubMeta)
         }
     }
 
     fun unlockDocument(path: String, password: String) {
-        if (!guardToolExecution(PdfToolId.PROTECT_PDF)) return
         launchPdfWork("Unlocking encrypted PDF...") {
             PdfSecurityAndFormsEngine.unlockPdf(appContext, File(path), password)
         }
     }
 
     fun scrubMetadata(path: String) {
-        if (!guardToolExecution(PdfToolId.PROTECT_PDF)) return
         launchPdfWork("Removing sensitive metadata...") {
             PdfSecurityAndFormsEngine.scrubMetadataOnly(appContext, File(path))
         }
@@ -1924,7 +1389,6 @@ class PaperPilotViewModel internal constructor(
     }
 
     fun saveScannedBitmapsAsPdf(scans: List<Bitmap>, mode: ScanMode, filter: ScanColorFilter, cropFraction: Float, title: String) {
-        if (!guardToolExecution(PdfToolId.SCAN_TO_PDF)) return
         launchPdfWork("Assembling ${mode.label} scan PDF...") {
             try {
                 OcrAndScanEngine.buildScannedPdf(appContext, scans, mode, filter, cropFraction, title)
@@ -1935,7 +1399,6 @@ class PaperPilotViewModel internal constructor(
     }
 
     fun runOcr(path: String, languageLabel: String, createSearchable: Boolean, extractTextFile: Boolean = false) {
-        if (!guardToolExecution(PdfToolId.OCR_PDF)) return
         viewModelScope.launch {
             _workspace.update { it.copy(isProcessing = true, processingProgress = 0.1f, processingLabel = "Running on-device ML Kit OCR...") }
             val result = OcrAndScanEngine.runOcrOnPdf(appContext, File(path), languageLabel, createSearchable, extractTextFile) { p, m ->
@@ -1964,7 +1427,6 @@ class PaperPilotViewModel internal constructor(
     }
 
     fun compareTwoDocuments(leftPath: String, rightPath: String) {
-        if (!guardToolExecution(PdfToolId.COMPARE_PDF)) return
         viewModelScope.launch {
             _workspace.update { it.copy(isProcessing = true, processingProgress = 0.3f, processingLabel = "Comparing text & visual diffs...") }
             val result = PdfCompressRepairCompareEngine.comparePdfs(appContext, File(leftPath), File(rightPath), generateReportPdf = true)
@@ -1981,7 +1443,6 @@ class PaperPilotViewModel internal constructor(
     }
 
     fun runBatch(paths: List<String>, operation: BatchOperation, watermarkText: String) {
-        if (!guardToolExecution(PdfToolId.BATCH_PROCESS)) return
         viewModelScope.launch {
             _workspace.update { it.copy(isProcessing = true, processingProgress = 0.05f, processingLabel = "Starting batch...") }
             val reports = TemplateAndBatchEngine.runBatchOperation(
@@ -1998,7 +1459,6 @@ class PaperPilotViewModel internal constructor(
     }
 
     fun createFromTemplate(template: PdfTemplateSpec, heading: String, body: String, fileName: String) {
-        if (!guardToolExecution(PdfToolId.PDF_TEMPLATES)) return
         launchPdfWork("Building PDF from template...") {
             TemplateAndBatchEngine.generateFromTemplate(appContext, template, heading, body, fileName)
         }
@@ -2044,7 +1504,6 @@ class PaperPilotViewModel internal constructor(
     }
 
     fun runOfflineDocumentAnalysis(docPath: String, question: String = "") {
-        if (!guardToolExecution(PdfToolId.AI_ASSISTANT)) return
         viewModelScope.launch {
             _workspace.update { it.copy(isProcessing = true, processingProgress = 0.4f, processingLabel = "Analyzing PDF locally (offline)...") }
             val result = LocalDocumentAnalyzer.analyzeOffline(appContext, File(docPath), question)
@@ -2065,7 +1524,6 @@ class PaperPilotViewModel internal constructor(
         question: String = "",
         targetLanguage: String = "Spanish"
     ) {
-        if (!guardToolExecution(PdfToolId.AI_ASSISTANT)) return
         if (!preferences.value.generativeAiEnabled) {
             _aiState.value = AiUiState.Error("Generative AI features are turned off in Preferences. Use Offline Analyzer or re-enable in Preferences.")
             return
@@ -2111,8 +1569,6 @@ class PaperPilotViewModel internal constructor(
 
     override fun onCleared() {
         super.onCleared()
-        runCatching { authManager.cleanup() }
-        runCatching { toolAccessManager.cleanup() }
         runCatching { tts?.stop() }
         runCatching { tts?.shutdown() }
         runCatching { PdfEngineCore.clearTempFiles(appContext) }

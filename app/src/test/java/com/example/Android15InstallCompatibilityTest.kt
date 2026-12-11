@@ -45,7 +45,7 @@ class Android15InstallCompatibilityTest {
     }
 
     @Test
-    fun launcherPdfAndOAuthIntentFiltersResolveCleanlyOnAndroid15() {
+    fun launcherAndPdfIntentFiltersResolveCleanlyWithoutCloudOAuthOnAndroid15() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val pm = context.packageManager
 
@@ -68,7 +68,7 @@ class Android15InstallCompatibilityTest {
             setPackage(context.packageName)
         }
         val oauthMatches = pm.queryIntentActivities(oauthIntent, PackageManager.ResolveInfoFlags.of(0))
-        assertTrue("MainActivity must handle OAuth redirect intents", oauthMatches.any { it.activityInfo.name == MainActivity::class.java.name })
+        assertTrue("Removed cloud OAuth redirect filter must not be registered", oauthMatches.isEmpty())
     }
 
     @Test

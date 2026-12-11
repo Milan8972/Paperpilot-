@@ -24,7 +24,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DashboardCustomize
-import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.HorizontalDivider
@@ -47,7 +46,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.example.paperpilot.access.ToolAccessState
 import com.example.paperpilot.data.local.LocalDocumentEntity
 import com.example.paperpilot.domain.model.PdfToolId
 import com.example.paperpilot.engine.PdfEngineCore
@@ -61,7 +59,6 @@ import com.example.paperpilot.ui.components.ToolIconBadge
 @Composable
 fun GlobalSearchScreen(
     documents: List<LocalDocumentEntity>,
-    accessState: ToolAccessState = ToolAccessState(),
     onBack: () -> Unit,
     onOpenDocument: (String) -> Unit,
     onSelectTool: (PdfToolId) -> Unit,
@@ -196,7 +193,6 @@ fun GlobalSearchScreen(
                     )
                 }
                 items(matchingTools, key = { "tool_${it.name}" }) { tool ->
-                    val isLocked = tool !in accessState.availableToolIds
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -210,14 +206,6 @@ fun GlobalSearchScreen(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(tool.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                             Text(tool.subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                        if (isLocked) {
-                            Icon(
-                                Icons.Filled.Lock,
-                                contentDescription = "Login to unlock ${tool.title}",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(16.dp)
-                            )
                         }
                     }
                 }

@@ -62,6 +62,27 @@ object PdfEngineCore {
         }
     }
 
+    fun getTempCacheBytes(context: Context): Long {
+        val temp = tempWorkDir(context)
+        val shared = File(context.cacheDir, "shared")
+        return dirSizeBytes(temp) + dirSizeBytes(shared)
+    }
+
+    fun clearTempCacheBytes(context: Context): Long {
+        val before = getTempCacheBytes(context)
+        clearTempFiles(context)
+        runCatching {
+            File(context.cacheDir, "shared").listFiles()?.forEach { it.deleteRecursively() }
+        }
+        val after = getTempCacheBytes(context)
+        return (before - after).coerceAtLeast(0L)
+    }
+
+    private fun dirSizeBytes(dir: File): Long {
+        if (!dir.exists()) return 0L
+        return dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+    }
+
     fun uniqueOutputFile(dir: File, baseName: String, extension: String = "pdf"): File {
         val safeBase = baseName
             .substringBeforeLast('.')

@@ -27,7 +27,6 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.Compress
 import androidx.compose.material.icons.filled.ContentCopy
@@ -92,8 +91,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.paperpilot.access.ToolAccessState
-import com.example.paperpilot.auth.PaperPilotUser
 import com.example.paperpilot.data.local.LocalDocumentEntity
 import com.example.paperpilot.data.local.ProcessingJobEntity
 import com.example.paperpilot.domain.model.PdfToolId
@@ -242,8 +239,7 @@ object MrPaperPilotHomeCatalog {
         HomeFabActionSpec("import_pdf", "Import PDF", "Browse PDFs from device storage", Icons.Filled.FileOpen),
         HomeFabActionSpec("import_images", "Import Images", "Convert photos into a crisp PDF", Icons.Filled.Image),
         HomeFabActionSpec("merge_documents", "Merge Documents", "Combine multiple PDFs into one file", Icons.Filled.MergeType),
-        HomeFabActionSpec("create_blank_pdf", "Create Blank PDF", "Start with a clean empty A4 PDF page", Icons.Filled.Description),
-        HomeFabActionSpec("import_from_cloud", "Import from Cloud", "Open from Google Drive, Dropbox or Gmail", Icons.Filled.CloudDownload)
+        HomeFabActionSpec("create_blank_pdf", "Create Blank PDF", "Start with a clean empty A4 PDF page", Icons.Filled.Description)
     )
 }
 
@@ -264,22 +260,18 @@ fun HomeDashboardScreen(
     starredDocuments: List<LocalDocumentEntity>,
     history: List<ProcessingJobEntity>,
     localFolders: List<String> = emptyList(),
-    user: PaperPilotUser? = null,
-    accessState: ToolAccessState = ToolAccessState(),
     showHomePromotions: Boolean = true,
     themeMode: ThemeMode,
     isOnline: Boolean,
     onLogoClick: () -> Unit = {},
     onOpenSearch: () -> Unit = {},
     onOpenProfile: () -> Unit = {},
-    onOpenAuth: () -> Unit = {},
     onSetShowHomePromotions: (Boolean) -> Unit = {},
     onCycleTheme: () -> Unit = {},
     onOpenPickerPdf: () -> Unit,
     onImportImages: () -> Unit = {},
     onImportAnyDocument: () -> Unit = {},
     onCreateBlankPdf: () -> Unit = {},
-    onImportFromCloud: () -> Unit = {},
     onOpenDocument: (String) -> Unit,
     onToggleStar: (LocalDocumentEntity) -> Unit,
     onRenameDocument: (LocalDocumentEntity, String) -> Unit,
@@ -335,60 +327,24 @@ fun HomeDashboardScreen(
             // 1. Minimal Top Bar with Official Red Geometric M Logo
             item {
                 PaperPilotAppTopBar(
-                    user = user,
                     onOpenSearch = onOpenSearch,
                     onOpenProfile = onOpenProfile,
                     onLogoClick = onLogoClick
                 )
             }
 
-            // 2. "Welcome" Heading + Subtle Guest Access Pill
+            // 2. "Welcome" Heading
             item {
                 Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = "Welcome",
-                            style = MaterialTheme.typography.headlineMedium.copy(
-                                fontSize = 26.sp,
-                                fontWeight = FontWeight.Bold
-                            ),
-                            color = MaterialTheme.colorScheme.onBackground,
-                            modifier = Modifier.testTag("home_welcome_heading")
-                        )
-                        if (!accessState.isAuthenticated) {
-                            Surface(
-                                shape = RoundedCornerShape(18.dp),
-                                color = PaperIndigo.copy(alpha = 0.10f),
-                                border = BorderStroke(1.dp, PaperIndigo.copy(alpha = 0.25f)),
-                                modifier = Modifier
-                                    .clickable(onClick = onOpenAuth)
-                                    .testTag("home_guest_login_pill")
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                ) {
-                                    Icon(
-                                        Icons.Filled.Lock,
-                                        contentDescription = "Guest Mode",
-                                        tint = PaperIndigo,
-                                        modifier = Modifier.size(13.dp)
-                                    )
-                                    Text(
-                                        text = "Guest ${accessState.unlockedCount}/${accessState.totalToolCount} • Sign in free",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = PaperIndigo
-                                    )
-                                }
-                            }
-                        }
-                    }
+                    Text(
+                        text = "Welcome",
+                        style = MaterialTheme.typography.headlineMedium.copy(
+                            fontSize = 26.sp,
+                            fontWeight = FontWeight.Bold
+                        ),
+                        color = MaterialTheme.colorScheme.onBackground,
+                        modifier = Modifier.testTag("home_welcome_heading")
+                    )
                     if (!isOnline) {
                         Spacer(Modifier.height(6.dp))
                         Surface(
@@ -445,7 +401,6 @@ fun HomeDashboardScreen(
                                         .height(92.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    val cardLocked = card.toolId !in accessState.availableToolIds
                                     Box(
                                         modifier = Modifier
                                             .width(74.dp)
@@ -459,25 +414,6 @@ fun HomeDashboardScreen(
                                             tint = card.iconTint,
                                             modifier = Modifier.size(32.dp)
                                         )
-                                        if (cardLocked) {
-                                            Surface(
-                                                shape = CircleShape,
-                                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
-                                                modifier = Modifier
-                                                    .align(Alignment.TopEnd)
-                                                    .padding(6.dp)
-                                                    .size(20.dp)
-                                            ) {
-                                                Box(contentAlignment = Alignment.Center) {
-                                                    Icon(
-                                                        Icons.Filled.Lock,
-                                                        contentDescription = "Login to unlock ${card.title}",
-                                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                        modifier = Modifier.size(12.dp)
-                                                    )
-                                                }
-                                            }
-                                        }
                                     }
                                     Column(
                                         modifier = Modifier
@@ -530,16 +466,6 @@ fun HomeDashboardScreen(
                     modifier = Modifier.testTag("home_quick_tools_row")
                 ) {
                     items(MrPaperPilotHomeCatalog.quickTools, key = { it.actionId }) { tool ->
-                        val mappedToolId = when (tool.actionId) {
-                            "AI_ASSISTANT" -> PdfToolId.AI_ASSISTANT
-                            "CREATE_PDF" -> PdfToolId.PDF_TEMPLATES
-                            "EDIT_PDF" -> PdfToolId.PDF_EDITOR
-                            "CREATE_FLASHCARDS" -> PdfToolId.AI_ASSISTANT
-                            "FILL_SIGN" -> PdfToolId.BULK_SIGN_PDF
-                            "EXPORT_PDF" -> PdfToolId.CONVERT_PDF
-                            else -> PdfToolId.PDF_READER
-                        }
-                        val quickLocked = mappedToolId !in accessState.availableToolIds
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -574,25 +500,6 @@ fun HomeDashboardScreen(
                                         tint = tool.iconTint,
                                         modifier = Modifier.size(26.dp)
                                     )
-                                }
-                                if (quickLocked) {
-                                    Surface(
-                                        shape = CircleShape,
-                                        color = MaterialTheme.colorScheme.surface,
-                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                        modifier = Modifier
-                                            .align(Alignment.TopEnd)
-                                            .size(18.dp)
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Icon(
-                                                Icons.Filled.Lock,
-                                                contentDescription = "Sign in to unlock ${tool.label}",
-                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                modifier = Modifier.size(11.dp)
-                                            )
-                                        }
-                                    }
                                 }
                             }
                             Text(
@@ -811,7 +718,6 @@ fun HomeDashboardScreen(
                             "import_images" -> onImportImages()
                             "merge_documents" -> onLaunchTool(PdfToolId.MERGE_PDF)
                             "create_blank_pdf" -> onCreateBlankPdf()
-                            "import_from_cloud" -> onImportFromCloud()
                         }
                     }
                 }
@@ -937,7 +843,7 @@ private fun HomePromotionalStrip(
                         )
                         Column {
                             Text(
-                                text = "All 20 PDF Tools Free",
+                                text = "Explore All 20 PDF Tools",
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = Color.White,
@@ -945,7 +851,7 @@ private fun HomePromotionalStrip(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = "Zero subscriptions • Edit, convert & sign",
+                                text = "Edit, merge, convert, scan & sign",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = Color.White.copy(alpha = 0.90f),
                                 maxLines = 1,

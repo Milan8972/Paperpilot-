@@ -142,7 +142,7 @@ fun FirstLaunchPrivacyScreen(
                 textAlign = TextAlign.Center
             )
             Text(
-                text = "One Workspace. Every PDF Tool. — Direct guest access, 100% local file storage, and optional Online AI.",
+                text = "One Workspace. Every PDF Tool. — All 20 PDF tools 100% free, local file storage, zero accounts, and optional Online AI.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center
@@ -151,14 +151,14 @@ fun FirstLaunchPrivacyScreen(
             PrivacyPillarCard(
                 icon = Icons.Filled.PhoneAndroid,
                 tint = StatusEmerald,
-                title = "100% Free & Local Storage — No Accounts or Paywalls",
-                body = "Every PDF tool is completely free with zero subscriptions, zero in-app purchases, zero ads, and zero mandatory sign-in. Your PDFs stay privately on your device."
+                title = "100% Free & Local Storage — Zero Login or Paywalls",
+                body = "Every PDF tool is completely free with zero subscriptions, zero sign-up, and zero cloud upload requirements. Your PDFs stay privately on your device."
             )
             PrivacyPillarCard(
                 icon = Icons.Filled.FolderOpen,
                 tint = PaperIndigo,
-                title = "19 Complete Functional PDF Tools",
-                body = "Read, edit, annotate, organize, merge, split, compress, convert, scan, OCR, build fillable forms, protect, redact, watermark, compare, batch process, and use templates."
+                title = "All 20 Complete Functional PDF Tools",
+                body = "Read, edit, annotate, organize, merge, split, compress, convert, scan, OCR, build fillable forms, protect, redact, watermark, compare, batch process, bulk sign, and use templates."
             )
             PrivacyPillarCard(
                 icon = Icons.Filled.Lock,
@@ -178,7 +178,7 @@ fun FirstLaunchPrivacyScreen(
                 ) {
                     Icon(Icons.Filled.VerifiedUser, contentDescription = null, tint = StatusEmerald, modifier = Modifier.size(20.dp))
                     Text(
-                        "All 18 local PDF tools work 100% offline. Online AI Assistant is clearly labeled and remains optional.",
+                        "All 19 local PDF tools work 100% offline. Online AI Assistant is clearly labeled and remains optional.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

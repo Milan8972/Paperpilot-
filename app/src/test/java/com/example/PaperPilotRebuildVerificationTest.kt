@@ -6,7 +6,6 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import androidx.test.core.app.ApplicationProvider
-import com.example.paperpilot.auth.PaperPilotAuthManager
 import com.example.paperpilot.domain.model.ExecutionLocality
 import com.example.paperpilot.domain.model.PdfToolId
 import com.example.paperpilot.domain.model.ToolCategory
@@ -44,7 +43,6 @@ import java.io.File
  * - Complete 20-tool catalog across categories
  * - Create Template Studio catalog (9 categories) + real PDF and PNG rendering
  * - Fill & Sign signature/initials/symbol persistence into real PDF
- * - Auth Manager Guest Mode & offline resilience
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
@@ -276,20 +274,5 @@ class PaperPilotRebuildVerificationTest {
             assertTrue("Signed name must be persisted into PDF", text.contains("Alex Morgan"))
             assertTrue("Fill & Sign stamp must be persisted into PDF", text.contains("APPROVED"))
         }
-    }
-
-    @Test
-    fun `auth manager supports guest mode and clean sign out offline`() = runTest {
-        val manager = PaperPilotAuthManager(context)
-        assertFalse(manager.state.value.isSignedIn)
-
-        manager.setGuestModeActive(true)
-        assertTrue("Guest mode must activate cleanly offline", manager.state.value.isGuest)
-        assertFalse("Guest mode must not report as signed-in Google account", manager.state.value.isSignedIn)
-
-        manager.signOut(context)
-        assertTrue("After sign out app remains usable in Guest Mode", manager.state.value.isGuest)
-        assertFalse(manager.state.value.isSignedIn)
-        manager.cleanup()
     }
 }
