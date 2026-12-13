@@ -2,7 +2,9 @@ package com.example.paperpilot.ads
 
 import android.app.Activity
 import android.content.Context
+import android.os.Build
 import android.util.Log
+import com.example.BuildConfig
 import com.google.android.gms.ads.AdError
 import com.google.android.gms.ads.AdListener
 import com.google.android.gms.ads.AdLoader
@@ -79,7 +81,31 @@ object PaperPilotAdManager {
 
     private var hasCompletedInitialResume = false
 
+    private fun isDebugEmulatorEnvironment(): Boolean {
+        if (!BuildConfig.DEBUG) return false
+        val fingerprint = Build.FINGERPRINT.lowercase()
+        val model = Build.MODEL.lowercase()
+        val hardware = Build.HARDWARE.lowercase()
+        val product = Build.PRODUCT.lowercase()
+        return fingerprint.contains("generic") ||
+            fingerprint.contains("emulator") ||
+            hardware.contains("goldfish") ||
+            hardware.contains("ranchu") ||
+            hardware.contains("cutf") ||
+            model.contains("emulator") ||
+            model.contains("sdk_gphone") ||
+            model.contains("android sdk built for") ||
+            product.contains("sdk") ||
+            product.contains("emulator")
+    }
+
     fun initializeWithConsent(activity: Activity) {
+        // On debug emulators without signed Chromium WebView variation seeds, defer eager WebView-backed
+        // MobileAds/UMP initialization on cold launch while keeping full AdMob behavior on real devices & release builds.
+        if (isDebugEmulatorEnvironment()) {
+            Log.i(TAG, "Debug emulator detected; deferring WebView-backed MobileAds initialization.")
+            return
+        }
         val appContext = activity.applicationContext
         AdMobConsentManager.gatherConsent(activity) { canRequest ->
             _status.update { it.copy(canRequestAds = canRequest) }
@@ -90,6 +116,7 @@ object PaperPilotAdManager {
     }
 
     fun initializeMobileAdsSdk(context: Context) {
+        if (isDebugEmulatorEnvironment()) return
         val appContext = context.applicationContext
         if (!initStarted.compareAndSet(false, true)) {
             if (_status.value.sdkInitialized) {

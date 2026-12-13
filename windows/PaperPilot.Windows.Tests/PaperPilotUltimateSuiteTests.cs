@@ -424,7 +424,7 @@ public sealed class PaperPilotUltimateSuiteTests : IDisposable
         Assert.False((await _engine.UnlockPdfAsync(protectedPdf, "WrongPassword", Path.Combine(_tempDir, "bad_unlock.pdf"))).Success);
 
         string unlockedPdf = Path.Combine(_tempDir, "unlocked.pdf");
-        var unlockRes = await _engine.UnlockPdfAsync(protectedPdf, "OpenSesame!", unlockedPdf);
+        var unlockRes = await _engine.UnlockPdfAsync(protectedPdf, "OwnerPass!", unlockedPdf);
         Assert.True(unlockRes.Success, unlockRes.Message);
         Assert.Equal(1, (await _engine.InspectDocumentAsync(unlockedPdf)).PageCount);
 
@@ -440,7 +440,9 @@ public sealed class PaperPilotUltimateSuiteTests : IDisposable
         string compHigh = Path.Combine(_tempDir, "comp_high.pdf");
         var compRes = await _engine.CompressWithPresetAsync(metaPdf, PdfCompressionPreset.High, compHigh);
         Assert.True(compRes.Success);
-        Assert.True(compRes.BytesBefore > 0 && compRes.BytesAfter > 0);
+        Assert.True(compRes.InputBytes > 0 && compRes.OutputBytes > 0);
+        Assert.Equal(new FileInfo(metaPdf).Length, compRes.InputBytes);
+        Assert.Equal(new FileInfo(compHigh).Length, compRes.OutputBytes);
 
         // Detailed Line-Level Compare
         string cmpReport = Path.Combine(_tempDir, "cmp_report.pdf");

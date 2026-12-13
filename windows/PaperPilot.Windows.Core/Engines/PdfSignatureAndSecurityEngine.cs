@@ -234,8 +234,14 @@ public sealed class PdfSignatureAndSecurityEngine
                 gfx.DrawString($"Thumbprint: {cert.Thumbprint}", new XFont("Consolas", 7.0, XFontStyle.Regular), XBrushes.DimGray, new XPoint(x + 10, y + 65));
             }
 
-            // Compute canonical SHA-256 digest of all page content streams (prior to embedding the signature dictionary)
-            byte[] contentDigest = ComputeCanonicalDocumentDigest(doc);
+            // Normalize content streams through a save/reopen cycle so the canonical SHA-256 digest
+            // matches identically after the signed PDF is written to disk and reopened for verification.
+            using var preSave = new MemoryStream();
+            doc.Save(preSave, closeStream: false);
+            preSave.Position = 0;
+            using var normalizedDoc = PdfReader.Open(preSave, PdfDocumentOpenMode.Modify);
+
+            byte[] contentDigest = ComputeCanonicalDocumentDigest(normalizedDoc);
             string digestHex = Convert.ToHexString(contentDigest);
 
             // Compute real RFC 5652 CMS/PKCS#7 cryptographic signature over the canonical content digest
@@ -261,10 +267,10 @@ public sealed class PdfSignatureAndSecurityEngine
                 CmsSignatureBase64: Convert.ToBase64String(cmsBytes));
 
             string jsonPayload = JsonSerializer.Serialize(payload);
-            doc.Internals.Catalog.Elements[CryptoSigKey] = new PdfString(jsonPayload);
-            doc.Info.Elements["/PaperPilotDigitalSigner"] = new PdfString($"{subject} ({cert.Thumbprint})");
+            normalizedDoc.Internals.Catalog.Elements[CryptoSigKey] = new PdfString(jsonPayload);
+            normalizedDoc.Info.Elements["/PaperPilotDigitalSigner"] = new PdfString($"{subject} ({cert.Thumbprint})");
 
-            PdfEngineIo.SaveDocumentAtomically(doc, outputPath);
+            PdfEngineIo.SaveDocumentAtomically(normalizedDoc, outputPath);
             long after = new FileInfo(outputPath).Length;
             return new PdfOperationResult(
                 true,

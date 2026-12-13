@@ -335,7 +335,12 @@ public sealed class PdfPageManagementEngine
                     {
                         for (int i = 0; i < doc.PageCount; i++)
                         {
-                            if (doc.Pages[i] == o.DestinationPage) { pageNum = i + 1; break; }
+                            if (doc.Pages[i] == o.DestinationPage ||
+                                (o.DestinationPage.Reference is not null && doc.Pages[i].Reference == o.DestinationPage.Reference))
+                            {
+                                pageNum = i + 1;
+                                break;
+                            }
                         }
                     }
                     list.Add(new PdfBookmarkItem(o.Title ?? "Bookmark", pageNum));
