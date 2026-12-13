@@ -1,5 +1,10 @@
 package com.example.paperpilot.editor.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -30,6 +35,7 @@ import androidx.compose.material.icons.filled.Approval
 import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.BorderColor
 import androidx.compose.material.icons.filled.BrandingWatermark
+import androidx.compose.material.icons.filled.Brush
 import androidx.compose.material.icons.filled.CallMerge
 import androidx.compose.material.icons.filled.CallSplit
 import androidx.compose.material.icons.filled.CheckBox
@@ -38,7 +44,9 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Comment
 import androidx.compose.material.icons.filled.Compare
 import androidx.compose.material.icons.filled.Compress
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentCut
+import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Crop
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Description
@@ -49,9 +57,11 @@ import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.FindReplace
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.FormatUnderlined
+import androidx.compose.material.icons.filled.Gesture
 import androidx.compose.material.icons.filled.GppBad
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Highlight
+import androidx.compose.material.icons.filled.HorizontalRule
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
@@ -59,6 +69,7 @@ import androidx.compose.material.icons.filled.NoteAdd
 import androidx.compose.material.icons.filled.PanTool
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Print
+import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Rectangle
 import androidx.compose.material.icons.filled.RotateLeft
 import androidx.compose.material.icons.filled.RotateRight
@@ -67,10 +78,14 @@ import androidx.compose.material.icons.filled.SaveAs
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.StickyNote2
 import androidx.compose.material.icons.filled.StrikethroughS
+import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material.icons.filled.Verified
+import androidx.compose.material.icons.filled.ZoomIn
+import androidx.compose.material.icons.filled.ZoomOut
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -94,11 +109,20 @@ import com.example.paperpilot.editor.model.EditorToolMode
 import com.example.paperpilot.editor.viewmodel.PdfEditorUiState
 import java.io.File
 
+internal val EditorDarkChromeBg = Color(0xFF121318)
+internal val EditorDarkSurface = Color(0xFF1A1C23)
+internal val EditorDarkPill = Color(0xFF242731)
+internal val EditorDarkBorder = Color(0xFF2E3240)
+internal val EditorStudioBlue = Color(0xFF1D8CF8)
+internal val EditorStudioBlueSoft = Color(0xFF38BDF8)
+internal val EditorDarkTextPrimary = Color(0xFFF8FAFC)
+internal val EditorDarkTextMuted = Color(0xFF94A3B8)
+
 /**
- * Top studio chrome for the redesigned PaperPilot PDF Editor:
- * Row 1: Back, Document Tab Strip, Undo/Redo, Save, Save As, Share, Print.
+ * Dark studio top chrome for the PaperPilot PDF Editor:
+ * Row 1: Back, Document Tabs, Undo, Redo, Zoom Out, Zoom In, Save, Save As.
  * Row 2: 8-tab navigation ribbon (Home | Comment | Edit | Convert | Page | Protect | Form | Tools).
- * Row 3: Elevated floating pill contextual toolbar matching the selected tab.
+ * Row 3: Elevated dark studio pill contextual toolbar matching the selected tab.
  */
 @Composable
 fun PdfEditorTopChrome(
@@ -113,18 +137,26 @@ fun PdfEditorTopChrome(
     onToggleEditAll: () -> Unit,
     onUndo: () -> Unit,
     onRedo: () -> Unit,
+    onZoomOut: () -> Unit = {},
+    onZoomIn: () -> Unit = {},
     onSave: () -> Unit,
     onOpenSaveAs: () -> Unit,
     onShare: () -> Unit,
     onPrint: () -> Unit,
     onOpenFindReplace: () -> Unit,
     onPickInsertImage: () -> Unit,
+    onPasteObject: () -> Unit = {},
+    onOpenSignatureTool: () -> Unit = {},
     onRunOcrCurrentPage: () -> Unit,
     onSetAnnotationColor: (Int) -> Unit,
     onSetAnnotationStroke: (Float) -> Unit,
     onConvertAction: (String) -> Unit,
     onQuickRotatePage: (Int) -> Unit,
     onQuickInsertBlankPage: () -> Unit,
+    onQuickDuplicatePage: () -> Unit = {},
+    onQuickMovePageEarlier: () -> Unit = {},
+    onQuickMovePageLater: () -> Unit = {},
+    onQuickReplacePage: () -> Unit = {},
     onQuickDeletePage: () -> Unit,
     onQuickExtractPage: () -> Unit,
     onQuickCropMargins: () -> Unit,
@@ -136,27 +168,30 @@ fun PdfEditorTopChrome(
     onScrubMetadata: () -> Unit,
     onOpenAddFormFieldDialog: () -> Unit,
     onOpenFillFormDialog: () -> Unit,
-    onLaunchToolAction: (String) -> Unit
+    onLaunchToolAction: (String) -> Unit,
+    compactForInlineEditing: Boolean = false
 ) {
-    val cs = MaterialTheme.colorScheme
-
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(cs.surface)
+            .background(EditorDarkChromeBg)
     ) {
-        // Row 1: Studio header with document tabs & core file controls
+        // Row 1: Editing Navigation Toolbar (Back | Doc Tabs | Undo | Redo | Zoom Out | Zoom In | Save | Save As)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 6.dp, vertical = 4.dp),
+                .padding(horizontal = 4.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(
                 onClick = onBack,
-                modifier = Modifier.testTag("editor_back_button")
+                modifier = Modifier.size(40.dp).testTag("editor_back_button")
             ) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                Icon(
+                    Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = "Back",
+                    tint = EditorDarkTextPrimary
+                )
             }
 
             // Multi-document tab strip
@@ -172,45 +207,46 @@ fun PdfEditorTopChrome(
                     val name = File(path).name
                     Surface(
                         shape = RoundedCornerShape(10.dp),
-                        color = if (active) cs.primaryContainer else cs.surfaceContainerLow,
-                        border = BorderStroke(1.dp, if (active) cs.primary.copy(alpha = 0.5f) else cs.outlineVariant),
+                        color = if (active) EditorDarkPill else EditorDarkSurface,
+                        border = BorderStroke(1.dp, if (active) EditorStudioBlueSoft else EditorDarkBorder),
                         modifier = Modifier
                             .clip(RoundedCornerShape(10.dp))
                             .clickable { onSelectDocTab(path) }
                             .testTag("editor_doc_tab_${File(path).nameWithoutExtension}")
                     ) {
                         Row(
-                            modifier = Modifier.padding(start = 10.dp, end = 4.dp, top = 5.dp, bottom = 5.dp),
+                            modifier = Modifier.padding(start = 8.dp, end = 4.dp, top = 5.dp, bottom = 5.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Icon(
                                 Icons.Filled.PictureAsPdf,
                                 contentDescription = null,
-                                tint = if (active) cs.primary else cs.onSurfaceVariant,
+                                tint = if (active) EditorStudioBlueSoft else EditorDarkTextMuted,
                                 modifier = Modifier.size(14.dp)
                             )
                             Text(
                                 text = name,
                                 style = MaterialTheme.typography.labelMedium,
+                                color = if (active) EditorDarkTextPrimary else EditorDarkTextMuted,
                                 fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.width(96.dp)
+                                modifier = Modifier.width(84.dp)
                             )
                             if (active && editorState.hasUnsavedChanges) {
                                 Box(
                                     modifier = Modifier
                                         .size(7.dp)
                                         .clip(CircleShape)
-                                        .background(cs.primary)
+                                        .background(Color(0xFF38BDF8))
                                 )
                             }
                             if (openTabPaths.size > 1) {
                                 Icon(
                                     Icons.Filled.Close,
                                     contentDescription = "Close tab $name",
-                                    tint = cs.onSurfaceVariant,
+                                    tint = EditorDarkTextMuted,
                                     modifier = Modifier
                                         .size(16.dp)
                                         .clickable { onCloseDocTab(path) }
@@ -221,44 +257,82 @@ fun PdfEditorTopChrome(
                 }
                 IconButton(
                     onClick = onOpenPickerPdf,
-                    modifier = Modifier.size(36.dp).testTag("editor_open_pdf_button")
+                    modifier = Modifier.size(34.dp).testTag("editor_open_pdf_button")
                 ) {
-                    Icon(Icons.Filled.Add, contentDescription = "Open another PDF", modifier = Modifier.size(18.dp))
+                    Icon(
+                        Icons.Filled.Add,
+                        contentDescription = "Open another PDF",
+                        tint = EditorDarkTextPrimary,
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
             }
 
             IconButton(
                 onClick = onUndo,
                 enabled = editorState.canUndo,
-                modifier = Modifier.testTag("editor_undo_button")
+                modifier = Modifier.size(36.dp).testTag("editor_undo_button")
             ) {
-                Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = "Undo")
+                Icon(
+                    Icons.AutoMirrored.Filled.Undo,
+                    contentDescription = "Undo",
+                    tint = if (editorState.canUndo) EditorDarkTextPrimary else EditorDarkTextMuted.copy(alpha = 0.4f),
+                    modifier = Modifier.size(20.dp)
+                )
             }
             IconButton(
                 onClick = onRedo,
                 enabled = editorState.canRedo,
-                modifier = Modifier.testTag("editor_redo_button")
+                modifier = Modifier.size(36.dp).testTag("editor_redo_button")
             ) {
-                Icon(Icons.AutoMirrored.Filled.Redo, contentDescription = "Redo")
+                Icon(
+                    Icons.AutoMirrored.Filled.Redo,
+                    contentDescription = "Redo",
+                    tint = if (editorState.canRedo) EditorDarkTextPrimary else EditorDarkTextMuted.copy(alpha = 0.4f),
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+            IconButton(
+                onClick = onZoomOut,
+                modifier = Modifier.size(36.dp).testTag("editor_top_zoom_out")
+            ) {
+                Icon(
+                    Icons.Filled.ZoomOut,
+                    contentDescription = "Zoom out",
+                    tint = EditorDarkTextPrimary,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+            IconButton(
+                onClick = onZoomIn,
+                modifier = Modifier.size(36.dp).testTag("editor_top_zoom_in")
+            ) {
+                Icon(
+                    Icons.Filled.ZoomIn,
+                    contentDescription = "Zoom in",
+                    tint = EditorDarkTextPrimary,
+                    modifier = Modifier.size(20.dp)
+                )
             }
             IconButton(
                 onClick = onSave,
                 enabled = editorState.activeFilePath != null && !editorState.isSaving,
-                modifier = Modifier.testTag("editor_save_button")
+                modifier = Modifier.size(36.dp).testTag("editor_save_button")
             ) {
                 Box {
                     Icon(
                         Icons.Filled.Save,
                         contentDescription = "Save PDF",
-                        tint = if (editorState.hasUnsavedChanges) cs.primary else cs.onSurface
+                        tint = if (editorState.hasUnsavedChanges) Color(0xFF60A5FA) else EditorDarkTextPrimary,
+                        modifier = Modifier.size(20.dp)
                     )
                     if (editorState.hasUnsavedChanges) {
                         Box(
                             modifier = Modifier
-                                .size(8.dp)
+                                .size(7.dp)
                                 .align(Alignment.TopEnd)
                                 .clip(CircleShape)
-                                .background(cs.error)
+                                .background(Color(0xFFEF4444))
                         )
                     }
                 }
@@ -266,12 +340,24 @@ fun PdfEditorTopChrome(
             IconButton(
                 onClick = onOpenSaveAs,
                 enabled = editorState.activeFilePath != null && !editorState.isSaving,
-                modifier = Modifier.testTag("editor_save_as_button")
+                modifier = Modifier.size(36.dp).testTag("editor_save_as_button")
             ) {
-                Icon(Icons.Filled.SaveAs, contentDescription = "Save As")
+                Icon(
+                    Icons.Filled.SaveAs,
+                    contentDescription = "Save As",
+                    tint = EditorDarkTextPrimary,
+                    modifier = Modifier.size(20.dp)
+                )
             }
         }
 
+        // Row 2 & Row 3 smoothly collapse while typing inline so the centered PDF page gets maximum space above keyboard
+        AnimatedVisibility(
+            visible = !compactForInlineEditing,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut()
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
         // Row 2: 8-tab professional ribbon (Home | Comment | Edit | Convert | Page | Protect | Form | Tools)
         Row(
             modifier = Modifier
@@ -285,7 +371,7 @@ fun PdfEditorTopChrome(
                 val selected = editorState.activeTab == tab
                 Surface(
                     shape = RoundedCornerShape(10.dp),
-                    color = if (selected) cs.primaryContainer else Color.Transparent,
+                    color = if (selected) EditorDarkPill else Color.Transparent,
                     modifier = Modifier
                         .clip(RoundedCornerShape(10.dp))
                         .clickable { onSelectEditorTab(tab) }
@@ -299,7 +385,7 @@ fun PdfEditorTopChrome(
                             text = tab.label,
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                            color = if (selected) cs.primary else cs.onSurfaceVariant
+                            color = if (selected) EditorDarkTextPrimary else EditorDarkTextMuted
                         )
                         if (selected) {
                             Spacer(Modifier.height(2.dp))
@@ -308,7 +394,7 @@ fun PdfEditorTopChrome(
                                     .width(22.dp)
                                     .height(2.5.dp)
                                     .clip(CircleShape)
-                                    .background(cs.primary)
+                                    .background(EditorStudioBlueSoft)
                             )
                         }
                     }
@@ -316,18 +402,17 @@ fun PdfEditorTopChrome(
             }
         }
 
-        HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.6f))
+        HorizontalDivider(color = EditorDarkBorder.copy(alpha = 0.7f))
 
-        // Row 3: Floating contextual pill toolbar (PDNob-inspired floating capsule)
+        // Row 3: Elevated dark studio pill contextual toolbar
         Surface(
-            shape = RoundedCornerShape(18.dp),
-            color = cs.surfaceContainerLow,
-            tonalElevation = 2.dp,
-            shadowElevation = 2.dp,
-            border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.7f)),
+            shape = RoundedCornerShape(16.dp),
+            color = EditorDarkSurface,
+            shadowElevation = 4.dp,
+            border = BorderStroke(1.dp, EditorDarkBorder),
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 8.dp)
+                .padding(horizontal = 10.dp, vertical = 7.dp)
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
                 Row(
@@ -410,11 +495,32 @@ fun PdfEditorTopChrome(
                                 onClick = { onSetToolMode(EditorToolMode.PEN) }
                             )
                             ToolbarPillButton(
+                                icon = Icons.Filled.Brush,
+                                label = "Pencil",
+                                active = editorState.toolMode == EditorToolMode.PENCIL,
+                                testTag = "tool_pencil",
+                                onClick = { onSetToolMode(EditorToolMode.PENCIL) }
+                            )
+                            ToolbarPillButton(
+                                icon = Icons.Filled.CleaningServices,
+                                label = "Eraser",
+                                active = editorState.toolMode == EditorToolMode.ERASER,
+                                testTag = "tool_eraser",
+                                onClick = { onSetToolMode(EditorToolMode.ERASER) }
+                            )
+                            ToolbarPillButton(
                                 icon = Icons.Filled.Rectangle,
-                                label = "Shape",
+                                label = "Rectangle",
                                 active = editorState.toolMode == EditorToolMode.RECTANGLE,
                                 testTag = "tool_rectangle",
                                 onClick = { onSetToolMode(EditorToolMode.RECTANGLE) }
+                            )
+                            ToolbarPillButton(
+                                icon = Icons.Filled.RadioButtonUnchecked,
+                                label = "Circle",
+                                active = editorState.toolMode == EditorToolMode.CIRCLE,
+                                testTag = "tool_circle",
+                                onClick = { onSetToolMode(EditorToolMode.CIRCLE) }
                             )
                             ToolbarPillButton(
                                 icon = Icons.AutoMirrored.Filled.ArrowForward,
@@ -424,8 +530,15 @@ fun PdfEditorTopChrome(
                                 onClick = { onSetToolMode(EditorToolMode.ARROW) }
                             )
                             ToolbarPillButton(
+                                icon = Icons.Filled.HorizontalRule,
+                                label = "Line",
+                                active = editorState.toolMode == EditorToolMode.LINE,
+                                testTag = "tool_line",
+                                onClick = { onSetToolMode(EditorToolMode.LINE) }
+                            )
+                            ToolbarPillButton(
                                 icon = Icons.Filled.Comment,
-                                label = "Comment",
+                                label = "Text Box",
                                 active = editorState.toolMode == EditorToolMode.TEXT_COMMENT,
                                 testTag = "tool_text_comment",
                                 onClick = { onSetToolMode(EditorToolMode.TEXT_COMMENT) }
@@ -436,6 +549,13 @@ fun PdfEditorTopChrome(
                                 active = editorState.toolMode == EditorToolMode.STICKY_NOTE,
                                 testTag = "tool_sticky_note",
                                 onClick = { onSetToolMode(EditorToolMode.STICKY_NOTE) }
+                            )
+                            ToolbarPillButton(
+                                icon = Icons.Filled.Gesture,
+                                label = "Signature",
+                                active = editorState.toolMode == EditorToolMode.SIGNATURE,
+                                testTag = "tool_signature",
+                                onClick = onOpenSignatureTool
                             )
                             ToolbarPillButton(
                                 icon = Icons.Filled.Verified,
@@ -454,7 +574,6 @@ fun PdfEditorTopChrome(
                         }
 
                         EditorTab.EDIT -> {
-                            // Prominent "Edit All" primary capsule button matching reference UX
                             PrimaryEditAllPill(
                                 active = editorState.editAllActive,
                                 onClick = onToggleEditAll
@@ -472,6 +591,20 @@ fun PdfEditorTopChrome(
                                 active = editorState.toolMode == EditorToolMode.INSERT_IMAGE,
                                 testTag = "tool_add_image",
                                 onClick = onPickInsertImage
+                            )
+                            if (editorState.hasClipboardObject) {
+                                ToolbarPillButton(
+                                    icon = Icons.Filled.ContentPaste,
+                                    label = "Paste",
+                                    testTag = "tool_paste_object",
+                                    onClick = onPasteObject
+                                )
+                            }
+                            ToolbarPillButton(
+                                icon = Icons.Filled.Gesture,
+                                label = "Signature",
+                                testTag = "tool_edit_signature",
+                                onClick = onOpenSignatureTool
                             )
                             ToolbarPillButton(
                                 icon = Icons.Filled.DocumentScanner,
@@ -553,6 +686,18 @@ fun PdfEditorTopChrome(
 
                         EditorTab.PAGE -> {
                             ToolbarPillButton(
+                                icon = Icons.Filled.NoteAdd,
+                                label = "Insert Blank",
+                                testTag = "page_insert_blank",
+                                onClick = onQuickInsertBlankPage
+                            )
+                            ToolbarPillButton(
+                                icon = Icons.Filled.ContentCopy,
+                                label = "Duplicate",
+                                testTag = "page_duplicate",
+                                onClick = onQuickDuplicatePage
+                            )
+                            ToolbarPillButton(
                                 icon = Icons.Filled.RotateRight,
                                 label = "Rotate 90°",
                                 testTag = "page_rotate_cw",
@@ -565,16 +710,28 @@ fun PdfEditorTopChrome(
                                 onClick = { onQuickRotatePage(270) }
                             )
                             ToolbarPillButton(
-                                icon = Icons.Filled.NoteAdd,
-                                label = "Insert Blank",
-                                testTag = "page_insert_blank",
-                                onClick = onQuickInsertBlankPage
+                                icon = Icons.Filled.SwapVert,
+                                label = "Move Earlier",
+                                testTag = "page_move_earlier",
+                                onClick = onQuickMovePageEarlier
+                            )
+                            ToolbarPillButton(
+                                icon = Icons.Filled.SwapHoriz,
+                                label = "Move Later",
+                                testTag = "page_move_later",
+                                onClick = onQuickMovePageLater
                             )
                             ToolbarPillButton(
                                 icon = Icons.Filled.ContentCut,
                                 label = "Extract Page",
                                 testTag = "page_extract",
                                 onClick = onQuickExtractPage
+                            )
+                            ToolbarPillButton(
+                                icon = Icons.Filled.FindReplace,
+                                label = "Replace Page",
+                                testTag = "page_replace",
+                                onClick = onQuickReplacePage
                             )
                             ToolbarPillButton(
                                 icon = Icons.Filled.DeleteOutline,
@@ -693,7 +850,7 @@ fun PdfEditorTopChrome(
 
                 // Contextual sub-bar for Comment tab: color swatches + stroke width presets
                 if (editorState.activeTab == EditorTab.COMMENT) {
-                    HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.5f))
+                    HorizontalDivider(color = EditorDarkBorder.copy(alpha = 0.6f))
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -705,7 +862,7 @@ fun PdfEditorTopChrome(
                         Text(
                             "Color",
                             style = MaterialTheme.typography.labelSmall,
-                            color = cs.onSurfaceVariant
+                            color = EditorDarkTextMuted
                         )
                         EditorColorPalette.annotationColors.forEach { (name, argb) ->
                             val selected = editorState.annotationColorArgb == argb
@@ -716,7 +873,7 @@ fun PdfEditorTopChrome(
                                     .background(Color(argb))
                                     .border(
                                         width = if (selected) 2.5.dp else 1.dp,
-                                        color = if (selected) cs.onSurface else cs.outlineVariant,
+                                        color = if (selected) Color.White else EditorDarkBorder,
                                         shape = CircleShape
                                     )
                                     .clickable { onSetAnnotationColor(argb) }
@@ -727,14 +884,14 @@ fun PdfEditorTopChrome(
                         Text(
                             "Stroke",
                             style = MaterialTheme.typography.labelSmall,
-                            color = cs.onSurfaceVariant
+                            color = EditorDarkTextMuted
                         )
                         listOf(1.5f to "Thin", 2.5f to "Med", 5.0f to "Bold").forEach { (pt, lbl) ->
                             val selected = kotlin.math.abs(editorState.annotationStrokeWidthPt - pt) < 0.4f
                             Surface(
                                 shape = RoundedCornerShape(8.dp),
-                                color = if (selected) cs.primaryContainer else cs.surface,
-                                border = BorderStroke(1.dp, if (selected) cs.primary else cs.outlineVariant),
+                                color = if (selected) EditorStudioBlue else EditorDarkPill,
+                                border = BorderStroke(1.dp, if (selected) EditorStudioBlueSoft else EditorDarkBorder),
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(8.dp))
                                     .clickable { onSetAnnotationStroke(pt) }
@@ -743,7 +900,7 @@ fun PdfEditorTopChrome(
                                 Text(
                                     text = lbl,
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (selected) cs.primary else cs.onSurface,
+                                    color = Color.White,
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                 )
                             }
@@ -752,6 +909,9 @@ fun PdfEditorTopChrome(
                 }
             }
         }
+            }
+        }
+        HorizontalDivider(color = EditorDarkBorder.copy(alpha = 0.6f))
     }
 }
 
@@ -760,11 +920,10 @@ private fun PrimaryEditAllPill(
     active: Boolean,
     onClick: () -> Unit
 ) {
-    val cs = MaterialTheme.colorScheme
     val brush = if (active) {
-        Brush.horizontalGradient(listOf(cs.primary, cs.secondary))
+        Brush.horizontalGradient(listOf(EditorStudioBlue, Color(0xFF4F46E5)))
     } else {
-        Brush.horizontalGradient(listOf(cs.surface, cs.surface))
+        Brush.horizontalGradient(listOf(EditorDarkPill, EditorDarkPill))
     }
     Box(
         modifier = Modifier
@@ -772,7 +931,7 @@ private fun PrimaryEditAllPill(
             .background(brush)
             .border(
                 width = 1.dp,
-                color = if (active) cs.primary else cs.outlineVariant,
+                color = if (active) EditorStudioBlueSoft else EditorDarkBorder,
                 shape = RoundedCornerShape(12.dp)
             )
             .clickable(onClick = onClick)
@@ -786,14 +945,14 @@ private fun PrimaryEditAllPill(
             Icon(
                 Icons.Filled.Edit,
                 contentDescription = "Edit All",
-                tint = if (active) Color.White else cs.primary,
+                tint = Color.White,
                 modifier = Modifier.size(16.dp)
             )
             Text(
                 text = "Edit All",
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.Bold,
-                color = if (active) Color.White else cs.onSurface
+                color = Color.White
             )
         }
     }
@@ -807,11 +966,10 @@ private fun ToolbarPillButton(
     testTag: String,
     onClick: () -> Unit
 ) {
-    val cs = MaterialTheme.colorScheme
     Surface(
         shape = RoundedCornerShape(12.dp),
-        color = if (active) cs.primaryContainer else Color.Transparent,
-        border = if (active) BorderStroke(1.dp, cs.primary) else null,
+        color = if (active) EditorStudioBlue else EditorDarkPill,
+        border = BorderStroke(1.dp, if (active) EditorStudioBlueSoft else EditorDarkBorder),
         modifier = Modifier
             .clip(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
@@ -825,14 +983,14 @@ private fun ToolbarPillButton(
             Icon(
                 imageVector = icon,
                 contentDescription = label,
-                tint = if (active) cs.primary else cs.onSurfaceVariant,
+                tint = Color.White,
                 modifier = Modifier.size(17.dp)
             )
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                color = if (active) cs.primary else cs.onSurface,
+                color = Color.White,
                 maxLines = 1
             )
         }

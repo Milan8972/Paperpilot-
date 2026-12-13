@@ -3,8 +3,13 @@ package com.example.paperpilot.editor.engine
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas as AndroidCanvas
 import android.graphics.Color
-import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.Typeface
+import android.text.Layout
+import android.text.StaticLayout
+import android.text.TextPaint
 import com.example.paperpilot.domain.model.AnnotationTool
 import com.example.paperpilot.editor.model.EditableAnnotation
 import com.example.paperpilot.editor.model.EditableImageObject
@@ -242,7 +247,7 @@ object PdfEditorSaveEngine {
                             cs.saveGraphicsState()
                             applyVisualPageTransform(cs, llx, lly, rawW, rawH, rotation)
                             for (blk in blocksToRender) {
-                                writeEditableTextBlock(cs, page, visualBox, llx, lly, rawW, rawH, rotation, blk)
+                                writeEditableTextBlock(doc, cs, page, visualBox, llx, lly, rawW, rawH, rotation, blk)
                                 textEditsApplied++
                             }
                             cs.restoreGraphicsState()
@@ -446,7 +451,16 @@ object PdfEditorSaveEngine {
         }.getOrNull()
     }
 
+    private fun requiresUnicodeRendering(text: String): Boolean {
+        for (ch in text) {
+            if (ch == '\n' || ch == '\r' || ch == '\t') continue
+            if (ch.code > 0x00FF) return true
+        }
+        return false
+    }
+
     private fun writeEditableTextBlock(
+        doc: PDDocument,
         cs: PDPageContentStream,
         page: PDPage,
         visualBox: PDRectangle,
@@ -459,53 +473,160 @@ object PdfEditorSaveEngine {
     ) {
         val font = resolveFont(blk.fontChoice, blk.bold, blk.italic)
         val fontSize = finiteOr(blk.fontSize, 12f).coerceIn(7f, 72f)
-        val r = Color.red(blk.colorArgb)
-        val g = Color.green(blk.colorArgb)
-        val b = Color.blue(blk.colorArgb)
+        val opacity = finiteOr(blk.opacity, 1f).coerceIn(0.1f, 1f)
+        val letterSpacingEm = finiteOr(blk.letterSpacingEm, 0f).coerceIn(-0.08f, 0.5f)
+        val lineSpacingMult = finiteOr(blk.lineSpacingMultiplier, 1.28f).coerceIn(0.9f, 2.5f)
+        val blockRotDeg = finiteOr(blk.rotationDeg, 0f) % 360f
 
         val safeX = finiteOr(blk.x, 0.05f).coerceIn(0f, 0.98f)
         val safeY = finiteOr(blk.y, 0.05f).coerceIn(0f, 0.98f)
         val safeW = finiteOr(blk.width, 0.25f).coerceIn(0.05f, 1f)
+        val safeH = finiteOr(blk.height, 0.04f).coerceIn(0.02f, 1f)
 
         val blockX = visualBox.lowerLeftX + safeX * visualBox.width
         val blockW = (safeW * visualBox.width).coerceAtLeast(minOf(36f, visualBox.width))
+        val blockH = (safeH * visualBox.height).coerceAtLeast(fontSize * 1.4f)
         val topY = visualBox.lowerLeftY + visualBox.height * (1f - safeY)
+        val bottomY = (topY - blockH).coerceAtLeast(visualBox.lowerLeftY)
 
-        val wrappedLines = wrapTextToWidth(blk.text, font, fontSize, blockW)
-        val lineLeading = fontSize * 1.28f
+        if (requiresUnicodeRendering(blk.text)) {
+            writeUnicodeTextBlockAsLosslessImage(
+                doc = doc,
+                cs = cs,
+                blk = blk,
+                font = font,
+                blockX = blockX,
+                bottomY = bottomY,
+                blockW = blockW,
+                blockH = blockH,
+                fontSize = fontSize,
+                opacity = opacity,
+                letterSpacingEm = letterSpacingEm,
+                lineSpacingMult = lineSpacingMult,
+                blockRotDeg = blockRotDeg
+            )
+        } else {
+            val r = Color.red(blk.colorArgb)
+            val g = Color.green(blk.colorArgb)
+            val b = Color.blue(blk.colorArgb)
+            val wrappedLines = wrapTextToWidth(blk.text, font, fontSize, blockW)
+            val lineLeading = fontSize * lineSpacingMult
+            val effectiveH = maxOf(blockH, wrappedLines.size * lineLeading + 4f)
+            val effectiveBottomY = (topY - effectiveH).coerceAtLeast(visualBox.lowerLeftY)
 
-        cs.setNonStrokingColor(r, g, b)
-        cs.setStrokingColor(r, g, b)
-
-        val minY = visualBox.lowerLeftY + 8f
-        val maxY = (visualBox.upperRightY - fontSize).coerceAtLeast(minY)
-        val minX = visualBox.lowerLeftX + 4f
-        val maxX = (visualBox.upperRightX - 8f).coerceAtLeast(minX)
-
-        var cursorY = (topY - fontSize).coerceIn(minY, maxY)
-        for (line in wrappedLines) {
-            val safe = PdfEditorAndAnnotator.sanitizeWinAnsi(line)
-            val textWidth = runCatching { (font.getStringWidth(safe) / 1000f) * fontSize }.getOrDefault(0f)
-            val drawX = when (blk.alignment) {
-                EditorTextAlignment.LEFT -> blockX
-                EditorTextAlignment.CENTER -> blockX + ((blockW - textWidth) / 2f).coerceAtLeast(0f)
-                EditorTextAlignment.RIGHT -> blockX + (blockW - textWidth).coerceAtLeast(0f)
-            }.coerceIn(minX, maxX)
-
-            cs.beginText()
-            cs.setFont(font, fontSize)
-            cs.newLineAtOffset(drawX, cursorY)
-            cs.showText(safe)
-            cs.endText()
-
-            if (blk.underline && safe.isNotEmpty()) {
-                cs.setLineWidth((fontSize * 0.06f).coerceIn(0.7f, 2.2f))
-                cs.moveTo(drawX, cursorY - 2f)
-                cs.lineTo((drawX + textWidth).coerceAtMost(visualBox.upperRightX - 4f), cursorY - 2f)
-                cs.stroke()
+            cs.saveGraphicsState()
+            if (blockRotDeg != 0f) {
+                val cx = blockX + blockW / 2f
+                val cy = effectiveBottomY + effectiveH / 2f
+                val rad = -Math.toRadians(blockRotDeg.toDouble())
+                cs.transform(com.tom_roush.pdfbox.util.Matrix.getTranslateInstance(cx, cy))
+                cs.transform(com.tom_roush.pdfbox.util.Matrix.getRotateInstance(rad, 0f, 0f))
+                cs.transform(com.tom_roush.pdfbox.util.Matrix.getTranslateInstance(-cx, -cy))
             }
-            cursorY -= lineLeading
-            if (cursorY < visualBox.lowerLeftY + 6f) break
+
+            if (opacity < 0.99f) {
+                val gs = PDExtendedGraphicsState().apply {
+                    nonStrokingAlphaConstant = opacity
+                    strokingAlphaConstant = opacity
+                }
+                cs.setGraphicsStateParameters(gs)
+            }
+
+            // Optional Text Background fill
+            if (blk.backgroundColorArgb != 0) {
+                cs.setNonStrokingColor(
+                    Color.red(blk.backgroundColorArgb),
+                    Color.green(blk.backgroundColorArgb),
+                    Color.blue(blk.backgroundColorArgb)
+                )
+                cs.addRect(blockX - 2f, effectiveBottomY, blockW + 4f, effectiveH)
+                cs.fill()
+            }
+
+            val minY = visualBox.lowerLeftY + 8f
+            val maxY = (visualBox.upperRightY - fontSize).coerceAtLeast(minY)
+            val minX = visualBox.lowerLeftX + 4f
+            val maxX = (visualBox.upperRightX - 8f).coerceAtLeast(minX)
+            val charSpacePt = letterSpacingEm * fontSize
+
+            var cursorY = (topY - fontSize).coerceIn(minY, maxY)
+            wrappedLines.forEachIndexed { lineIdx, line ->
+                val safe = PdfEditorAndAnnotator.sanitizeWinAnsi(line)
+                val baseWidth = runCatching { (font.getStringWidth(safe) / 1000f) * fontSize }.getOrDefault(0f)
+                val extraCharSpace = if (safe.length > 1) (safe.length - 1) * charSpacePt else 0f
+                val textWidth = (baseWidth + extraCharSpace).coerceAtLeast(0f)
+                val isLastLine = lineIdx == wrappedLines.lastIndex || wrappedLines.getOrNull(lineIdx + 1).isNullOrEmpty()
+                val spaceCount = safe.count { it == ' ' }
+                val justifyWordSpacing = if (blk.alignment == EditorTextAlignment.JUSTIFY &&
+                    !isLastLine &&
+                    spaceCount > 0 &&
+                    blockW > textWidth + 2f
+                ) {
+                    ((blockW - textWidth) / spaceCount).coerceIn(0f, fontSize * 1.4f)
+                } else {
+                    0f
+                }
+                val renderedWidth = textWidth + justifyWordSpacing * spaceCount
+
+                val drawX = when (blk.alignment) {
+                    EditorTextAlignment.LEFT, EditorTextAlignment.JUSTIFY -> blockX
+                    EditorTextAlignment.CENTER -> blockX + ((blockW - renderedWidth) / 2f).coerceAtLeast(0f)
+                    EditorTextAlignment.RIGHT -> blockX + (blockW - renderedWidth).coerceAtLeast(0f)
+                }.coerceIn(minX, maxX)
+
+                // Optional per-line Text Highlight fill
+                if (blk.highlightColorArgb != 0 && safe.isNotEmpty()) {
+                    cs.saveGraphicsState()
+                    val hGs = PDExtendedGraphicsState().apply {
+                        nonStrokingAlphaConstant = (0.45f * opacity).coerceIn(0.1f, 0.9f)
+                    }
+                    cs.setGraphicsStateParameters(hGs)
+                    cs.setNonStrokingColor(
+                        Color.red(blk.highlightColorArgb),
+                        Color.green(blk.highlightColorArgb),
+                        Color.blue(blk.highlightColorArgb)
+                    )
+                    cs.addRect(
+                        drawX - 1f,
+                        cursorY - fontSize * 0.22f,
+                        renderedWidth.coerceAtMost(blockW) + 2f,
+                        fontSize * 1.18f
+                    )
+                    cs.fill()
+                    cs.restoreGraphicsState()
+                }
+
+                cs.setNonStrokingColor(r, g, b)
+                cs.setStrokingColor(r, g, b)
+
+                cs.beginText()
+                cs.setFont(font, fontSize)
+                if (charSpacePt != 0f) cs.setCharacterSpacing(charSpacePt)
+                if (justifyWordSpacing > 0f) cs.setWordSpacing(justifyWordSpacing)
+                cs.newLineAtOffset(drawX, cursorY)
+                cs.showText(safe)
+                if (justifyWordSpacing > 0f) cs.setWordSpacing(0f)
+                if (charSpacePt != 0f) cs.setCharacterSpacing(0f)
+                cs.endText()
+
+                val decoEndX = (drawX + renderedWidth).coerceAtMost(visualBox.upperRightX - 4f)
+                if (blk.underline && safe.isNotEmpty()) {
+                    cs.setLineWidth((fontSize * 0.06f).coerceIn(0.7f, 2.2f))
+                    cs.moveTo(drawX, cursorY - 2f)
+                    cs.lineTo(decoEndX, cursorY - 2f)
+                    cs.stroke()
+                }
+                if (blk.strikethrough && safe.isNotEmpty()) {
+                    cs.setLineWidth((fontSize * 0.06f).coerceIn(0.7f, 2.2f))
+                    val strikeY = cursorY + fontSize * 0.30f
+                    cs.moveTo(drawX, strikeY)
+                    cs.lineTo(decoEndX, strikeY)
+                    cs.stroke()
+                }
+                cursorY -= lineLeading
+                if (cursorY < visualBox.lowerLeftY + 6f) return@forEachIndexed
+            }
+            cs.restoreGraphicsState()
         }
 
         if (blk.hyperlinkUrl.isNotBlank()) {
@@ -514,13 +635,130 @@ object PdfEditorSaveEngine {
             } else {
                 "https://${blk.hyperlinkUrl}"
             }
-            val linkH = (wrappedLines.size * lineLeading).coerceAtLeast(fontSize * 1.4f)
+            val lineLeading = fontSize * lineSpacingMult
+            val linkH = maxOf(blockH, blk.text.lines().size * lineLeading).coerceAtLeast(fontSize * 1.4f)
             val linkY = (topY - linkH).coerceAtLeast(visualBox.lowerLeftY)
             val link = PDAnnotationLink().apply {
                 rectangle = visualRectToPdfRect(blockX, linkY, blockW, linkH, llx, lly, rawW, rawH, rotation)
                 action = PDActionURI().apply { uri = safeUrl }
             }
             page.annotations.add(link)
+        }
+    }
+
+    /**
+     * Renders non-WinAnsi Unicode / multilingual text (Hindi, Arabic, CJK, Cyrillic, Greek, Emoji, etc.)
+     * to a crisp transparent high-DPI PNG XObject so glyphs never drop or crash PDFBox WinAnsi encoding.
+     */
+    private fun writeUnicodeTextBlockAsLosslessImage(
+        doc: PDDocument,
+        cs: PDPageContentStream,
+        blk: EditableTextBlock,
+        font: PDType1Font,
+        blockX: Float,
+        bottomY: Float,
+        blockW: Float,
+        blockH: Float,
+        fontSize: Float,
+        opacity: Float,
+        letterSpacingEm: Float,
+        lineSpacingMult: Float,
+        blockRotDeg: Float
+    ) {
+        val scale = 2.5f
+        val pxW = (blockW * scale).toInt().coerceIn(32, 2200)
+        val baseFamily = when (blk.fontChoice) {
+            PdfEditorAndAnnotator.FontChoice.TIMES -> Typeface.SERIF
+            PdfEditorAndAnnotator.FontChoice.COURIER -> Typeface.MONOSPACE
+            PdfEditorAndAnnotator.FontChoice.HELVETICA -> Typeface.SANS_SERIF
+        }
+        val styleBits = when {
+            blk.bold && blk.italic -> Typeface.BOLD_ITALIC
+            blk.bold -> Typeface.BOLD
+            blk.italic -> Typeface.ITALIC
+            else -> Typeface.NORMAL
+        }
+        val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            textSize = fontSize * scale
+            color = blk.colorArgb
+            alpha = (opacity * 255f).toInt().coerceIn(25, 255)
+            typeface = Typeface.create(baseFamily, styleBits)
+            isUnderlineText = blk.underline
+            isStrikeThruText = blk.strikethrough
+            letterSpacing = letterSpacingEm
+        }
+        val layoutAlign = when (blk.alignment) {
+            EditorTextAlignment.CENTER -> Layout.Alignment.ALIGN_CENTER
+            EditorTextAlignment.RIGHT -> Layout.Alignment.ALIGN_OPPOSITE
+            EditorTextAlignment.LEFT, EditorTextAlignment.JUSTIFY -> Layout.Alignment.ALIGN_NORMAL
+        }
+        val layout = StaticLayout.Builder.obtain(blk.text, 0, blk.text.length, paint, pxW)
+            .setAlignment(layoutAlign)
+            .setLineSpacing(0f, lineSpacingMult)
+            .setIncludePad(true)
+            .build()
+        val pxH = maxOf((blockH * scale).toInt(), layout.height + 12).coerceIn(24, 2400)
+        val bmp = Bitmap.createBitmap(pxW, pxH, Bitmap.Config.ARGB_8888)
+        try {
+            val canvas = AndroidCanvas(bmp)
+            if (blk.backgroundColorArgb != 0) {
+                val bgPaint = Paint().apply {
+                    color = blk.backgroundColorArgb
+                    alpha = (opacity * 255f).toInt().coerceIn(25, 255)
+                }
+                canvas.drawRect(0f, 0f, pxW.toFloat(), pxH.toFloat(), bgPaint)
+            }
+            if (blk.highlightColorArgb != 0) {
+                val hlPaint = Paint().apply {
+                    color = blk.highlightColorArgb
+                    alpha = (opacity * 120f).toInt().coerceIn(20, 200)
+                }
+                for (line in 0 until layout.lineCount) {
+                    val left = layout.getLineLeft(line)
+                    val right = layout.getLineRight(line)
+                    val top = layout.getLineTop(line).toFloat()
+                    val bottom = layout.getLineBottom(line).toFloat()
+                    if (right > left) {
+                        canvas.drawRect(left, top, right, bottom, hlPaint)
+                    }
+                }
+            }
+            layout.draw(canvas)
+            val pdImg = LosslessFactory.createFromImage(doc, bmp)
+            val drawH = (pxH / scale).coerceAtLeast(blockH)
+            val drawY = (bottomY + blockH - drawH).coerceAtLeast(0f)
+
+            cs.saveGraphicsState()
+            if (blockRotDeg != 0f) {
+                val cx = blockX + blockW / 2f
+                val cy = drawY + drawH / 2f
+                val rad = -Math.toRadians(blockRotDeg.toDouble())
+                cs.transform(com.tom_roush.pdfbox.util.Matrix.getTranslateInstance(cx, cy))
+                cs.transform(com.tom_roush.pdfbox.util.Matrix.getRotateInstance(rad, 0f, 0f))
+                cs.drawImage(pdImg, -blockW / 2f, -drawH / 2f, blockW, drawH)
+            } else {
+                cs.drawImage(pdImg, blockX, drawY, blockW, drawH)
+            }
+            // Emit invisible searchable text layer so PDF search & screen readers still find Latin words
+            val searchable = PdfEditorAndAnnotator.sanitizeWinAnsi(blk.text).trim()
+            if (searchable.isNotEmpty()) {
+                val baseX = if (blockRotDeg != 0f) -blockW / 2f else blockX
+                val baseY = if (blockRotDeg != 0f) drawH / 2f - fontSize else (drawY + drawH - fontSize).coerceAtLeast(0f)
+                cs.beginText()
+                cs.setRenderingMode(com.tom_roush.pdfbox.pdmodel.graphics.state.RenderingMode.NEITHER)
+                cs.setFont(font, fontSize.coerceIn(7f, 72f))
+                cs.newLineAtOffset(baseX, baseY)
+                searchable.lines().forEachIndexed { idx, line ->
+                    val safeLine = PdfEditorAndAnnotator.sanitizeWinAnsi(line)
+                    if (idx > 0) cs.newLineAtOffset(0f, -fontSize * lineSpacingMult)
+                    if (safeLine.isNotEmpty()) cs.showText(safeLine)
+                }
+                cs.endText()
+                cs.setRenderingMode(com.tom_roush.pdfbox.pdmodel.graphics.state.RenderingMode.FILL)
+            }
+            cs.restoreGraphicsState()
+        } finally {
+            bmp.recycle()
         }
     }
 
@@ -602,14 +840,20 @@ object PdfEditorSaveEngine {
                     cs.stroke()
                 }
             }
-            AnnotationTool.FREEHAND -> {
+            AnnotationTool.FREEHAND, AnnotationTool.PENCIL -> {
                 val pts = if (ann.freehandPoints.size >= 2) ann.freehandPoints else listOf(
                     ann.x to ann.y,
                     (ann.x + ann.width).coerceAtMost(0.96f) to (ann.y + ann.height).coerceAtMost(0.96f)
                 )
                 PDPageContentStream(doc, page, PDPageContentStream.AppendMode.APPEND, true, true).use { cs ->
+                    if (ann.tool == AnnotationTool.PENCIL) {
+                        val gs = PDExtendedGraphicsState().apply { strokingAlphaConstant = 0.72f }
+                        cs.setGraphicsStateParameters(gs)
+                        cs.setLineWidth((stroke * 0.65f).coerceIn(0.8f, 6f))
+                    } else {
+                        cs.setLineWidth(stroke)
+                    }
                     cs.setStrokingColor(r, g, b)
-                    cs.setLineWidth(stroke)
                     pts.forEachIndexed { idx, (nx, ny) ->
                         val px = box.lowerLeftX + nx.coerceIn(0.01f, 0.99f) * box.width
                         val py = box.lowerLeftY + (1f - ny.coerceIn(0.01f, 0.99f)) * box.height
@@ -626,11 +870,61 @@ object PdfEditorSaveEngine {
                     cs.stroke()
                 }
             }
+            AnnotationTool.CIRCLE -> {
+                val ch = h.coerceAtLeast(28f)
+                val cw = w.coerceAtLeast(28f)
+                val cx = x + cw / 2f
+                val cy = (yTop - ch / 2f).coerceAtLeast(box.lowerLeftY + ch / 2f)
+                val rx = cw / 2f
+                val ry = ch / 2f
+                val k = 0.5522848f
+                PDPageContentStream(doc, page, PDPageContentStream.AppendMode.APPEND, true, true).use { cs ->
+                    cs.setStrokingColor(r, g, b)
+                    cs.setLineWidth(stroke)
+                    cs.moveTo(cx + rx, cy)
+                    cs.curveTo(cx + rx, cy + k * ry, cx + k * rx, cy + ry, cx, cy + ry)
+                    cs.curveTo(cx - k * rx, cy + ry, cx - rx, cy + k * ry, cx - rx, cy)
+                    cs.curveTo(cx - rx, cy - k * ry, cx - k * rx, cy - ry, cx, cy - ry)
+                    cs.curveTo(cx + k * rx, cy - ry, cx + rx, cy - k * ry, cx + rx, cy)
+                    cs.closeAndStroke()
+                }
+            }
+            AnnotationTool.LINE -> {
+                val (sx, sy, ex, ey) = if (ann.freehandPoints.size >= 2) {
+                    val p0 = ann.freehandPoints.first()
+                    val p1 = ann.freehandPoints.last()
+                    listOf(
+                        box.lowerLeftX + p0.first.coerceIn(0.01f, 0.99f) * box.width,
+                        box.lowerLeftY + (1f - p0.second.coerceIn(0.01f, 0.99f)) * box.height,
+                        box.lowerLeftX + p1.first.coerceIn(0.01f, 0.99f) * box.width,
+                        box.lowerLeftY + (1f - p1.second.coerceIn(0.01f, 0.99f)) * box.height
+                    )
+                } else {
+                    listOf(x, yTop, (x + w).coerceAtMost(box.upperRightX - 8f), (yTop - h).coerceAtLeast(box.lowerLeftY + 8f))
+                }
+                PDPageContentStream(doc, page, PDPageContentStream.AppendMode.APPEND, true, true).use { cs ->
+                    cs.setStrokingColor(r, g, b)
+                    cs.setLineWidth(stroke)
+                    cs.moveTo(sx, sy)
+                    cs.lineTo(ex, ey)
+                    cs.stroke()
+                }
+            }
             AnnotationTool.ARROW -> {
-                val endX = (x + w).coerceAtMost(box.upperRightX - 12f)
-                val endY = (yTop - h).coerceAtLeast(box.lowerLeftY + 12f)
-                val dx = endX - x
-                val dy = endY - yTop
+                val (startX, startY, endX, endY) = if (ann.freehandPoints.size >= 2) {
+                    val p0 = ann.freehandPoints.first()
+                    val p1 = ann.freehandPoints.last()
+                    listOf(
+                        box.lowerLeftX + p0.first.coerceIn(0.01f, 0.99f) * box.width,
+                        box.lowerLeftY + (1f - p0.second.coerceIn(0.01f, 0.99f)) * box.height,
+                        box.lowerLeftX + p1.first.coerceIn(0.01f, 0.99f) * box.width,
+                        box.lowerLeftY + (1f - p1.second.coerceIn(0.01f, 0.99f)) * box.height
+                    )
+                } else {
+                    listOf(x, yTop, (x + w).coerceAtMost(box.upperRightX - 12f), (yTop - h).coerceAtLeast(box.lowerLeftY + 12f))
+                }
+                val dx = endX - startX
+                val dy = endY - startY
                 val angle = kotlin.math.atan2(dy.toDouble(), dx.toDouble())
                 val headLen = (10f + stroke * 1.5f)
                 val leftX = endX - (headLen * kotlin.math.cos(angle - 0.45)).toFloat()
@@ -641,7 +935,7 @@ object PdfEditorSaveEngine {
                 PDPageContentStream(doc, page, PDPageContentStream.AppendMode.APPEND, true, true).use { cs ->
                     cs.setStrokingColor(r, g, b)
                     cs.setLineWidth(stroke)
-                    cs.moveTo(x, yTop)
+                    cs.moveTo(startX, startY)
                     cs.lineTo(endX, endY)
                     cs.moveTo(endX, endY)
                     cs.lineTo(leftX, leftY)

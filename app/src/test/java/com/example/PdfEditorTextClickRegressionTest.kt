@@ -594,10 +594,12 @@ class PdfEditorTextClickRegressionTest {
         val firstBlock = vm.uiState.value.currentPageTextBlocks.first()
         val firstBlockTag = "editable_text_block_${firstBlock.id}"
 
-        // 1. Tap first native text block -> selects it & displays FloatingTextFormattingBar without crashing
+        // 1. Tap first native text block -> activates direct inline on-page editing & displays dark white-pill formatting bar
         composeRule.onNodeWithTag(firstBlockTag).assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         assertEquals(firstBlock.id, vm.uiState.value.selectedTextId)
+        assertEquals(firstBlock.id, vm.uiState.value.inlineEditingTextId)
+        composeRule.onNodeWithTag("inline_text_editor_${firstBlock.id}").assertIsDisplayed()
         composeRule.onNodeWithTag("floating_text_format_bar").assertIsDisplayed()
 
         // 2. Exercise formatting controls (bold, italic, size +)
@@ -607,8 +609,8 @@ class PdfEditorTextClickRegressionTest {
         composeRule.waitForIdle()
         assertTrue(vm.uiState.value.selectedTextBlock?.italic == true)
 
-        // 3. Tap selected text block a second time -> opens EditTextBlockDialog -> type -> Cancel
-        composeRule.onNodeWithTag(firstBlockTag).performClick()
+        // 3. Open EditTextBlockDialog via floating Edit button -> type -> Cancel
+        composeRule.onNodeWithTag("format_edit_text_content").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("dialog_edit_text_input").assertIsDisplayed()
         composeRule.onNodeWithTag("dialog_edit_text_input").performTextClearance()
@@ -630,7 +632,7 @@ class PdfEditorTextClickRegressionTest {
         assertEquals("Verified Edited Title 2026", vm.uiState.value.selectedTextBlock?.text)
         assertTrue(vm.uiState.value.hasUnsavedChanges)
 
-        // 5. Switch to Page 2 -> tap text on Page 2 -> edit -> Apply
+        // 5. Switch to Page 2 -> tap text on Page 2 -> type directly inline on the page -> Done
         composeRule.onNodeWithTag("editor_next_page").performClick()
         waitForCondition(description = "page 2 text blocks loaded") {
             vm.uiState.value.currentPageIndex == 1 &&
@@ -642,13 +644,12 @@ class PdfEditorTextClickRegressionTest {
         val page2Block = vm.uiState.value.currentPageTextBlocks.first()
         composeRule.onNodeWithTag("editable_text_block_${page2Block.id}").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("editable_text_block_${page2Block.id}").performClick()
+        composeRule.onNodeWithTag("inline_text_editor_${page2Block.id}").assertIsDisplayed()
+        composeRule.onNodeWithTag("inline_text_editor_${page2Block.id}").performTextClearance()
+        composeRule.onNodeWithTag("inline_text_editor_${page2Block.id}").performTextInput("Updated Page Two Appendix")
+        composeRule.onNodeWithTag("inline_text_done_button").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("dialog_edit_text_input").assertIsDisplayed()
-        composeRule.onNodeWithTag("dialog_edit_text_input").performTextClearance()
-        composeRule.onNodeWithTag("dialog_edit_text_input").performTextInput("Updated Page Two Appendix")
-        composeRule.onNodeWithTag("dialog_edit_text_confirm").performClick()
-        composeRule.waitForIdle()
+        assertNull(vm.uiState.value.inlineEditingTextId)
         assertEquals("Updated Page Two Appendix", vm.uiState.value.selectedTextBlock?.text)
 
         // 6. Save via top editor Save button and verify both pages persisted cleanly in PDFBox
@@ -747,7 +748,8 @@ class PdfEditorTextClickRegressionTest {
         val rotBlk = vm.uiState.value.currentPageTextBlocks.first()
         composeRule.onNodeWithTag("editable_text_block_${rotBlk.id}").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("editable_text_block_${rotBlk.id}").performClick()
+        composeRule.onNodeWithTag("inline_text_editor_${rotBlk.id}").assertIsDisplayed()
+        composeRule.onNodeWithTag("format_edit_text_content").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("dialog_edit_text_input").assertIsDisplayed()
 
@@ -757,6 +759,7 @@ class PdfEditorTextClickRegressionTest {
         composeRule.onNodeWithTag("format_delete_text").performScrollTo().performClick()
         composeRule.waitForIdle()
         assertNull(vm.uiState.value.selectedTextId)
+        assertNull(vm.uiState.value.inlineEditingTextId)
         composeRule.onNodeWithTag("dialog_edit_text_input").assertDoesNotExist()
     }
 }

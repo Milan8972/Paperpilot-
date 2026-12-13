@@ -90,8 +90,11 @@ enum class AnnotationTool(val label: String) {
     STRIKETHROUGH("Strikethrough"),
     STICKY_NOTE("Sticky Note"),
     FREEHAND("Pen / Freehand"),
-    RECTANGLE("Shape / Box"),
-    ARROW("Arrow / Line"),
+    PENCIL("Pencil"),
+    RECTANGLE("Rectangle"),
+    CIRCLE("Circle"),
+    ARROW("Arrow"),
+    LINE("Line"),
     STAMP_APPROVED("Approved Stamp"),
     STAMP_CONFIDENTIAL("Confidential Stamp"),
     TEXT_BOX("Text Comment")

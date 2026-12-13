@@ -67,8 +67,11 @@ data class PdfEditorUiState(
     val imagesByPage: Map<Int, List<EditableImageObject>> = emptyMap(),
     val annotationsByPage: Map<Int, List<EditableAnnotation>> = emptyMap(),
     val selectedTextId: String? = null,
+    val selectedTextIds: Set<String> = emptySet(),
+    val inlineEditingTextId: String? = null,
     val selectedImageId: String? = null,
     val selectedAnnotationId: String? = null,
+    val hasClipboardObject: Boolean = false,
     val annotationColorArgb: Int = EditorColorPalette.annotationColors.first().second,
     val annotationStrokeWidthPt: Float = 2.5f,
     val canUndo: Boolean = false,
@@ -112,6 +115,9 @@ class PdfEditorViewModel(application: Application) : AndroidViewModel(applicatio
     private val redoStack = ArrayDeque<EditorSessionSnapshot>()
     private val maxUndoDepth = 40
     private var pageLoadJob: Job? = null
+    private var clipboardTextBlock: EditableTextBlock? = null
+    private var clipboardImageObject: EditableImageObject? = null
+    private var inlineEditUndoRecordedForId: String? = null
 
     private val editorExceptionHandler = CoroutineExceptionHandler { _, throwable ->
         Log.e(TAG, "Unhandled PDF editor coroutine error", throwable)
@@ -256,11 +262,14 @@ class PdfEditorViewModel(application: Application) : AndroidViewModel(applicatio
             it.copy(
                 currentPageIndex = clamped,
                 selectedTextId = null,
+                selectedTextIds = emptySet(),
+                inlineEditingTextId = null,
                 selectedImageId = null,
                 selectedAnnotationId = null,
                 isLoadingPage = true
             )
         }
+        inlineEditUndoRecordedForId = null
         pageLoadJob?.cancel()
         pageLoadJob = viewModelScope.launch(editorExceptionHandler) {
             loadAndInspectPage(File(path), clamped, forceInspect = clamped !in _uiState.value.inspectedPages)
@@ -417,8 +426,15 @@ class PdfEditorViewModel(application: Application) : AndroidViewModel(applicatio
         }
         if (hitImage != null) {
             Log.d(TAG, "selectObjectAt: hit image id=${hitImage.id}")
+            inlineEditUndoRecordedForId = null
             _uiState.update {
-                it.copy(selectedImageId = hitImage.id, selectedTextId = null, selectedAnnotationId = null)
+                it.copy(
+                    selectedImageId = hitImage.id,
+                    selectedTextId = null,
+                    selectedTextIds = emptySet(),
+                    inlineEditingTextId = null,
+                    selectedAnnotationId = null
+                )
             }
             return
         }
@@ -435,9 +451,7 @@ class PdfEditorViewModel(application: Application) : AndroidViewModel(applicatio
         }
         if (hitText != null) {
             Log.d(TAG, "selectObjectAt: hit text id=${hitText.id}, origin=${hitText.origin}")
-            _uiState.update {
-                it.copy(selectedTextId = hitText.id, selectedImageId = null, selectedAnnotationId = null)
-            }
+            startInlineTextEditing(hitText.id)
             return
         }
 
@@ -451,8 +465,15 @@ class PdfEditorViewModel(application: Application) : AndroidViewModel(applicatio
         }
         if (hitAnn != null) {
             Log.d(TAG, "selectObjectAt: hit annotation id=${hitAnn.id}")
+            inlineEditUndoRecordedForId = null
             _uiState.update {
-                it.copy(selectedAnnotationId = hitAnn.id, selectedTextId = null, selectedImageId = null)
+                it.copy(
+                    selectedAnnotationId = hitAnn.id,
+                    selectedTextId = null,
+                    selectedTextIds = emptySet(),
+                    inlineEditingTextId = null,
+                    selectedImageId = null
+                )
             }
             return
         }
@@ -465,16 +486,87 @@ class PdfEditorViewModel(application: Application) : AndroidViewModel(applicatio
         val target = _uiState.value.currentPageTextBlocks.firstOrNull { it.id == id }
         if (target == null) {
             Log.w(TAG, "selectTextBlock: block id=$id not found on page ${_uiState.value.currentPageIndex}")
+            inlineEditUndoRecordedForId = null
             _uiState.update {
                 it.copy(
                     selectedTextId = null,
+                    selectedTextIds = emptySet(),
+                    inlineEditingTextId = null,
                     inlineStatusMessage = "Selected text block is no longer available on this page."
                 )
             }
             return
         }
         Log.d(TAG, "selectTextBlock: selected id=$id, origin=${target.origin}, chars=${target.text.length}")
-        _uiState.update { it.copy(selectedTextId = id, selectedImageId = null, selectedAnnotationId = null) }
+        val keepInline = if (_uiState.value.inlineEditingTextId == id) id else null
+        if (keepInline == null) inlineEditUndoRecordedForId = null
+        _uiState.update {
+            it.copy(
+                selectedTextId = id,
+                selectedTextIds = setOf(id),
+                inlineEditingTextId = keepInline,
+                selectedImageId = null,
+                selectedAnnotationId = null
+            )
+        }
+    }
+
+    fun startInlineTextEditing(id: String) {
+        val target = _uiState.value.currentPageTextBlocks.firstOrNull { it.id == id }
+        if (target == null) {
+            Log.w(TAG, "startInlineTextEditing: block id=$id not found on page ${_uiState.value.currentPageIndex}")
+            return
+        }
+        if (_uiState.value.inlineEditingTextId != id) {
+            inlineEditUndoRecordedForId = null
+        }
+        Log.d(TAG, "startInlineTextEditing: activating inline edit id=$id, chars=${target.text.length}")
+        _uiState.update {
+            it.copy(
+                selectedTextId = id,
+                selectedTextIds = setOf(id),
+                inlineEditingTextId = id,
+                selectedImageId = null,
+                selectedAnnotationId = null
+            )
+        }
+    }
+
+    fun updateInlineTextContent(blockId: String, newText: String) {
+        val target = _uiState.value.currentPageTextBlocks.firstOrNull { it.id == blockId } ?: return
+        if (target.text == newText) return
+        if (inlineEditUndoRecordedForId != blockId) {
+            recordUndoCheckpoint()
+            inlineEditUndoRecordedForId = blockId
+        }
+        mutateTextBlock(blockId) { blk ->
+            val lineCount = newText.lines().size.coerceAtLeast(1)
+            val safeFont = safeFinite(blk.fontSize, 12f).coerceIn(7f, 72f)
+            val pageH = safeFinite(_uiState.value.pageHeightPt, 842f).coerceAtLeast(400f)
+            val lineMult = safeFinite(blk.lineSpacingMultiplier, 1.28f).coerceIn(0.95f, 2.5f)
+            val estHeight = (lineCount * (safeFont * lineMult * 1.15f) / pageH).coerceIn(0.03f, 0.72f)
+            blk.copy(
+                text = newText,
+                height = maxOf(safeFinite(blk.height, 0.04f), estHeight),
+                isModified = true
+            )
+        }
+    }
+
+    fun finishInlineTextEditing() {
+        val activeId = _uiState.value.inlineEditingTextId ?: return
+        val blk = _uiState.value.currentPageTextBlocks.firstOrNull { it.id == activeId }
+        inlineEditUndoRecordedForId = null
+        if (blk != null && blk.text.isBlank()) {
+            if (blk.origin == TextBlockOrigin.USER_ADDED) {
+                mutateTextBlock(activeId) { it.copy(isDeleted = true, isModified = true) }
+                _uiState.update { it.copy(inlineEditingTextId = null, selectedTextId = null, selectedTextIds = emptySet()) }
+                return
+            } else if (blk.originalText.isNotBlank()) {
+                mutateTextBlock(activeId) { it.copy(text = it.originalText) }
+            }
+        }
+        _uiState.update { it.copy(inlineEditingTextId = null) }
     }
 
     fun selectImageObject(id: String) {
@@ -485,15 +577,43 @@ class PdfEditorViewModel(application: Application) : AndroidViewModel(applicatio
             return
         }
         Log.d(TAG, "selectImageObject: selected id=$id")
-        _uiState.update { it.copy(selectedImageId = id, selectedTextId = null, selectedAnnotationId = null) }
+        inlineEditUndoRecordedForId = null
+        _uiState.update {
+            it.copy(
+                selectedImageId = id,
+                selectedTextId = null,
+                selectedTextIds = emptySet(),
+                inlineEditingTextId = null,
+                selectedAnnotationId = null
+            )
+        }
     }
 
     fun selectAnnotation(id: String) {
-        _uiState.update { it.copy(selectedAnnotationId = id, selectedTextId = null, selectedImageId = null) }
+        inlineEditUndoRecordedForId = null
+        _uiState.update {
+            it.copy(
+                selectedAnnotationId = id,
+                selectedTextId = null,
+                selectedTextIds = emptySet(),
+                inlineEditingTextId = null,
+                selectedImageId = null
+            )
+        }
     }
 
     fun clearSelection() {
-        _uiState.update { it.copy(selectedTextId = null, selectedImageId = null, selectedAnnotationId = null) }
+        finishInlineTextEditing()
+        inlineEditUndoRecordedForId = null
+        _uiState.update {
+            it.copy(
+                selectedTextId = null,
+                selectedTextIds = emptySet(),
+                inlineEditingTextId = null,
+                selectedImageId = null,
+                selectedAnnotationId = null
+            )
+        }
     }
 
     // --- UNDO / REDO SNAPSHOTS ---
@@ -530,12 +650,15 @@ class PdfEditorViewModel(application: Application) : AndroidViewModel(applicatio
                 selectedAnnotationId = s.selectedAnnotationId
             )
         )
+        inlineEditUndoRecordedForId = null
         _uiState.update {
             it.copy(
                 textBlocksByPage = prev.textBlocksByPage,
                 imagesByPage = prev.imagesByPage,
                 annotationsByPage = prev.annotationsByPage,
                 selectedTextId = prev.selectedTextId,
+                selectedTextIds = prev.selectedTextId?.let(::setOf).orEmpty(),
+                inlineEditingTextId = null,
                 selectedImageId = prev.selectedImageId,
                 selectedAnnotationId = prev.selectedAnnotationId,
                 canUndo = undoStack.isNotEmpty(),
@@ -558,12 +681,15 @@ class PdfEditorViewModel(application: Application) : AndroidViewModel(applicatio
                 selectedAnnotationId = s.selectedAnnotationId
             )
         )
+        inlineEditUndoRecordedForId = null
         _uiState.update {
             it.copy(
                 textBlocksByPage = next.textBlocksByPage,
                 imagesByPage = next.imagesByPage,
                 annotationsByPage = next.annotationsByPage,
                 selectedTextId = next.selectedTextId,
+                selectedTextIds = next.selectedTextId?.let(::setOf).orEmpty(),
+                inlineEditingTextId = null,
                 selectedImageId = next.selectedImageId,
                 selectedAnnotationId = next.selectedAnnotationId,
                 canUndo = undoStack.isNotEmpty(),
@@ -655,13 +781,30 @@ class PdfEditorViewModel(application: Application) : AndroidViewModel(applicatio
         bold: Boolean? = null,
         italic: Boolean? = null,
         underline: Boolean? = null,
-        alignment: EditorTextAlignment? = null
+        alignment: EditorTextAlignment? = null,
+        strikethrough: Boolean? = null,
+        highlightColorArgb: Int? = null,
+        backgroundColorArgb: Int? = null,
+        opacity: Float? = null,
+        letterSpacingEm: Float? = null,
+        lineSpacingMultiplier: Float? = null,
+        rotationDeg: Float? = null
     ) {
         val target = _uiState.value.selectedTextBlock ?: return
-        Log.d(TAG, "updateSelectedTextStyle: id=${target.id}, font=$fontChoice, size=$fontSize, bold=$bold, italic=$italic, underline=$underline")
+        Log.d(
+            TAG,
+            "updateSelectedTextStyle: id=${target.id}, font=$fontChoice, size=$fontSize, bold=$bold, italic=$italic, underline=$underline, strike=$strikethrough"
+        )
         recordUndoCheckpoint()
         mutateTextBlock(target.id) { blk ->
-            val nextSize = safeFinite(fontSize ?: blk.fontSize, 12f).coerceIn(7f, 64f)
+            val nextSize = safeFinite(fontSize ?: blk.fontSize, 12f).coerceIn(7f, 72f)
+            val nextOpacity = safeFinite(opacity ?: blk.opacity, 1f).coerceIn(0.15f, 1f)
+            val nextLetterSpacing = safeFinite(letterSpacingEm ?: blk.letterSpacingEm, 0f).coerceIn(-0.08f, 0.5f)
+            val nextLineSpacing = safeFinite(lineSpacingMultiplier ?: blk.lineSpacingMultiplier, 1.28f).coerceIn(0.9f, 2.5f)
+            val nextRot = safeFinite(rotationDeg ?: blk.rotationDeg, 0f).let { raw ->
+                val mod = raw % 360f
+                if (mod < 0f) mod + 360f else mod
+            }
             blk.copy(
                 fontChoice = fontChoice ?: blk.fontChoice,
                 fontSize = nextSize,
@@ -669,9 +812,196 @@ class PdfEditorViewModel(application: Application) : AndroidViewModel(applicatio
                 bold = bold ?: blk.bold,
                 italic = italic ?: blk.italic,
                 underline = underline ?: blk.underline,
+                strikethrough = strikethrough ?: blk.strikethrough,
+                highlightColorArgb = highlightColorArgb ?: blk.highlightColorArgb,
+                backgroundColorArgb = backgroundColorArgb ?: blk.backgroundColorArgb,
                 alignment = alignment ?: blk.alignment,
+                opacity = nextOpacity,
+                letterSpacingEm = nextLetterSpacing,
+                lineSpacingMultiplier = nextLineSpacing,
+                rotationDeg = nextRot,
                 isModified = true
             )
+        }
+    }
+
+    fun rotateSelectedText(deltaDeg: Float = 15f, recordUndo: Boolean = true) {
+        if (!deltaDeg.isFinite()) return
+        val target = _uiState.value.selectedTextBlock ?: return
+        if (recordUndo) recordUndoCheckpoint()
+        mutateTextBlock(target.id) { blk ->
+            val next = (safeFinite(blk.rotationDeg, 0f) + deltaDeg) % 360f
+            blk.copy(rotationDeg = if (next < 0f) next + 360f else next, isModified = true)
+        }
+    }
+
+    fun rotateTextBlockByDelta(id: String, deltaDeg: Float) {
+        if (!deltaDeg.isFinite()) return
+        mutateTextBlock(id) { blk ->
+            val next = (safeFinite(blk.rotationDeg, 0f) + deltaDeg) % 360f
+            blk.copy(rotationDeg = if (next < 0f) next + 360f else next, isModified = true)
+        }
+    }
+
+    fun selectAllTextOnPage() {
+        val blocks = _uiState.value.currentPageTextBlocks
+        if (blocks.isEmpty()) {
+            _uiState.update { it.copy(inlineStatusMessage = "No selectable text blocks on this page.") }
+            return
+        }
+        val allIds = blocks.map { it.id }.toSet()
+        _uiState.update {
+            it.copy(
+                selectedTextId = blocks.first().id,
+                selectedTextIds = allIds,
+                selectedImageId = null,
+                selectedAnnotationId = null,
+                inlineStatusMessage = "Selected all ${allIds.size} text block(s) on page ${it.currentPageIndex + 1}."
+            )
+        }
+    }
+
+    fun copySelectedObject(): Boolean {
+        val state = _uiState.value
+        val textBlock = state.selectedTextBlock
+        if (textBlock != null) {
+            clipboardTextBlock = textBlock
+            clipboardImageObject = null
+            runCatching {
+                val cm = appContext.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                cm?.setPrimaryClip(android.content.ClipData.newPlainText("PaperPilot Text", textBlock.text))
+            }
+            _uiState.update { it.copy(hasClipboardObject = true, inlineStatusMessage = "Copied text block.") }
+            return true
+        }
+        val imageObj = state.selectedImageObject
+        if (imageObj != null) {
+            clipboardImageObject = imageObj
+            clipboardTextBlock = null
+            _uiState.update { it.copy(hasClipboardObject = true, inlineStatusMessage = "Copied image object.") }
+            return true
+        }
+        return false
+    }
+
+    fun cutSelectedObject(): Boolean {
+        if (!copySelectedObject()) return false
+        deleteSelectedObject()
+        _uiState.update { it.copy(inlineStatusMessage = "Cut selected object to clipboard.") }
+        return true
+    }
+
+    fun pasteClipboardObject(): Boolean {
+        val page = _uiState.value.currentPageIndex
+        clipboardTextBlock?.let { src ->
+            recordUndoCheckpoint()
+            val newX = (src.x + 0.03f).coerceIn(0.02f, (0.98f - src.width).coerceAtLeast(0.02f))
+            val newY = (src.y + 0.03f).coerceIn(0.02f, (0.98f - src.height).coerceAtLeast(0.02f))
+            val pasted = src.copy(
+                id = "txt_${java.util.UUID.randomUUID().toString().take(8)}",
+                pageIndex = page,
+                originalText = "",
+                origin = TextBlockOrigin.USER_ADDED,
+                x = newX,
+                y = newY,
+                origX = newX,
+                origY = newY,
+                isModified = true,
+                isDeleted = false
+            )
+            _uiState.update { s ->
+                val map = s.textBlocksByPage.toMutableMap()
+                map[page] = map[page].orEmpty() + pasted
+                s.copy(
+                    textBlocksByPage = map,
+                    selectedTextId = pasted.id,
+                    selectedTextIds = setOf(pasted.id),
+                    selectedImageId = null,
+                    selectedAnnotationId = null,
+                    hasUnsavedChanges = true,
+                    inlineStatusMessage = "Pasted text block on page ${page + 1}."
+                )
+            }
+            return true
+        }
+        clipboardImageObject?.let { src ->
+            recordUndoCheckpoint()
+            val newX = (src.x + 0.03f).coerceIn(0.02f, (0.98f - src.width).coerceAtLeast(0.02f))
+            val newY = (src.y + 0.03f).coerceIn(0.02f, (0.98f - src.height).coerceAtLeast(0.02f))
+            val pasted = src.copy(
+                id = "img_${java.util.UUID.randomUUID().toString().take(8)}",
+                pageIndex = page,
+                xObjectName = null,
+                origin = if (src.origin == ImageOrigin.SIGNATURE) ImageOrigin.SIGNATURE else ImageOrigin.USER_ADDED,
+                x = newX,
+                y = newY,
+                origX = newX,
+                origY = newY,
+                isModified = true,
+                isDeleted = false
+            )
+            _uiState.update { s ->
+                val map = s.imagesByPage.toMutableMap()
+                map[page] = map[page].orEmpty() + pasted
+                s.copy(
+                    imagesByPage = map,
+                    selectedImageId = pasted.id,
+                    selectedTextId = null,
+                    selectedTextIds = emptySet(),
+                    selectedAnnotationId = null,
+                    hasUnsavedChanges = true,
+                    inlineStatusMessage = "Pasted image on page ${page + 1}."
+                )
+            }
+            return true
+        }
+        return false
+    }
+
+    fun duplicateSelectedObject(): Boolean {
+        val state = _uiState.value
+        val textBlock = state.selectedTextBlock
+        if (textBlock != null) {
+            clipboardTextBlock = textBlock
+            clipboardImageObject = null
+            _uiState.update { it.copy(hasClipboardObject = true) }
+            return pasteClipboardObject()
+        }
+        val imageObj = state.selectedImageObject
+        if (imageObj != null) {
+            clipboardImageObject = imageObj
+            clipboardTextBlock = null
+            _uiState.update { it.copy(hasClipboardObject = true) }
+            return pasteClipboardObject()
+        }
+        return false
+    }
+
+    fun deleteSelectedObject() {
+        val state = _uiState.value
+        if (state.selectedTextIds.size > 1) {
+            val page = state.currentPageIndex
+            val idsToDelete = state.selectedTextIds
+            recordUndoCheckpoint()
+            _uiState.update { s ->
+                val map = s.textBlocksByPage.toMutableMap()
+                map[page] = map[page].orEmpty().map { blk ->
+                    if (blk.id in idsToDelete) blk.copy(isDeleted = true, isModified = true) else blk
+                }
+                s.copy(
+                    textBlocksByPage = map,
+                    selectedTextId = null,
+                    selectedTextIds = emptySet(),
+                    hasUnsavedChanges = true,
+                    inlineStatusMessage = "Deleted ${idsToDelete.size} selected text block(s)."
+                )
+            }
+            return
+        }
+        when {
+            state.selectedTextBlock != null -> deleteSelectedText()
+            state.selectedImageObject != null -> deleteSelectedImage()
+            state.selectedAnnotation != null -> deleteSelectedAnnotation()
         }
     }
 
@@ -717,8 +1047,16 @@ class PdfEditorViewModel(application: Application) : AndroidViewModel(applicatio
         val target = _uiState.value.selectedTextBlock ?: return
         Log.d(TAG, "deleteSelectedText: deleting id=${target.id} on page ${_uiState.value.currentPageIndex}")
         recordUndoCheckpoint()
+        inlineEditUndoRecordedForId = null
         mutateTextBlock(target.id) { blk -> blk.copy(isDeleted = true, isModified = true) }
-        _uiState.update { it.copy(selectedTextId = null, inlineStatusMessage = "Text block deleted.") }
+        _uiState.update {
+            it.copy(
+                selectedTextId = null,
+                selectedTextIds = emptySet(),
+                inlineEditingTextId = null,
+                inlineStatusMessage = "Text block deleted."
+            )
+        }
     }
 
     fun findAndReplace(findQuery: String, replaceQuery: String, allPages: Boolean = false) {
@@ -1117,6 +1455,95 @@ class PdfEditorViewModel(application: Application) : AndroidViewModel(applicatio
         _uiState.update { it.copy(selectedImageId = null, inlineStatusMessage = "Image removed from page.") }
     }
 
+    /**
+     * Crops the currently selected image (inserted or native PDF image) using normalized fractions
+     * [leftFrac], [topFrac], [rightFrac], [bottomFrac] in 0f..1f and persists a lossless cropped PNG.
+     */
+    fun cropSelectedImage(
+        leftFrac: Float,
+        topFrac: Float,
+        rightFrac: Float,
+        bottomFrac: Float,
+        onComplete: (Boolean) -> Unit = {}
+    ) {
+        val state = _uiState.value
+        val target = state.selectedImageObject ?: run {
+            onComplete(false)
+            return
+        }
+        val l = safeFinite(leftFrac, 0f).coerceIn(0f, 0.85f)
+        val t = safeFinite(topFrac, 0f).coerceIn(0f, 0.85f)
+        val r = safeFinite(rightFrac, 1f).coerceIn(l + 0.10f, 1f)
+        val b = safeFinite(bottomFrac, 1f).coerceIn(t + 0.10f, 1f)
+
+        viewModelScope.launch(editorExceptionHandler) {
+            val croppedResult = withContext(Dispatchers.IO) {
+                val srcBmp: Bitmap? = target.replacementImagePath?.let { p ->
+                    if (File(p).exists()) BitmapFactory.decodeFile(p) else null
+                } ?: run {
+                    val pdfPath = state.activeFilePath ?: return@run null
+                    val xObjName = target.xObjectName ?: return@run null
+                    PdfEngineCore.ensureInitialized(appContext)
+                    runCatching {
+                        com.tom_roush.pdfbox.pdmodel.PDDocument.load(File(pdfPath)).use { doc ->
+                            if (state.currentPageIndex in 0 until doc.numberOfPages) {
+                                val page = doc.getPage(state.currentPageIndex)
+                                val xobj = page.resources?.getXObject(
+                                    com.tom_roush.pdfbox.cos.COSName.getPDFName(xObjName)
+                                )
+                                (xobj as? com.tom_roush.pdfbox.pdmodel.graphics.image.PDImageXObject)?.image
+                            } else null
+                        }
+                    }.getOrNull()
+                }
+                if (srcBmp == null) return@withContext null
+                try {
+                    val cropX = (l * srcBmp.width).toInt().coerceIn(0, (srcBmp.width - 2).coerceAtLeast(0))
+                    val cropY = (t * srcBmp.height).toInt().coerceIn(0, (srcBmp.height - 2).coerceAtLeast(0))
+                    val cropW = ((r - l) * srcBmp.width).toInt().coerceIn(2, srcBmp.width - cropX)
+                    val cropH = ((b - t) * srcBmp.height).toInt().coerceIn(2, srcBmp.height - cropY)
+                    val cropped = Bitmap.createBitmap(srcBmp, cropX, cropY, cropW, cropH)
+                    try {
+                        val saved = saveBitmapToEditorCache(cropped)
+                        val newAspect = (cropW.toFloat() / cropH.coerceAtLeast(1).toFloat()).coerceIn(0.15f, 8f)
+                        saved to newAspect
+                    } finally {
+                        if (cropped !== srcBmp) cropped.recycle()
+                    }
+                } finally {
+                    srcBmp.recycle()
+                }
+            }
+
+            if (croppedResult == null) {
+                _uiState.update { it.copy(inlineStatusMessage = "Unable to decode selected image for cropping.") }
+                onComplete(false)
+                return@launch
+            }
+
+            val (savedFile, newAspect) = croppedResult
+            recordUndoCheckpoint()
+            val pageAspect = (safeFinite(_uiState.value.pageWidthPt, 595f) / safeFinite(_uiState.value.pageHeightPt, 842f).coerceAtLeast(1f)).coerceAtLeast(0.4f)
+            mutateImageObject(target.id) { img ->
+                val newW = (img.width * (r - l)).coerceIn(0.05f, (0.98f - img.x).coerceAtLeast(0.05f))
+                val newH = if (img.lockAspectRatio) {
+                    (newW * pageAspect / newAspect).coerceIn(0.04f, (0.98f - img.y).coerceAtLeast(0.04f))
+                } else {
+                    (img.height * (b - t)).coerceIn(0.04f, (0.98f - img.y).coerceAtLeast(0.04f))
+                }
+                img.copy(
+                    replacementImagePath = savedFile.absolutePath,
+                    aspectRatio = newAspect,
+                    width = newW,
+                    height = newH,
+                    isModified = true
+                )
+            }
+            _uiState.update { it.copy(inlineStatusMessage = "Image cropped cleanly.") }
+            onComplete(true)
+        }
+    }
+
     private fun mutateImageObject(id: String, transform: (EditableImageObject) -> EditableImageObject) {
         val page = _uiState.value.currentPageIndex
         _uiState.update { state ->
@@ -1196,6 +1623,44 @@ class PdfEditorViewModel(application: Application) : AndroidViewModel(applicatio
                 inlineStatusMessage = "Annotation removed."
             )
         }
+    }
+
+    /**
+     * Erases the topmost annotation intersecting or near ([normX], [normY]) on the current page.
+     */
+    fun eraseAnnotationAt(normX: Float, normY: Float): Boolean {
+        if (!normX.isFinite() || !normY.isFinite()) return false
+        val state = _uiState.value
+        val page = state.currentPageIndex
+        val list = state.annotationsByPage[page].orEmpty()
+        if (list.isEmpty()) return false
+        val pad = 0.042f
+        val hit = list.asReversed().firstOrNull { ann ->
+            if (ann.freehandPoints.isNotEmpty()) {
+                ann.freehandPoints.any { (px, py) ->
+                    abs(px - normX) <= pad && abs(py - normY) <= pad
+                }
+            } else {
+                val minX = ann.x - pad
+                val maxX = ann.x + ann.width.coerceAtLeast(0.04f) + pad
+                val minY = ann.y - pad
+                val maxY = ann.y + ann.height.coerceAtLeast(0.03f) + pad
+                normX in minX..maxX && normY in minY..maxY
+            }
+        } ?: return false
+
+        recordUndoCheckpoint()
+        _uiState.update { s ->
+            val map = s.annotationsByPage.toMutableMap()
+            map[page] = map[page].orEmpty().filterNot { it.id == hit.id }
+            s.copy(
+                annotationsByPage = map,
+                selectedAnnotationId = if (s.selectedAnnotationId == hit.id) null else s.selectedAnnotationId,
+                hasUnsavedChanges = true,
+                inlineStatusMessage = "Erased ${hit.tool.label.lowercase()} annotation."
+            )
+        }
+        return true
     }
 
     // --- INLINE OCR FOR SCANNED PAGES ---
@@ -1344,20 +1809,22 @@ class PdfEditorViewModel(application: Application) : AndroidViewModel(applicatio
     fun quickRotateCurrentPage(deltaDegrees: Int, onResultFile: (File) -> Unit) {
         val state = _uiState.value
         val path = state.activeFilePath ?: return
-        val total = state.totalPages.coerceAtLeast(1)
         val pageIdx = state.currentPageIndex
         viewModelScope.launch(editorExceptionHandler) {
             _uiState.update { it.copy(isSaving = true) }
+            val file = File(path)
+            val total = PdfReaderRenderer.getPageCount(appContext, file).coerceAtLeast(1)
+            val safeIdx = pageIdx.coerceIn(0, total - 1)
             val order = (0 until total).toList()
             val outcome = PdfPageManager.organizePages(
                 context = appContext,
-                source = File(path),
+                source = file,
                 pageOrderZeroBased = order,
-                rotationsByOutputIndex = mapOf(pageIdx to ((deltaDegrees % 360) + 360) % 360)
+                rotationsByOutputIndex = mapOf(safeIdx to ((deltaDegrees % 360) + 360) % 360)
             )
             _uiState.update { it.copy(isSaving = false, inlineStatusMessage = outcome.message) }
             if (outcome.success && outcome.outputFile != null) {
-                loadDocument(outcome.outputFile.absolutePath, pageIndex = pageIdx, forceReload = true)
+                loadDocument(outcome.outputFile.absolutePath, pageIndex = safeIdx, forceReload = true)
                 onResultFile(outcome.outputFile)
             }
         }
@@ -1366,19 +1833,21 @@ class PdfEditorViewModel(application: Application) : AndroidViewModel(applicatio
     fun quickInsertBlankPageAfterCurrent(onResultFile: (File) -> Unit) {
         val state = _uiState.value
         val path = state.activeFilePath ?: return
-        val total = state.totalPages.coerceAtLeast(1)
         val pageIdx = state.currentPageIndex
         viewModelScope.launch(editorExceptionHandler) {
             _uiState.update { it.copy(isSaving = true) }
+            val file = File(path)
+            val total = PdfReaderRenderer.getPageCount(appContext, file).coerceAtLeast(1)
+            val safeIdx = pageIdx.coerceIn(0, total - 1)
             val outcome = PdfPageManager.organizePages(
                 context = appContext,
-                source = File(path),
+                source = file,
                 pageOrderZeroBased = (0 until total).toList(),
-                insertBlankAfterIndex = pageIdx
+                insertBlankAfterIndex = safeIdx
             )
             _uiState.update { it.copy(isSaving = false, inlineStatusMessage = outcome.message) }
             if (outcome.success && outcome.outputFile != null) {
-                loadDocument(outcome.outputFile.absolutePath, pageIndex = pageIdx + 1, forceReload = true)
+                loadDocument(outcome.outputFile.absolutePath, pageIndex = safeIdx + 1, forceReload = true)
                 onResultFile(outcome.outputFile)
             }
         }
@@ -1387,19 +1856,21 @@ class PdfEditorViewModel(application: Application) : AndroidViewModel(applicatio
     fun quickDeleteCurrentPage(onResultFile: (File) -> Unit) {
         val state = _uiState.value
         val path = state.activeFilePath ?: return
-        val total = state.totalPages
-        if (total <= 1) {
-            _uiState.update { it.copy(inlineStatusMessage = "Cannot delete the only remaining page in a PDF.") }
-            return
-        }
         val pageIdx = state.currentPageIndex
         viewModelScope.launch(editorExceptionHandler) {
             _uiState.update { it.copy(isSaving = true) }
-            val remaining = (0 until total).filterNot { it == pageIdx }
-            val outcome = PdfPageManager.organizePages(appContext, File(path), remaining)
+            val file = File(path)
+            val total = PdfReaderRenderer.getPageCount(appContext, file).coerceAtLeast(1)
+            if (total <= 1) {
+                _uiState.update { it.copy(isSaving = false, inlineStatusMessage = "Cannot delete the only remaining page in a PDF.") }
+                return@launch
+            }
+            val safeIdx = pageIdx.coerceIn(0, total - 1)
+            val remaining = (0 until total).filterNot { it == safeIdx }
+            val outcome = PdfPageManager.organizePages(appContext, file, remaining)
             _uiState.update { it.copy(isSaving = false, inlineStatusMessage = outcome.message) }
             if (outcome.success && outcome.outputFile != null) {
-                loadDocument(outcome.outputFile.absolutePath, pageIndex = (pageIdx - 1).coerceAtLeast(0), forceReload = true)
+                loadDocument(outcome.outputFile.absolutePath, pageIndex = (safeIdx - 1).coerceAtLeast(0), forceReload = true)
                 onResultFile(outcome.outputFile)
             }
         }
@@ -1422,15 +1893,119 @@ class PdfEditorViewModel(application: Application) : AndroidViewModel(applicatio
     fun quickCropMargins(marginPercent: Float, onResultFile: (File) -> Unit) {
         val state = _uiState.value
         val path = state.activeFilePath ?: return
-        val total = state.totalPages.coerceAtLeast(1)
         val pageIdx = state.currentPageIndex
         viewModelScope.launch(editorExceptionHandler) {
             _uiState.update { it.copy(isSaving = true) }
+            val file = File(path)
+            val total = PdfReaderRenderer.getPageCount(appContext, file).coerceAtLeast(1)
+            val safeIdx = pageIdx.coerceIn(0, total - 1)
             val outcome = PdfPageManager.organizePages(
                 context = appContext,
-                source = File(path),
+                source = file,
                 pageOrderZeroBased = (0 until total).toList(),
                 cropMarginPercent = marginPercent
+            )
+            _uiState.update { it.copy(isSaving = false, inlineStatusMessage = outcome.message) }
+            if (outcome.success && outcome.outputFile != null) {
+                loadDocument(outcome.outputFile.absolutePath, pageIndex = safeIdx, forceReload = true)
+                onResultFile(outcome.outputFile)
+            }
+        }
+    }
+
+    fun quickDuplicateCurrentPage(onResultFile: (File) -> Unit) {
+        val state = _uiState.value
+        val path = state.activeFilePath ?: return
+        val pageIdx = state.currentPageIndex
+        viewModelScope.launch(editorExceptionHandler) {
+            _uiState.update { it.copy(isSaving = true) }
+            val file = File(path)
+            val total = PdfReaderRenderer.getPageCount(appContext, file).coerceAtLeast(1)
+            val safeIdx = pageIdx.coerceIn(0, total - 1)
+            val order = buildList {
+                for (i in 0 until total) {
+                    add(i)
+                    if (i == safeIdx) add(i)
+                }
+            }
+            val outcome = PdfPageManager.organizePages(
+                context = appContext,
+                source = file,
+                pageOrderZeroBased = order
+            )
+            _uiState.update { it.copy(isSaving = false, inlineStatusMessage = "Duplicated page ${safeIdx + 1} (${order.size} pages total).") }
+            if (outcome.success && outcome.outputFile != null) {
+                loadDocument(outcome.outputFile.absolutePath, pageIndex = safeIdx + 1, forceReload = true)
+                onResultFile(outcome.outputFile)
+            }
+        }
+    }
+
+    fun quickMoveCurrentPage(delta: Int, onResultFile: (File) -> Unit) {
+        val state = _uiState.value
+        val path = state.activeFilePath ?: return
+        val pageIdx = state.currentPageIndex
+        viewModelScope.launch(editorExceptionHandler) {
+            _uiState.update { it.copy(isSaving = true) }
+            val file = File(path)
+            val total = PdfReaderRenderer.getPageCount(appContext, file).coerceAtLeast(1)
+            if (total <= 1) {
+                _uiState.update { it.copy(isSaving = false, inlineStatusMessage = "Document has only 1 page to move.") }
+                return@launch
+            }
+            val safeIdx = pageIdx.coerceIn(0, total - 1)
+            val targetIdx = (safeIdx + delta).coerceIn(0, total - 1)
+            if (targetIdx == safeIdx) {
+                _uiState.update { it.copy(isSaving = false, inlineStatusMessage = "Page is already at that boundary.") }
+                return@launch
+            }
+            val order = (0 until total).toMutableList()
+            val moved = order.removeAt(safeIdx)
+            order.add(targetIdx, moved)
+            val outcome = PdfPageManager.organizePages(
+                context = appContext,
+                source = file,
+                pageOrderZeroBased = order
+            )
+            _uiState.update { it.copy(isSaving = false, inlineStatusMessage = "Moved page ${safeIdx + 1} to position ${targetIdx + 1}.") }
+            if (outcome.success && outcome.outputFile != null) {
+                loadDocument(outcome.outputFile.absolutePath, pageIndex = targetIdx, forceReload = true)
+                onResultFile(outcome.outputFile)
+            }
+        }
+    }
+
+    fun quickReplaceCurrentPageWithUri(uri: Uri, onResultFile: (File) -> Unit) {
+        viewModelScope.launch(editorExceptionHandler) {
+            val copied = withContext(Dispatchers.IO) {
+                runCatching {
+                    val tempDir = File(PdfEngineCore.tempWorkDir(appContext), "replace_page_src").apply { mkdirs() }
+                    val out = File(tempDir, "replacement_${System.nanoTime()}.pdf")
+                    appContext.contentResolver.openInputStream(uri)?.use { input ->
+                        FileOutputStream(out).use { output -> input.copyTo(output) }
+                    }
+                    out.takeIf { it.exists() && it.length() > 0L }
+                }.getOrNull()
+            }
+            if (copied == null) {
+                _uiState.update { it.copy(inlineStatusMessage = "Could not read replacement PDF file.") }
+                return@launch
+            }
+            quickReplaceCurrentPageWithFile(copied, onResultFile)
+        }
+    }
+
+    fun quickReplaceCurrentPageWithFile(replacementPdf: File, onResultFile: (File) -> Unit) {
+        val state = _uiState.value
+        val path = state.activeFilePath ?: return
+        val pageIdx = state.currentPageIndex
+        viewModelScope.launch(editorExceptionHandler) {
+            _uiState.update { it.copy(isSaving = true) }
+            val outcome = PdfPageManager.replacePageWithPdf(
+                context = appContext,
+                targetSource = File(path),
+                pageIndexToReplace = pageIdx,
+                replacementPdf = replacementPdf
             )
             _uiState.update { it.copy(isSaving = false, inlineStatusMessage = outcome.message) }
             if (outcome.success && outcome.outputFile != null) {
@@ -1451,8 +2026,12 @@ class PdfEditorViewModel(application: Application) : AndroidViewModel(applicatio
         EditorToolMode.UNDERLINE,
         EditorToolMode.STRIKETHROUGH,
         EditorToolMode.PEN,
+        EditorToolMode.PENCIL,
+        EditorToolMode.ERASER,
         EditorToolMode.RECTANGLE,
+        EditorToolMode.CIRCLE,
         EditorToolMode.ARROW,
+        EditorToolMode.LINE,
         EditorToolMode.TEXT_COMMENT,
         EditorToolMode.STICKY_NOTE,
         EditorToolMode.STAMP_APPROVED,

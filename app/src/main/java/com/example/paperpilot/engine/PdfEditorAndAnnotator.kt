@@ -415,15 +415,22 @@ object PdfEditorAndAnnotator {
                         cs.stroke()
                     }
                 }
-                AnnotationTool.FREEHAND -> {
+                AnnotationTool.FREEHAND, AnnotationTool.PENCIL -> {
                     val pts = if (freehandNormalizedPoints.size >= 2) freehandNormalizedPoints else listOf(
                         xFraction to yFractionFromTop,
                         (xFraction + 0.15f).coerceAtMost(0.9f) to (yFractionFromTop + 0.03f).coerceAtMost(0.9f),
                         (xFraction + 0.28f).coerceAtMost(0.92f) to (yFractionFromTop - 0.01f).coerceAtLeast(0.05f)
                     )
                     PDPageContentStream(doc, page, PDPageContentStream.AppendMode.APPEND, true, true).use { cs ->
-                        cs.setStrokingColor(81, 70, 199)
-                        cs.setLineWidth(2.4f)
+                        if (tool == AnnotationTool.PENCIL) {
+                            val gs = PDExtendedGraphicsState().apply { strokingAlphaConstant = 0.72f }
+                            cs.setGraphicsStateParameters(gs)
+                            cs.setStrokingColor(71, 85, 105)
+                            cs.setLineWidth(1.4f)
+                        } else {
+                            cs.setStrokingColor(81, 70, 199)
+                            cs.setLineWidth(2.4f)
+                        }
                         pts.forEachIndexed { idx, (nx, ny) ->
                             val px = box.width * nx.coerceIn(0.02f, 0.98f)
                             val py = box.height * (1f - ny.coerceIn(0.02f, 0.98f))
@@ -437,6 +444,35 @@ object PdfEditorAndAnnotator {
                         cs.setStrokingColor(81, 70, 199)
                         cs.setLineWidth(2f)
                         cs.addRect(x, yTop - h.coerceAtLeast(44f), w, h.coerceAtLeast(44f))
+                        cs.stroke()
+                    }
+                }
+                AnnotationTool.CIRCLE -> {
+                    val ch = h.coerceAtLeast(44f)
+                    val cx = x + w / 2f
+                    val cy = yTop - ch / 2f
+                    val rx = w / 2f
+                    val ry = ch / 2f
+                    val k = 0.5522848f
+                    PDPageContentStream(doc, page, PDPageContentStream.AppendMode.APPEND, true, true).use { cs ->
+                        cs.setStrokingColor(81, 70, 199)
+                        cs.setLineWidth(2f)
+                        cs.moveTo(cx + rx, cy)
+                        cs.curveTo(cx + rx, cy + k * ry, cx + k * rx, cy + ry, cx, cy + ry)
+                        cs.curveTo(cx - k * rx, cy + ry, cx - rx, cy + k * ry, cx - rx, cy)
+                        cs.curveTo(cx - rx, cy - k * ry, cx - k * rx, cy - ry, cx, cy - ry)
+                        cs.curveTo(cx + k * rx, cy - ry, cx + rx, cy - k * ry, cx + rx, cy)
+                        cs.closeAndStroke()
+                    }
+                }
+                AnnotationTool.LINE -> {
+                    val endX = (x + w).coerceAtMost(box.width - 24f)
+                    val endY = (yTop - h).coerceAtLeast(16f)
+                    PDPageContentStream(doc, page, PDPageContentStream.AppendMode.APPEND, true, true).use { cs ->
+                        cs.setStrokingColor(81, 70, 199)
+                        cs.setLineWidth(2f)
+                        cs.moveTo(x, yTop)
+                        cs.lineTo(endX, endY)
                         cs.stroke()
                     }
                 }

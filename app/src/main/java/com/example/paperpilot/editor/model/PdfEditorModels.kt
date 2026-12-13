@@ -32,10 +32,15 @@ enum class EditorToolMode(val label: String) {
     UNDERLINE("Underline"),
     STRIKETHROUGH("Strikethrough"),
     PEN("Pen"),
-    RECTANGLE("Shape"),
+    PENCIL("Pencil"),
+    ERASER("Eraser"),
+    RECTANGLE("Rectangle"),
+    CIRCLE("Circle"),
     ARROW("Arrow"),
+    LINE("Line"),
     TEXT_COMMENT("Text Comment"),
     STICKY_NOTE("Sticky Note"),
+    SIGNATURE("Signature"),
     STAMP_APPROVED("Approved Stamp"),
     STAMP_CONFIDENTIAL("Confidential Stamp")
 }
@@ -62,7 +67,8 @@ enum class ImageResizeCorner {
 enum class EditorTextAlignment(val label: String) {
     LEFT("Left"),
     CENTER("Center"),
-    RIGHT("Right")
+    RIGHT("Right"),
+    JUSTIFY("Justify")
 }
 
 /**
@@ -89,7 +95,14 @@ data class EditableTextBlock(
     val bold: Boolean = false,
     val italic: Boolean = false,
     val underline: Boolean = false,
+    val strikethrough: Boolean = false,
+    val highlightColorArgb: Int = 0,
+    val backgroundColorArgb: Int = 0,
     val alignment: EditorTextAlignment = EditorTextAlignment.LEFT,
+    val opacity: Float = 1f,
+    val letterSpacingEm: Float = 0f,
+    val lineSpacingMultiplier: Float = 1.28f,
+    val rotationDeg: Float = 0f,
     val hyperlinkUrl: String = "",
     val isModified: Boolean = false,
     val isDeleted: Boolean = false
@@ -177,18 +190,43 @@ data class EditorSaveResult(
 )
 
 /**
- * Preset color palette for text and annotation contextual pickers.
+ * Preset color & typography palettes for text and annotation contextual pickers.
  */
 object EditorColorPalette {
+    val fontSizePresets: List<Float> = listOf(8f, 10f, 12f, 14f, 16f, 18f, 20f, 24f, 28f, 36f, 48f, 64f)
+
     val textColors: List<Pair<String, Int>> = listOf(
+        "Black" to 0xFF111827.toInt(),
         "Deep Navy" to 0xFF17113F.toInt(),
-        "Charcoal" to 0xFF1F2937.toInt(),
-        "Indigo" to 0xFF5146C7.toInt(),
+        "Slate" to 0xFF475569.toInt(),
+        "White" to 0xFFFFFFFF.toInt(),
         "Royal Blue" to 0xFF2563EB.toInt(),
+        "Indigo" to 0xFF5146C7.toInt(),
         "Crimson" to 0xFFDC2626.toInt(),
         "Amber" to 0xFFD97706.toInt(),
         "Emerald" to 0xFF16A34A.toInt(),
         "Violet" to 0xFF7C3AED.toInt()
+    )
+
+    val highlightColors: List<Pair<String, Int>> = listOf(
+        "None" to 0,
+        "Sun Yellow" to 0xFFFDE047.toInt(),
+        "Mint" to 0xFF86EFAC.toInt(),
+        "Sky" to 0xFF93C5FD.toInt(),
+        "Rose" to 0xFFFDA4AF.toInt(),
+        "Peach" to 0xFFFDBA74.toInt(),
+        "Lavender" to 0xFFD8B4FE.toInt()
+    )
+
+    val backgroundColors: List<Pair<String, Int>> = listOf(
+        "None" to 0,
+        "Pure White" to 0xFFFFFFFF.toInt(),
+        "Soft Gray" to 0xFFF1F5F9.toInt(),
+        "Warm Cream" to 0xFFFEF3C7.toInt(),
+        "Ice Blue" to 0xFFDBEAFE.toInt(),
+        "Mint Tint" to 0xFFDCFCE7.toInt(),
+        "Rose Tint" to 0xFFFFE4E6.toInt(),
+        "Dark Slate" to 0xFF1E293B.toInt()
     )
 
     val annotationColors: List<Pair<String, Int>> = listOf(

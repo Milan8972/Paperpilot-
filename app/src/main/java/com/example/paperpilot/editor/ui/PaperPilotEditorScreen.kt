@@ -69,9 +69,18 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.foundation.focusable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -277,6 +286,7 @@ fun PaperPilotEditorScreen(
     var showAddFormFieldDialog by remember { mutableStateOf(false) }
     var showFillFormDialog by remember { mutableStateOf(false) }
     var showUnsavedExitDialog by remember { mutableStateOf(false) }
+    var showCropImageDialog by remember { mutableStateOf(false) }
     var pendingNotePlacement by remember { mutableStateOf<Triple<AnnotationTool, Float, Float>?>(null) }
 
     var photoPickerIsReplacing by remember { mutableStateOf(false) }
@@ -289,8 +299,19 @@ fun PaperPilotEditorScreen(
         }
     }
 
+    val replacePagePdfLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            editorViewModel.quickReplaceCurrentPageWithUri(uri) { out ->
+                onSavedFileReady(out, false)
+            }
+        }
+    }
+
     fun requestExit() {
         when {
+            state.inlineEditingTextId != null -> editorViewModel.finishInlineTextEditing()
             chromeMode == ViewerChromeMode.FILL_AND_SIGN -> chromeMode = ViewerChromeMode.FULLSCREEN_READ
             state.hasUnsavedChanges -> showUnsavedExitDialog = true
             else -> onBack()
@@ -299,11 +320,74 @@ fun PaperPilotEditorScreen(
 
     BackHandler(enabled = true) { requestExit() }
 
+    val anyDialogOpen = editingTextBlockId != null ||
+        showFindReplaceDialog ||
+        showSaveAsDialog ||
+        showProtectDialog ||
+        showUnlockDialog ||
+        showRedactDialog ||
+        showPageDesignDialog ||
+        showAddFormFieldDialog ||
+        showFillFormDialog ||
+        showUnsavedExitDialog ||
+        showCropImageDialog ||
+        pendingNotePlacement != null ||
+        signatureDialogIsInitials != null
+
+    val isInlineTyping = state.inlineEditingTextId != null
+
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            .background(if (chromeMode == ViewerChromeMode.STUDIO_EDITOR) EditorDarkChromeBg else MaterialTheme.colorScheme.background)
             .windowInsetsPadding(WindowInsets.navigationBars)
+            .focusable()
+            .onPreviewKeyEvent { keyEvent ->
+                if (anyDialogOpen || keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                val mod = keyEvent.isCtrlPressed || keyEvent.isMetaPressed
+                when {
+                    mod && keyEvent.key == Key.Z && keyEvent.isShiftPressed -> {
+                        editorViewModel.redo()
+                        true
+                    }
+                    mod && keyEvent.key == Key.Z -> {
+                        editorViewModel.undo()
+                        true
+                    }
+                    mod && keyEvent.key == Key.Y -> {
+                        editorViewModel.redo()
+                        true
+                    }
+                    keyEvent.key == Key.Escape -> {
+                        editorViewModel.clearSelection()
+                        true
+                    }
+                    // When actively typing inside inline BasicTextField, let standard text editing keys pass to the field
+                    isInlineTyping -> false
+                    mod && keyEvent.key == Key.C -> editorViewModel.copySelectedObject()
+                    mod && keyEvent.key == Key.X -> editorViewModel.cutSelectedObject()
+                    mod && keyEvent.key == Key.V -> editorViewModel.pasteClipboardObject()
+                    mod && keyEvent.key == Key.A -> {
+                        editorViewModel.selectAllTextOnPage()
+                        true
+                    }
+                    keyEvent.key == Key.Delete || keyEvent.key == Key.Backspace -> {
+                        if (state.selectedTextBlock != null || state.selectedTextIds.isNotEmpty() || state.selectedImageObject != null || state.selectedAnnotation != null) {
+                            editorViewModel.deleteSelectedObject()
+                            true
+                        } else false
+                    }
+                    keyEvent.key == Key.Enter || keyEvent.key == Key.NumPadEnter -> {
+                        val targetId = state.selectedTextBlock?.id
+                        if (targetId != null) {
+                            editorViewModel.startInlineTextEditing(targetId)
+                            true
+                        } else false
+                    }
+                    else -> false
+                }
+            }
+            .testTag("paperpilot_editor_root")
     ) {
         when (chromeMode) {
             ViewerChromeMode.FULLSCREEN_READ -> {
@@ -468,6 +552,8 @@ fun PaperPilotEditorScreen(
                     onToggleEditAll = { editorViewModel.toggleEditAll() },
                     onUndo = { editorViewModel.undo() },
                     onRedo = { editorViewModel.redo() },
+                    onZoomOut = { editorViewModel.zoomOut() },
+                    onZoomIn = { editorViewModel.zoomIn() },
                     onSave = {
                         editorViewModel.saveDocument(overwriteCurrent = true) { res, overwritten ->
                             if (res.success && res.outputFile != null) onSavedFileReady(res.outputFile, overwritten)
@@ -481,6 +567,8 @@ fun PaperPilotEditorScreen(
                         photoPickerIsReplacing = false
                         photoPickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                     },
+                    onPasteObject = { editorViewModel.pasteClipboardObject() },
+                    onOpenSignatureTool = { signatureDialogIsInitials = false },
                     onRunOcrCurrentPage = {
                         editorViewModel.runInlineOcrOnCurrentPage { searchablePdf ->
                             onSavedFileReady(searchablePdf, false)
@@ -491,6 +579,10 @@ fun PaperPilotEditorScreen(
                     onConvertAction = { fmt -> state.activeFilePath?.let { onConvertActivePdf(it, fmt) } },
                     onQuickRotatePage = { deg -> editorViewModel.quickRotateCurrentPage(deg) { out -> onSavedFileReady(out, false) } },
                     onQuickInsertBlankPage = { editorViewModel.quickInsertBlankPageAfterCurrent { out -> onSavedFileReady(out, false) } },
+                    onQuickDuplicatePage = { editorViewModel.quickDuplicateCurrentPage { out -> onSavedFileReady(out, false) } },
+                    onQuickMovePageEarlier = { editorViewModel.quickMoveCurrentPage(-1) { out -> onSavedFileReady(out, false) } },
+                    onQuickMovePageLater = { editorViewModel.quickMoveCurrentPage(1) { out -> onSavedFileReady(out, false) } },
+                    onQuickReplacePage = { replacePagePdfLauncher.launch(arrayOf("application/pdf")) },
                     onQuickDeletePage = { editorViewModel.quickDeleteCurrentPage { out -> onSavedFileReady(out, false) } },
                     onQuickExtractPage = { editorViewModel.quickExtractCurrentPage { out -> onSavedFileReady(out, false) } },
                     onQuickCropMargins = { editorViewModel.quickCropMargins(8f) { out -> onSavedFileReady(out, false) } },
@@ -502,7 +594,8 @@ fun PaperPilotEditorScreen(
                     onScrubMetadata = { state.activeFilePath?.let(onScrubMetadata) },
                     onOpenAddFormFieldDialog = { showAddFormFieldDialog = true },
                     onOpenFillFormDialog = { showFillFormDialog = true },
-                    onLaunchToolAction = onLaunchToolAction
+                    onLaunchToolAction = onLaunchToolAction,
+                    compactForInlineEditing = isInlineTyping
                 )
             }
         }
@@ -725,26 +818,54 @@ fun PaperPilotEditorScreen(
                 onSelectImage = { id -> editorViewModel.selectImageObject(id) },
                 onAddTextAt = { nx, ny ->
                     val created = editorViewModel.addNewTextBlock(nx, ny, "New text")
-                    Log.d(EDITOR_SCREEN_TAG, "onAddTextAt: created block id=${created.id}, opening edit dialog")
-                    editingTextBlockId = created.id
+                    Log.d(EDITOR_SCREEN_TAG, "onAddTextAt: created block id=${created.id}, starting inline edit")
+                    editorViewModel.startInlineTextEditing(created.id)
                 },
                 onRequestEditSelectedText = {
                     val targetId = state.selectedTextBlock?.id
                     if (targetId != null) {
                         Log.d(EDITOR_SCREEN_TAG, "onRequestEditSelectedText: opening edit dialog for id=$targetId")
+                        editorViewModel.finishInlineTextEditing()
                         editingTextBlockId = targetId
                     } else {
                         Log.w(EDITOR_SCREEN_TAG, "onRequestEditSelectedText: ignored because selectedTextBlock is null")
                     }
                 },
                 onUpdateTextStyle = { font, size, color, bold, italic, underline, align ->
-                    editorViewModel.updateSelectedTextStyle(font, size, color, bold, italic, underline, align)
+                    editorViewModel.updateSelectedTextStyle(
+                        fontChoice = font,
+                        fontSize = size,
+                        colorArgb = color,
+                        bold = bold,
+                        italic = italic,
+                        underline = underline,
+                        alignment = align
+                    )
+                },
+                onUpdateTextExtendedStyle = { strike, hl, bg, op, ls, lh, rot ->
+                    editorViewModel.updateSelectedTextStyle(
+                        strikethrough = strike,
+                        highlightColorArgb = hl,
+                        backgroundColorArgb = bg,
+                        opacity = op,
+                        letterSpacingEm = ls,
+                        lineSpacingMultiplier = lh,
+                        rotationDeg = rot
+                    )
                 },
                 onRecordUndoCheckpoint = { editorViewModel.recordUndoCheckpoint() },
                 onMoveText = { id, x, y -> editorViewModel.moveTextBlock(id, x, y, recordUndo = false) },
                 onMoveTextDelta = { id, dx, dy -> editorViewModel.moveTextBlockByDelta(id, dx, dy) },
                 onResizeText = { id, w, h -> editorViewModel.resizeTextBlock(id, w, h, recordUndo = false) },
                 onResizeTextDelta = { id, dw, dh -> editorViewModel.resizeTextBlockByDelta(id, dw, dh) },
+                onRotateTextDelta = { id, deltaDeg -> editorViewModel.rotateTextBlockByDelta(id, deltaDeg) },
+                onRotateSelectedText = { deltaDeg -> editorViewModel.rotateSelectedText(deltaDeg) },
+                onCopySelectedObject = { editorViewModel.copySelectedObject() },
+                onDuplicateSelectedObject = { editorViewModel.duplicateSelectedObject() },
+                onQuickAddText = {
+                    val created = editorViewModel.addNewTextBlock(0.16f, 0.22f, "New text")
+                    editorViewModel.startInlineTextEditing(created.id)
+                },
                 onDeleteSelectedText = { editorViewModel.deleteSelectedText() },
                 onMoveImage = { id, x, y -> editorViewModel.moveImageObject(id, x, y, recordUndo = false) },
                 onMoveImageDelta = { id, dx, dy -> editorViewModel.moveImageObjectByDelta(id, dx, dy) },
@@ -758,11 +879,13 @@ fun PaperPilotEditorScreen(
                     photoPickerIsReplacing = true
                     photoPickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                 },
+                onRequestCropSelectedImage = { showCropImageDialog = true },
                 onDeleteSelectedImage = { editorViewModel.deleteSelectedImage() },
                 onCommitAnnotation = { tool, x, y, w, h, note, pts ->
                     editorViewModel.addAnnotation(tool, x, y, w, h, note, pts)
                 },
                 onRequestNoteAnnotation = { tool, x, y -> pendingNotePlacement = Triple(tool, x, y) },
+                onEraseAnnotationAt = { nx, ny -> editorViewModel.eraseAnnotationAt(nx, ny) },
                 onDeleteSelectedAnnotation = { editorViewModel.deleteSelectedAnnotation() },
                 onPrevPage = { editorViewModel.goToPage(state.currentPageIndex - 1) },
                 onNextPage = { editorViewModel.goToPage(state.currentPageIndex + 1) },
@@ -770,6 +893,9 @@ fun PaperPilotEditorScreen(
                 onZoomOut = { editorViewModel.zoomOut() },
                 onResetZoom = { editorViewModel.resetZoom() },
                 onToggleDarkReading = { editorViewModel.toggleDarkReading() },
+                onStartInlineEditing = { id -> editorViewModel.startInlineTextEditing(id) },
+                onInlineTextChange = { id, updatedText -> editorViewModel.updateInlineTextContent(id, updatedText) },
+                onFinishInlineEditing = { editorViewModel.finishInlineTextEditing() },
                 modifier = Modifier.weight(1f)
             )
         }
@@ -1058,6 +1184,20 @@ fun PaperPilotEditorScreen(
             onDismiss = { showFillFormDialog = false },
             onSaveFilledValues = { vals -> onFillFormFields(vals) }
         )
+    }
+
+    if (showCropImageDialog) {
+        state.selectedImageObject?.let { selectedImg ->
+            CropImageDialog(
+                image = selectedImg,
+                onDismiss = { showCropImageDialog = false },
+                onApplyCrop = { l, t, r, b ->
+                    editorViewModel.cropSelectedImage(l, t, r, b)
+                }
+            )
+        } ?: run {
+            showCropImageDialog = false
+        }
     }
 
     if (showUnsavedExitDialog) {
