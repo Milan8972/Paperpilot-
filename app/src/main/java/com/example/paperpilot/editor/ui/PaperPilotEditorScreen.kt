@@ -538,10 +538,10 @@ fun PaperPilotEditorScreen(
                     editorState = state,
                     openTabPaths = openTabPaths,
                     onBack = {
-                        if (initialMode == WorkspaceMode.READ) {
-                            chromeMode = ViewerChromeMode.FULLSCREEN_READ
-                        } else {
-                            requestExit()
+                        when {
+                            state.inlineEditingTextId != null -> editorViewModel.finishInlineTextEditing()
+                            initialMode == WorkspaceMode.READ -> chromeMode = ViewerChromeMode.FULLSCREEN_READ
+                            else -> requestExit()
                         }
                     },
                     onOpenPickerPdf = onOpenPickerPdf,
@@ -892,6 +892,7 @@ fun PaperPilotEditorScreen(
                 onZoomIn = { editorViewModel.zoomIn() },
                 onZoomOut = { editorViewModel.zoomOut() },
                 onResetZoom = { editorViewModel.resetZoom() },
+                onSetZoom = { scale -> editorViewModel.setZoom(scale) },
                 onToggleDarkReading = { editorViewModel.toggleDarkReading() },
                 onStartInlineEditing = { id -> editorViewModel.startInlineTextEditing(id) },
                 onInlineTextChange = { id, updatedText -> editorViewModel.updateInlineTextContent(id, updatedText) },

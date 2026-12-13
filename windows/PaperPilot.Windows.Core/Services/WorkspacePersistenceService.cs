@@ -320,13 +320,43 @@ public sealed class WorkspacePersistenceService
         }
 
         long totalUsed = managedBytes + saveDirBytes + cacheBytes + trackedExtraBytes;
+        long driveFreeBytes = GetDriveFreeBytes(settings.DefaultSaveDirectory);
         return new StorageUsageSummary(
             UsedBytes: totalUsed,
             QuotaBytes: settings.StorageQuotaBytes,
             TrackedDocumentCount: trackedExistingCount,
             ManagedWorkspaceBytes: managedBytes + saveDirBytes,
-            CacheBytes: cacheBytes
+            CacheBytes: cacheBytes,
+            DriveFreeBytes: driveFreeBytes
         );
+    }
+
+    public bool DeleteDocumentFromDisk(string filePath)
+    {
+        if (string.IsNullOrWhiteSpace(filePath)) return false;
+        bool deleted = false;
+        if (File.Exists(filePath))
+        {
+            File.Delete(filePath);
+            deleted = true;
+        }
+        RemoveFromRecentHistory(filePath);
+        return deleted;
+    }
+
+    private static long GetDriveFreeBytes(string path)
+    {
+        try
+        {
+            string? root = Path.GetPathRoot(string.IsNullOrWhiteSpace(path) ? AppContext.BaseDirectory : path);
+            if (string.IsNullOrWhiteSpace(root)) return 0;
+            var drive = new DriveInfo(root);
+            return drive.IsReady ? drive.AvailableFreeSpace : 0;
+        }
+        catch
+        {
+            return 0;
+        }
     }
 
     public long ClearCache()

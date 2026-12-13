@@ -16,6 +16,7 @@ public partial class MainWorkspaceViewModel : ObservableObject
 {
     public IPdfEngineService PdfEngine { get; }
     public WorkspacePersistenceService Persistence { get; }
+    public NavigationCoordinator Navigation { get; } = new();
 
     private readonly List<LocalPdfFileItem> _allDocumentsBacking = new();
     private readonly Stack<WorkspaceEditSnapshot> _undoStack = new();
@@ -73,6 +74,7 @@ public partial class MainWorkspaceViewModel : ObservableObject
     public ObservableCollection<LocalPdfFileItem> FavoriteDocuments { get; } = new();
     public ObservableCollection<ActivityLogEntry> RecentActivities { get; } = new();
     public ObservableCollection<ActivityLogEntry> HomeActivities { get; } = new();
+    public ObservableCollection<GlobalSearchResult> GlobalSearchResults { get; } = new();
 
     [ObservableProperty]
     private OpenDocumentTab? _activeTab;
@@ -88,6 +90,9 @@ public partial class MainWorkspaceViewModel : ObservableObject
 
     [ObservableProperty]
     private string _statusMessage = "100% Offline • Local workspace ready";
+
+    [ObservableProperty]
+    private string _lastErrorMessage = string.Empty;
 
     [ObservableProperty]
     private string _searchQuery = string.Empty;
@@ -248,6 +253,14 @@ public partial class MainWorkspaceViewModel : ObservableObject
         }
     }
 
+    public void UpdateGlobalSearchResults()
+    {
+        GlobalSearchResults.Clear();
+        var matches = NavigationCoordinator.SearchGlobal(SearchQuery, AllTools, _allDocumentsBacking, maxTools: 6, maxDocuments: 6);
+        foreach (var item in matches)
+            GlobalSearchResults.Add(item);
+    }
+
     public void UpdateSettings(AppSettingsModel updated)
     {
         Settings = updated;
@@ -259,6 +272,15 @@ public partial class MainWorkspaceViewModel : ObservableObject
     {
         try
         {
+            LastErrorMessage = string.Empty;
+            var (isValidExt, extErr) = NavigationCoordinator.ValidatePdfExtension(filePath);
+            if (!isValidExt)
+            {
+                LastErrorMessage = extErr ?? "Unsupported file format. Please select a PDF file.";
+                StatusMessage = LastErrorMessage;
+                return false;
+            }
+
             IsBusy = true;
             StatusMessage = $"Opening {Path.GetFileName(filePath)}...";
             var tab = await PdfEngine.InspectDocumentAsync(filePath, ct);
@@ -282,7 +304,7 @@ public partial class MainWorkspaceViewModel : ObservableObject
             Persistence.RecordOpenedDocument(tab.FilePath);
             if (recordActivity)
             {
-                Persistence.RecordActivity("Opened", "Opened", tab.FileName, $"{tab.PageSummary} • {tab.SizeDisplay}", "\uE8A5", "Red");
+                Persistence.RecordActivity("Opened", "Opened", tab.FileName, $"{tab.PageSummary} • {tab.SizeDisplay}", "\uEA90", "Red");
             }
             RefreshAllCollections();
             StatusMessage = $"Opened {tab.FileName} ({tab.PageSummary}, {tab.SizeDisplay}) — original file preserved.";
@@ -291,7 +313,8 @@ public partial class MainWorkspaceViewModel : ObservableObject
         catch (Exception ex)
         {
             AppLogger.Error($"OpenFileAsync failed for {filePath}", ex);
-            StatusMessage = $"Error opening PDF: {ex.Message}";
+            LastErrorMessage = $"Could not open '{Path.GetFileName(filePath)}': {ex.Message}";
+            StatusMessage = LastErrorMessage;
             return false;
         }
         finally
@@ -361,6 +384,34 @@ public partial class MainWorkspaceViewModel : ObservableObject
         Persistence.RemoveFromRecentHistory(filePath);
         RefreshAllCollections();
         StatusMessage = $"Removed {Path.GetFileName(filePath)} from Recent history (original file untouched).";
+    }
+
+    public bool DeleteDocumentFromDisk(string filePath)
+    {
+        try
+        {
+            CloseTabByPath(filePath);
+            string fileName = Path.GetFileName(filePath);
+            bool deleted = Persistence.DeleteDocumentFromDisk(filePath);
+            if (deleted)
+            {
+                Persistence.RecordActivity("Deleted", "Deleted PDF", fileName, "Permanently removed from device", "\uE74D", "Red");
+                StatusMessage = $"Deleted '{fileName}' from disk.";
+            }
+            else
+            {
+                StatusMessage = $"Removed '{fileName}' from history (file was already missing on disk).";
+            }
+            RefreshAllCollections();
+            return deleted;
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Error($"DeleteDocumentFromDisk failed for {filePath}", ex);
+            LastErrorMessage = $"Could not delete file: {ex.Message}";
+            StatusMessage = LastErrorMessage;
+            return false;
+        }
     }
 
     public bool RenameDocument(string oldPath, string newFileName)

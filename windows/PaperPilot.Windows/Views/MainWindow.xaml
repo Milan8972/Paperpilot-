@@ -7,6 +7,7 @@
           Background="{ThemeResource AppWindowBgBrush}"
           AllowDrop="True"
           DragOver="RootGrid_DragOver"
+          DragLeave="RootGrid_DragLeave"
           Drop="RootGrid_Drop">
 
         <!-- Responsive Desktop Breakpoints: 1366x768, 1920x1080, 2560x1440 -->
@@ -60,6 +61,14 @@
             <KeyboardAccelerator Key="P" Modifiers="Control" Invoked="Shortcut_Print_Invoked" />
             <KeyboardAccelerator Key="Z" Modifiers="Control" Invoked="Shortcut_Undo_Invoked" />
             <KeyboardAccelerator Key="Y" Modifiers="Control" Invoked="Shortcut_Redo_Invoked" />
+            <KeyboardAccelerator Key="Left" Modifiers="Menu" Invoked="Shortcut_Back_Invoked" />
+            <KeyboardAccelerator Key="Escape" Invoked="Shortcut_Escape_Invoked" />
+            <KeyboardAccelerator Key="Number1" Modifiers="Menu" Invoked="Shortcut_NavHome_Invoked" />
+            <KeyboardAccelerator Key="Number2" Modifiers="Menu" Invoked="Shortcut_NavDocs_Invoked" />
+            <KeyboardAccelerator Key="Number3" Modifiers="Menu" Invoked="Shortcut_NavRecent_Invoked" />
+            <KeyboardAccelerator Key="Number4" Modifiers="Menu" Invoked="Shortcut_NavFav_Invoked" />
+            <KeyboardAccelerator Key="Number5" Modifiers="Menu" Invoked="Shortcut_NavTools_Invoked" />
+            <KeyboardAccelerator Key="Number6" Modifiers="Menu" Invoked="Shortcut_NavSettings_Invoked" />
         </Grid.KeyboardAccelerators>
 
         <Grid.ColumnDefinitions>
@@ -173,11 +182,14 @@
 
                 <!-- Bottom Local Processing Card + About PaperPilot v1.0.0 -->
                 <StackPanel Grid.Row="2" Spacing="14" Margin="14,12,14,0">
-                    <Border Background="{ThemeResource AppLocalCardBgBrush}"
+                    <Border x:Name="LocalProcessingCard"
+                            Background="{ThemeResource AppLocalCardBgBrush}"
                             BorderBrush="{ThemeResource AppLocalCardBorderBrush}"
                             BorderThickness="1"
                             CornerRadius="13"
-                            Padding="12,15">
+                            Padding="12,15"
+                            Tapped="OpenPrivacySettings_Tapped"
+                            ToolTipService.ToolTip="All PDF operations execute locally on your PC. Click to view privacy &amp; storage settings.">
                         <StackPanel Spacing="7" HorizontalAlignment="Center">
                             <!-- Gold Crown Vector -->
                             <Viewbox Width="28" Height="22" HorizontalAlignment="Center">
@@ -227,42 +239,67 @@
                 <RowDefinition Height="*" />
             </Grid.RowDefinitions>
 
-            <!-- Top Toolbar: Search Input + Notification Bell (with dot) + User/Profile Circle -->
+            <!-- Top Toolbar: Back Button (when navigated) + Search Input + Notification Bell (with dot) + User/Profile Circle -->
             <Grid x:Name="TopToolbarGrid" Grid.Row="0" Padding="24,14,24,10" ColumnSpacing="14">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
 
-                <Border Grid.Column="0"
-                        MaxWidth="480"
-                        HorizontalAlignment="Left"
-                        Background="{ThemeResource AppSearchBgBrush}"
-                        BorderBrush="{ThemeResource AppBorderBrush}"
-                        BorderThickness="1"
-                        CornerRadius="10"
-                        Padding="12,2">
-                    <Grid ColumnSpacing="8">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="*" />
-                        </Grid.ColumnDefinitions>
-                        <FontIcon Grid.Column="0"
-                                  FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
-                                  Glyph="&#xE721;"
-                                  FontSize="14"
-                                  Foreground="{ThemeResource AppTextMutedBrush}"
-                                  VerticalAlignment="Center" />
-                        <TextBox x:Name="TopSearchBox"
-                                 Grid.Column="1"
-                                 MinWidth="330"
-                                 PlaceholderText="Search PDF tools and documents..."
-                                 Background="Transparent"
-                                 BorderThickness="0"
-                                 Foreground="{ThemeResource AppTextPrimaryBrush}"
-                                 TextChanged="TopSearchBox_TextChanged" />
-                    </Grid>
-                </Border>
+                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="10" HorizontalAlignment="Left" VerticalAlignment="Center">
+                    <Button x:Name="TopBackBtn"
+                            Click="NavigateBack_Click"
+                            Style="{StaticResource SecondaryButtonStyle}"
+                            Padding="10,7"
+                            Visibility="Collapsed"
+                            ToolTipService.ToolTip="Back (Alt+Left)">
+                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                            <FontIcon FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Glyph="&#xE72B;" FontSize="12" />
+                            <TextBlock Text="Back" FontSize="12.5" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+
+                    <Border MaxWidth="480"
+                            HorizontalAlignment="Left"
+                            Background="{ThemeResource AppSearchBgBrush}"
+                            BorderBrush="{ThemeResource AppBorderBrush}"
+                            BorderThickness="1"
+                            CornerRadius="10"
+                            Padding="12,2">
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <FontIcon Grid.Column="0"
+                                      FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                      Glyph="&#xE721;"
+                                      FontSize="14"
+                                      Foreground="{ThemeResource AppTextMutedBrush}"
+                                      VerticalAlignment="Center" />
+                            <TextBox x:Name="TopSearchBox"
+                                     Grid.Column="1"
+                                     MinWidth="310"
+                                     PlaceholderText="Search PDF tools and documents..."
+                                     Background="Transparent"
+                                     BorderThickness="0"
+                                     Foreground="{ThemeResource AppTextPrimaryBrush}"
+                                     TextChanged="TopSearchBox_TextChanged"
+                                     KeyDown="TopSearchBox_KeyDown" />
+                            <Button x:Name="ClearSearchBtn"
+                                    Grid.Column="2"
+                                    Click="ClearSearch_Click"
+                                    Background="Transparent"
+                                    BorderThickness="0"
+                                    Padding="4"
+                                    Visibility="Collapsed"
+                                    ToolTipService.ToolTip="Clear search">
+                                <FontIcon FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Glyph="&#xE711;" FontSize="11" Foreground="{ThemeResource AppTextMutedBrush}" />
+                            </Button>
+                        </Grid>
+                    </Border>
+                </StackPanel>
 
                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
                     <!-- Active Workspace Shortcut Pill (visible when tabs are open) -->
@@ -277,13 +314,48 @@
                     </Button>
 
                     <!-- Notification Bell Icon with Subtle Red Indicator Dot -->
-                    <Button Style="{StaticResource IconToolbarButtonStyle}"
-                            ToolTipService.ToolTip="Recent activity notifications">
+                    <Button x:Name="NotificationBellBtn"
+                            Style="{StaticResource IconToolbarButtonStyle}"
+                            ToolTipService.ToolTip="Notifications &amp; recent activity">
                         <Button.Flyout>
-                            <Flyout>
-                                <StackPanel Width="290" Spacing="8">
-                                    <TextBlock Text="Activity &amp; Status" Style="{StaticResource CardTitleTextStyle}" />
-                                    <TextBlock x:Name="NotificationStatusText" Text="100% Offline • Local workspace ready" Style="{StaticResource BodySecondaryTextStyle}" TextWrapping="Wrap" />
+                            <Flyout x:Name="NotificationsFlyout">
+                                <StackPanel Width="320" Spacing="10">
+                                    <Grid>
+                                        <TextBlock Text="Notifications &amp; Activity" Style="{StaticResource CardTitleTextStyle}" VerticalAlignment="Center" />
+                                        <Button Content="Clear" Click="ClearActivityLog_Click" Style="{StaticResource LinkTextButtonStyle}" HorizontalAlignment="Right" />
+                                    </Grid>
+                                    <Border Background="{ThemeResource AppCardSubtleBgBrush}" BorderBrush="{ThemeResource AppBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="10,8">
+                                        <TextBlock x:Name="NotificationStatusText" Text="100% Offline • Local workspace ready" Style="{StaticResource BodySecondaryTextStyle}" TextWrapping="Wrap" />
+                                    </Border>
+                                    <TextBlock x:Name="NotifEmptyText" Text="No recent PDF activity notifications yet." Style="{StaticResource CaptionMutedTextStyle}" Visibility="Collapsed" />
+                                    <ItemsControl ItemsSource="{x:Bind ViewModel.HomeActivities}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Grid Margin="0,0,0,8" ColumnSpacing="8">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="*" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <Border Grid.Column="0"
+                                                            Background="{Binding AccentKind, Converter={StaticResource AccentKindToBrushConverter}, ConverterParameter=Bg}"
+                                                            CornerRadius="6"
+                                                            Width="26"
+                                                            Height="26"
+                                                            VerticalAlignment="Top">
+                                                        <FontIcon FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                                                  Glyph="{Binding Glyph}"
+                                                                  FontSize="12"
+                                                                  Foreground="{Binding AccentKind, Converter={StaticResource AccentKindToBrushConverter}}" />
+                                                    </Border>
+                                                    <StackPanel Grid.Column="1" Spacing="1">
+                                                        <TextBlock Text="{Binding Title}" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource AppTextPrimaryBrush}" />
+                                                        <TextBlock Text="{Binding FileName}" FontSize="11" Foreground="{ThemeResource AppTextSecondaryBrush}" TextTrimming="CharacterEllipsis" />
+                                                        <TextBlock Text="{Binding RelativeTimestamp}" Style="{StaticResource CaptionMutedTextStyle}" />
+                                                    </StackPanel>
+                                                </Grid>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
                                     <Button Content="Open Settings" Click="NavSettings_Click" Style="{StaticResource SecondaryButtonStyle}" HorizontalAlignment="Stretch" />
                                 </StackPanel>
                             </Flyout>
@@ -295,7 +367,8 @@
                                       Foreground="{ThemeResource AppTextPrimaryBrush}"
                                       HorizontalAlignment="Center"
                                       VerticalAlignment="Center" />
-                            <Ellipse Width="7" Height="7"
+                            <Ellipse x:Name="NotifBellDot"
+                                     Width="7" Height="7"
                                      Fill="{ThemeResource AppNotifDotBrush}"
                                      Stroke="{ThemeResource AppWindowBgBrush}"
                                      StrokeThickness="1.2"
@@ -306,7 +379,8 @@
                     </Button>
 
                     <!-- User / Local Profile Avatar Circle -->
-                    <Button Style="{StaticResource IconToolbarButtonStyle}"
+                    <Button x:Name="UserProfileBtn"
+                            Style="{StaticResource IconToolbarButtonStyle}"
                             Background="{ThemeResource AppProfileAvatarBgBrush}"
                             BorderBrush="{ThemeResource AppBorderBrush}"
                             BorderThickness="1"
@@ -315,14 +389,24 @@
                             CornerRadius="18"
                             ToolTipService.ToolTip="Local Workspace Profile &amp; Quick Theme Switch">
                         <Button.Flyout>
-                            <Flyout>
-                                <StackPanel Width="260" Spacing="10">
-                                    <TextBlock Text="Local Desktop User" Style="{StaticResource CardTitleTextStyle}" />
-                                    <TextBlock Text="No account or sign-in required. All PDFs remain private on this PC." Style="{StaticResource BodySecondaryTextStyle}" TextWrapping="Wrap" />
+                            <Flyout x:Name="ProfileFlyout">
+                                <StackPanel Width="276" Spacing="10">
+                                    <StackPanel Spacing="2">
+                                        <TextBlock Text="Local Desktop User" Style="{StaticResource CardTitleTextStyle}" />
+                                        <TextBlock Text="100% Offline • No account required. All PDFs remain private on this PC." Style="{StaticResource BodySecondaryTextStyle}" TextWrapping="Wrap" />
+                                    </StackPanel>
+                                    <Border Height="1" Background="{ThemeResource AppDividerBrush}" />
+                                    <TextBlock Text="Theme" FontSize="11.5" FontWeight="SemiBold" Foreground="{ThemeResource AppTextSecondaryBrush}" />
                                     <StackPanel Orientation="Horizontal" Spacing="8">
-                                        <Button Content="Light" Click="SetLightTheme_Click" Style="{StaticResource SecondaryButtonStyle}" />
-                                        <Button Content="Dark" Click="SetDarkTheme_Click" Style="{StaticResource SecondaryButtonStyle}" />
-                                        <Button Content="System" Click="SetSystemTheme_Click" Style="{StaticResource SecondaryButtonStyle}" />
+                                        <Button x:Name="ProfileThemeLightBtn" Content="Light" Click="SetLightTheme_Click" Style="{StaticResource SecondaryButtonStyle}" />
+                                        <Button x:Name="ProfileThemeDarkBtn" Content="Dark" Click="SetDarkTheme_Click" Style="{StaticResource SecondaryButtonStyle}" />
+                                        <Button x:Name="ProfileThemeSystemBtn" Content="System" Click="SetSystemTheme_Click" Style="{StaticResource SecondaryButtonStyle}" />
+                                    </StackPanel>
+                                    <Border Height="1" Background="{ThemeResource AppDividerBrush}" />
+                                    <StackPanel Spacing="6">
+                                        <Button Content="All Documents" Click="NavAllDocuments_Click" Style="{StaticResource SecondaryButtonStyle}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" />
+                                        <Button Content="Manage Storage" Click="ManageStorage_Click" Style="{StaticResource SecondaryButtonStyle}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" />
+                                        <Button Content="Workspace Settings" Click="NavSettings_Click" Style="{StaticResource SecondaryButtonStyle}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" />
                                     </StackPanel>
                                 </StackPanel>
                             </Flyout>
@@ -428,38 +512,68 @@
                             <StackPanel Grid.Column="0" Spacing="16">
 
                                 <!-- Dashed Drag & Drop PDF Upload Area -->
-                                <Grid MinHeight="178">
-                                    <Rectangle Fill="{ThemeResource AppDropZoneBgBrush}"
-                                               Stroke="{ThemeResource AppDropZoneBorderBrush}"
-                                               StrokeThickness="1.5"
-                                               StrokeDashArray="5,3"
-                                               RadiusX="14"
-                                               RadiusY="14" />
-                                    <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="6" Padding="18,22">
-                                        <!-- Two-Tone Blue Folder Vector Icon -->
-                                        <ContentControl IsTabStop="False" ContentTemplate="{StaticResource BlueFolderIconTemplate}" HorizontalAlignment="Center" Margin="0,0,0,2" />
-                                        <TextBlock Text="Drag &amp; Drop your PDF files here"
-                                                   FontFamily="Segoe UI Variable Text, Segoe UI"
-                                                   FontSize="16"
-                                                   FontWeight="Bold"
-                                                   Foreground="{ThemeResource AppTextPrimaryBrush}"
-                                                   HorizontalAlignment="Center" />
-                                        <Button Content="or click to browse files"
-                                                Click="OpenPdf_Click"
-                                                Style="{StaticResource LinkTextButtonStyle}"
-                                                HorizontalAlignment="Center" />
-                                        <Button Click="OpenPdf_Click"
-                                                Style="{StaticResource PrimaryBlueButtonStyle}"
-                                                HorizontalAlignment="Center"
-                                                Margin="0,6,0,0"
-                                                Padding="26,9">
-                                            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                                                <FontIcon FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Glyph="&#xE8E5;" FontSize="14" />
-                                                <TextBlock Text="Open PDF" VerticalAlignment="Center" />
-                                            </StackPanel>
-                                        </Button>
-                                    </StackPanel>
-                                </Grid>
+                                <StackPanel Spacing="8">
+                                    <Grid MinHeight="178">
+                                        <Rectangle x:Name="HomeDropZoneRect"
+                                                   Fill="{ThemeResource AppDropZoneBgBrush}"
+                                                   Stroke="{ThemeResource AppDropZoneBorderBrush}"
+                                                   StrokeThickness="1.5"
+                                                   StrokeDashArray="5,3"
+                                                   RadiusX="14"
+                                                   RadiusY="14" />
+                                        <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="6" Padding="18,22">
+                                            <!-- Two-Tone Blue Folder Vector Icon -->
+                                            <ContentControl IsTabStop="False" ContentTemplate="{StaticResource BlueFolderIconTemplate}" HorizontalAlignment="Center" Margin="0,0,0,2" />
+                                            <TextBlock Text="Drag &amp; Drop your PDF files here"
+                                                       FontFamily="Segoe UI Variable Text, Segoe UI"
+                                                       FontSize="16"
+                                                       FontWeight="Bold"
+                                                       Foreground="{ThemeResource AppTextPrimaryBrush}"
+                                                       HorizontalAlignment="Center" />
+                                            <Button Content="or click to browse files"
+                                                    Click="OpenPdf_Click"
+                                                    Style="{StaticResource LinkTextButtonStyle}"
+                                                    HorizontalAlignment="Center" />
+                                            <Button Click="OpenPdf_Click"
+                                                    Style="{StaticResource PrimaryBlueButtonStyle}"
+                                                    HorizontalAlignment="Center"
+                                                    Margin="0,6,0,0"
+                                                    Padding="26,9">
+                                                <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                                    <FontIcon FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Glyph="&#xE8E5;" FontSize="14" />
+                                                    <TextBlock Text="Open PDF" VerticalAlignment="Center" />
+                                                </StackPanel>
+                                            </Button>
+                                            <ProgressBar x:Name="HomeUploadProgressBar"
+                                                         IsIndeterminate="True"
+                                                         Width="220"
+                                                         Margin="0,6,0,0"
+                                                         Visibility="Collapsed" />
+                                        </StackPanel>
+                                    </Grid>
+
+                                    <!-- Upload Validation / Corrupted File Error Banner -->
+                                    <Border x:Name="HomeUploadStatusBanner"
+                                            Background="{ThemeResource AppErrorBgBrush}"
+                                            BorderBrush="{ThemeResource AppErrorBorderBrush}"
+                                            BorderThickness="1"
+                                            CornerRadius="10"
+                                            Padding="12,8"
+                                            Visibility="Collapsed">
+                                        <Grid ColumnSpacing="10">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <FontIcon Grid.Column="0" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Glyph="&#xE783;" FontSize="14" Foreground="{ThemeResource AppErrorTextBrush}" VerticalAlignment="Center" />
+                                            <TextBlock x:Name="HomeUploadStatusText" Grid.Column="1" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource AppErrorTextBrush}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                                            <Button Grid.Column="2" Click="DismissUploadStatus_Click" Background="Transparent" BorderThickness="0" Padding="4" ToolTipService.ToolTip="Dismiss message">
+                                                <FontIcon FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Glyph="&#xE711;" FontSize="11" Foreground="{ThemeResource AppErrorTextBrush}" />
+                                            </Button>
+                                        </Grid>
+                                    </Border>
+                                </StackPanel>
 
                                 <!-- Quick Actions: EXACT 5 Columns x 2 Rows = 10 Reference Cards -->
                                 <StackPanel Spacing="10">
@@ -626,7 +740,7 @@
                                                    Style="{StaticResource SectionHeadingTextStyle}"
                                                    VerticalAlignment="Center" />
                                         <Button Content="View All &#x2192;"
-                                                Click="NavRecent_Click"
+                                                Click="NavAllDocuments_Click"
                                                 HorizontalAlignment="Right"
                                                 Style="{StaticResource LinkTextButtonStyle}" />
                                     </Grid>
@@ -660,7 +774,11 @@
                                                                 <TextBlock Grid.Column="2" Text="{Binding LastOpenedDisplay}" Style="{StaticResource BodySecondaryTextStyle}" VerticalAlignment="Center" />
                                                                 <TextBlock Grid.Column="3" Text="{Binding SizeDisplay}" Style="{StaticResource BodySecondaryTextStyle}" HorizontalAlignment="Right" VerticalAlignment="Center" />
                                                                 <Button Grid.Column="4" Tag="{Binding FilePath}" Click="DocumentMoreMenu_Click" Background="Transparent" BorderThickness="0" Padding="6,4" ToolTipService.ToolTip="More options">
-                                                                    <FontIcon FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Glyph="&#xE712;" FontSize="14" Foreground="{ThemeResource AppAccentIconBrush}" />
+                                                                    <FontIcon FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Glyph="&#xE712;" FontSize="14" Foreground="{ThemeResource AppAccentIconBrush}" RenderTransformOrigin="0.5,0.5">
+                                                                        <FontIcon.RenderTransform>
+                                                                            <RotateTransform Angle="90" />
+                                                                        </FontIcon.RenderTransform>
+                                                                    </FontIcon>
                                                                 </Button>
                                                             </Grid>
                                                         </Border>
@@ -703,13 +821,19 @@
                                                        VerticalAlignment="Center" />
                                         </Grid>
 
-                                        <TextBlock x:Name="StorageUsedTotalText"
-                                                   Text="0 B / 10.00 GB"
-                                                   FontFamily="Segoe UI Variable Text, Segoe UI"
-                                                   FontSize="12.5"
-                                                   FontWeight="SemiBold"
-                                                   Foreground="{ThemeResource AppTextPrimaryBrush}"
-                                                   HorizontalAlignment="Center" />
+                                        <StackPanel Spacing="2" HorizontalAlignment="Center">
+                                            <TextBlock x:Name="StorageUsedTotalText"
+                                                       Text="0 B / 10.00 GB"
+                                                       FontFamily="Segoe UI Variable Text, Segoe UI"
+                                                       FontSize="12.5"
+                                                       FontWeight="SemiBold"
+                                                       Foreground="{ThemeResource AppTextPrimaryBrush}"
+                                                       HorizontalAlignment="Center" />
+                                            <TextBlock x:Name="StorageAvailableText"
+                                                       Text="10.00 GB available"
+                                                       Style="{StaticResource CaptionMutedTextStyle}"
+                                                       HorizontalAlignment="Center" />
+                                        </StackPanel>
 
                                         <Button Content="Manage Storage"
                                                 Click="ManageStorage_Click"
@@ -738,9 +862,7 @@
                                                             <ColumnDefinition Width="*" />
                                                         </Grid.ColumnDefinitions>
                                                         <Border Grid.Column="0"
-                                                                Background="{ThemeResource AppCardSubtleBgBrush}"
-                                                                BorderBrush="{ThemeResource AppBorderBrush}"
-                                                                BorderThickness="1"
+                                                                Background="{Binding AccentKind, Converter={StaticResource AccentKindToBrushConverter}, ConverterParameter=Bg}"
                                                                 CornerRadius="8"
                                                                 Width="32"
                                                                 Height="32"
@@ -748,8 +870,8 @@
                                                                 Margin="0,2,0,0">
                                                             <FontIcon FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
                                                                       Glyph="{Binding Glyph}"
-                                                                      FontSize="14"
-                                                                      Foreground="{ThemeResource AppAccentIconBrush}" />
+                                                                      FontSize="15"
+                                                                      Foreground="{Binding AccentKind, Converter={StaticResource AccentKindToBrushConverter}}" />
                                                         </Border>
                                                         <StackPanel Grid.Column="1" Spacing="1">
                                                             <TextBlock Text="{Binding Title}" FontSize="12.5" FontWeight="SemiBold" Foreground="{ThemeResource AppTextPrimaryBrush}" />
@@ -769,7 +891,9 @@
                                         BorderBrush="{ThemeResource AppOfflineCardBorderBrush}"
                                         BorderThickness="1"
                                         CornerRadius="13"
-                                        Padding="14,13">
+                                        Padding="14,13"
+                                        Tapped="OpenPrivacySettings_Tapped"
+                                        ToolTipService.ToolTip="Local PDF engine active — no cloud upload required. Click to view privacy &amp; OCR settings.">
                                     <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
                                         <ContentControl IsTabStop="False" ContentTemplate="{StaticResource OfflineShieldIconTemplate}" VerticalAlignment="Center" />
                                         <StackPanel Spacing="1" VerticalAlignment="Center">
@@ -813,9 +937,9 @@
                     </Grid>
 
                     <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="8">
-                        <Button Content="Sort: Recent" Tag="DateDesc" Click="SortDocuments_Click" Style="{StaticResource SecondaryButtonStyle}" />
-                        <Button Content="Sort: Name (A-Z)" Tag="NameAsc" Click="SortDocuments_Click" Style="{StaticResource SecondaryButtonStyle}" />
-                        <Button Content="Sort: Largest" Tag="SizeDesc" Click="SortDocuments_Click" Style="{StaticResource SecondaryButtonStyle}" />
+                        <Button x:Name="SortRecentBtn" Content="Sort: Recent" Tag="DateDesc" Click="SortDocuments_Click" Style="{StaticResource SecondaryButtonStyle}" />
+                        <Button x:Name="SortNameBtn" Content="Sort: Name (A-Z)" Tag="NameAsc" Click="SortDocuments_Click" Style="{StaticResource SecondaryButtonStyle}" />
+                        <Button x:Name="SortSizeBtn" Content="Sort: Largest" Tag="SizeDesc" Click="SortDocuments_Click" Style="{StaticResource SecondaryButtonStyle}" />
                     </StackPanel>
 
                     <Border Grid.Row="2" Style="{StaticResource PaperPilotCardBorderStyle}" Padding="8">
@@ -863,9 +987,14 @@
                                             <StackPanel Spacing="9">
                                                 <Grid>
                                                     <ContentControl IsTabStop="False" ContentTemplate="{StaticResource RedPdfBadgeIconTemplate}" HorizontalAlignment="Left" />
-                                                    <Button Tag="{Binding FilePath}" Click="ToggleFavorite_Click" HorizontalAlignment="Right" Background="Transparent" BorderThickness="0" Padding="4">
-                                                        <FontIcon FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Glyph="{Binding FavoriteGlyph}" FontSize="15" Foreground="{ThemeResource AppCrownGoldBrush}" />
-                                                    </Button>
+                                                    <StackPanel Orientation="Horizontal" Spacing="2" HorizontalAlignment="Right">
+                                                        <Button Tag="{Binding FilePath}" Click="ToggleFavorite_Click" Background="Transparent" BorderThickness="0" Padding="4" ToolTipService.ToolTip="Toggle favorite">
+                                                            <FontIcon FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Glyph="{Binding FavoriteGlyph}" FontSize="15" Foreground="{ThemeResource AppCrownGoldBrush}" />
+                                                        </Button>
+                                                        <Button Tag="{Binding FilePath}" Click="DocumentMoreMenu_Click" Background="Transparent" BorderThickness="0" Padding="4" ToolTipService.ToolTip="More options">
+                                                            <FontIcon FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Glyph="&#xE712;" FontSize="14" Foreground="{ThemeResource AppAccentIconBrush}" />
+                                                        </Button>
+                                                    </StackPanel>
                                                 </Grid>
                                                 <TextBlock Text="{Binding FileName}" Style="{StaticResource BodyPrimaryTextStyle}" TextTrimming="CharacterEllipsis" />
                                                 <TextBlock Text="{Binding SubtitleLine}" Style="{StaticResource CaptionMutedTextStyle}" TextTrimming="CharacterEllipsis" />
@@ -950,13 +1079,17 @@
                                                     <ColumnDefinition Width="136" />
                                                     <ColumnDefinition Width="74" />
                                                     <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="Auto" />
                                                 </Grid.ColumnDefinitions>
                                                 <ContentControl Grid.Column="0" IsTabStop="False" ContentTemplate="{StaticResource RedPdfBadgeIconTemplate}" VerticalAlignment="Center" />
                                                 <TextBlock Grid.Column="1" Text="{Binding FileName}" Style="{StaticResource BodyPrimaryTextStyle}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                                                 <TextBlock Grid.Column="2" Text="{Binding LastOpenedDisplay}" Style="{StaticResource BodySecondaryTextStyle}" VerticalAlignment="Center" />
                                                 <TextBlock Grid.Column="3" Text="{Binding SizeDisplay}" Style="{StaticResource BodySecondaryTextStyle}" HorizontalAlignment="Right" VerticalAlignment="Center" />
-                                                <Button Grid.Column="4" Tag="{Binding FilePath}" Click="ToggleFavorite_Click" Background="Transparent" BorderThickness="0" Padding="6">
+                                                <Button Grid.Column="4" Tag="{Binding FilePath}" Click="ToggleFavorite_Click" Background="Transparent" BorderThickness="0" Padding="6" ToolTipService.ToolTip="Remove from favorites">
                                                     <FontIcon FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Glyph="&#xE735;" FontSize="15" Foreground="{ThemeResource AppCrownGoldBrush}" />
+                                                </Button>
+                                                <Button Grid.Column="5" Tag="{Binding FilePath}" Click="DocumentMoreMenu_Click" Background="Transparent" BorderThickness="0" Padding="6" ToolTipService.ToolTip="More options">
+                                                    <FontIcon FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Glyph="&#xE712;" FontSize="14" Foreground="{ThemeResource AppAccentIconBrush}" />
                                                 </Button>
                                             </Grid>
                                         </Border>
@@ -981,13 +1114,13 @@
                     </StackPanel>
 
                     <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="8">
-                        <Button Content="All (20)" Tag="All" Click="ToolCategoryFilter_Click" Style="{StaticResource SecondaryButtonStyle}" />
-                        <Button Content="Read &amp; Edit" Tag="ReadAndEdit" Click="ToolCategoryFilter_Click" Style="{StaticResource SecondaryButtonStyle}" />
-                        <Button Content="Organize" Tag="Organize" Click="ToolCategoryFilter_Click" Style="{StaticResource SecondaryButtonStyle}" />
-                        <Button Content="Convert &amp; OCR" Tag="ConvertAndOcr" Click="ToolCategoryFilter_Click" Style="{StaticResource SecondaryButtonStyle}" />
-                        <Button Content="Sign &amp; Forms" Tag="SignAndForms" Click="ToolCategoryFilter_Click" Style="{StaticResource SecondaryButtonStyle}" />
-                        <Button Content="Security" Tag="ProtectAndCompare" Click="ToolCategoryFilter_Click" Style="{StaticResource SecondaryButtonStyle}" />
-                        <Button Content="Workflows" Tag="Workflows" Click="ToolCategoryFilter_Click" Style="{StaticResource SecondaryButtonStyle}" />
+                        <Button x:Name="CatAllBtn" Content="All (20)" Tag="All" Click="ToolCategoryFilter_Click" Style="{StaticResource SecondaryButtonStyle}" />
+                        <Button x:Name="CatReadEditBtn" Content="Read &amp; Edit" Tag="ReadAndEdit" Click="ToolCategoryFilter_Click" Style="{StaticResource SecondaryButtonStyle}" />
+                        <Button x:Name="CatOrganizeBtn" Content="Organize" Tag="Organize" Click="ToolCategoryFilter_Click" Style="{StaticResource SecondaryButtonStyle}" />
+                        <Button x:Name="CatConvertBtn" Content="Convert &amp; OCR" Tag="ConvertAndOcr" Click="ToolCategoryFilter_Click" Style="{StaticResource SecondaryButtonStyle}" />
+                        <Button x:Name="CatSignBtn" Content="Sign &amp; Forms" Tag="SignAndForms" Click="ToolCategoryFilter_Click" Style="{StaticResource SecondaryButtonStyle}" />
+                        <Button x:Name="CatSecurityBtn" Content="Security" Tag="ProtectAndCompare" Click="ToolCategoryFilter_Click" Style="{StaticResource SecondaryButtonStyle}" />
+                        <Button x:Name="CatWorkflowsBtn" Content="Workflows" Tag="Workflows" Click="ToolCategoryFilter_Click" Style="{StaticResource SecondaryButtonStyle}" />
                     </StackPanel>
 
                     <GridView Grid.Row="2"
@@ -1134,6 +1267,10 @@
                         <Border Grid.Row="1" Style="{StaticResource PaperPilotCardBorderStyle}" CornerRadius="10" Padding="10,7">
                             <Grid>
                                 <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Left" VerticalAlignment="Center">
+                                    <Button x:Name="WorkspaceBackBtn" Click="NavigateBack_Click" Style="{StaticResource SecondaryButtonStyle}" Padding="8,6" ToolTipService.ToolTip="Back to previous view (Alt+Left)">
+                                        <FontIcon FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Glyph="&#xE72B;" FontSize="12" />
+                                    </Button>
+                                    <Border Width="1" Height="20" Background="{ThemeResource AppDividerBrush}" Margin="2,0" />
                                     <Button Click="PrevPage_Click" Style="{StaticResource SecondaryButtonStyle}" Padding="8,6" ToolTipService.ToolTip="Previous page">
                                         <FontIcon FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Glyph="&#xE76B;" FontSize="12" />
                                     </Button>
@@ -1209,7 +1346,7 @@
                                 <TextBlock x:Name="InspectorActiveToolTitle" Text="Document Inspector &amp; Tools" Style="{StaticResource CardTitleTextStyle}" />
 
                                 <!-- Document Properties + Search in PDF -->
-                                <Border Style="{StaticResource PaperPilotInspectorCardStyle}">
+                                <Border x:Name="InspectorCardProperties" Style="{StaticResource PaperPilotInspectorCardStyle}">
                                     <StackPanel Spacing="6">
                                         <TextBlock Text="PROPERTIES" Style="{StaticResource InspectorSectionHeaderTextStyle}" />
                                         <TextBlock x:Name="InspectorPropertiesText" Text="No active document." FontSize="12" Foreground="{ThemeResource AppTextPrimaryBrush}" TextWrapping="Wrap" />
@@ -1226,7 +1363,7 @@
                                 </Border>
 
                                 <!-- Edit & Annotate Panel -->
-                                <Border Style="{StaticResource PaperPilotInspectorCardStyle}">
+                                <Border x:Name="InspectorCardEdit" Style="{StaticResource PaperPilotInspectorCardStyle}">
                                     <StackPanel Spacing="8">
                                         <TextBlock Text="EDIT &amp; ANNOTATE" Style="{StaticResource InspectorSectionHeaderTextStyle}" />
                                         <TextBox x:Name="EditOverlayTextBox" PlaceholderText="Text overlay or annotation note..." Foreground="{ThemeResource AppTextPrimaryBrush}" />
@@ -1250,7 +1387,7 @@
                                 </Border>
 
                                 <!-- Organize, Split, Merge, Compress & Watermark -->
-                                <Border Style="{StaticResource PaperPilotInspectorCardStyle}">
+                                <Border x:Name="InspectorCardOrganize" Style="{StaticResource PaperPilotInspectorCardStyle}">
                                     <StackPanel Spacing="8">
                                         <TextBlock Text="ORGANIZE, SPLIT &amp; WATERMARK" Style="{StaticResource InspectorSectionHeaderTextStyle}" />
                                         <Grid ColumnSpacing="6">
@@ -1285,7 +1422,7 @@
                                 </Border>
 
                                 <!-- Convert, Scan & Offline Windows OCR -->
-                                <Border Style="{StaticResource PaperPilotInspectorCardStyle}">
+                                <Border x:Name="InspectorCardConvert" Style="{StaticResource PaperPilotInspectorCardStyle}">
                                     <StackPanel Spacing="8">
                                         <TextBlock Text="CONVERT, SCAN &amp; OFFLINE OCR" Style="{StaticResource InspectorSectionHeaderTextStyle}" />
                                         <Grid ColumnSpacing="6">
@@ -1317,7 +1454,7 @@
                                 </Border>
 
                                 <!-- Sign, Bulk Sign, Forms, Protect, Redact, Compare -->
-                                <Border Style="{StaticResource PaperPilotInspectorCardStyle}">
+                                <Border x:Name="InspectorCardSecurity" Style="{StaticResource PaperPilotInspectorCardStyle}">
                                     <StackPanel Spacing="8">
                                         <TextBlock Text="SIGN, SECURITY &amp; COMPARE" Style="{StaticResource InspectorSectionHeaderTextStyle}" />
                                         <TextBox x:Name="SignerNameBox" PlaceholderText="Signer name..." Foreground="{ThemeResource AppTextPrimaryBrush}" />
@@ -1330,7 +1467,7 @@
                                             <Button Grid.Column="1" Content="Bulk Sign" Click="ToolBulkSign_Click" HorizontalAlignment="Stretch" Style="{StaticResource SecondaryButtonStyle}" />
                                         </Grid>
                                         <Button Content="Create Structured Form PDF" Click="ToolCreateForm_Click" HorizontalAlignment="Stretch" Style="{StaticResource SecondaryButtonStyle}" />
-                                        <PasswordBox x:Name="ProtectPasswordBox" PlaceholderText="Password to encrypt PDF..." />
+                                        <PasswordBox x:Name="ProtectPasswordBox" PlaceholderText="Password to encrypt PDF..." Foreground="{ThemeResource AppTextPrimaryBrush}" />
                                         <Grid ColumnSpacing="6">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="*" />
@@ -1352,7 +1489,7 @@
                                 </Border>
 
                                 <!-- Offline AI Analyzer, Templates & Batch -->
-                                <Border Style="{StaticResource PaperPilotInspectorCardStyle}">
+                                <Border x:Name="InspectorCardWorkflows" Style="{StaticResource PaperPilotInspectorCardStyle}">
                                     <StackPanel Spacing="8">
                                         <TextBlock Text="LOCAL AI, TEMPLATES &amp; BATCH" Style="{StaticResource InspectorSectionHeaderTextStyle}" />
                                         <TextBox x:Name="AiPromptBox" PlaceholderText="Ask local offline analyzer about PDF..." Foreground="{ThemeResource AppTextPrimaryBrush}" />
@@ -1372,6 +1509,66 @@
                         </ScrollViewer>
                     </Border>
                 </Grid>
+
+                <!-- ========== GLOBAL LIVE SEARCH RESULTS OVERLAY (TOOLS + DOCUMENTS) ========== -->
+                <Border x:Name="GlobalSearchOverlay"
+                        Visibility="Collapsed"
+                        HorizontalAlignment="Left"
+                        VerticalAlignment="Top"
+                        Margin="24,2,24,0"
+                        Width="480"
+                        MaxHeight="400"
+                        Style="{StaticResource PaperPilotCardBorderStyle}"
+                        BorderBrush="{ThemeResource AppBorderHoverBrush}"
+                        Padding="10">
+                    <Grid RowSpacing="8">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+                        <Grid Grid.Row="0">
+                            <TextBlock x:Name="GlobalSearchCountText" Text="Search Results" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource AppTextSecondaryBrush}" VerticalAlignment="Center" />
+                            <Button Content="Close" Click="ClearSearch_Click" Style="{StaticResource LinkTextButtonStyle}" HorizontalAlignment="Right" />
+                        </Grid>
+                        <Grid Grid.Row="1">
+                            <TextBlock x:Name="GlobalSearchEmptyText"
+                                       Text="No matching PDF tools or documents found."
+                                       Style="{StaticResource BodySecondaryTextStyle}"
+                                       Padding="8,14"
+                                       Visibility="Collapsed" />
+                            <ListView x:Name="GlobalSearchResultsList"
+                                      ItemsSource="{x:Bind ViewModel.GlobalSearchResults}"
+                                      SelectionMode="None"
+                                      IsItemClickEnabled="True"
+                                      ItemClick="GlobalSearchResult_ItemClick"
+                                      MaxHeight="330">
+                                <ListView.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border BorderBrush="{ThemeResource AppRowDividerBrush}" BorderThickness="0,0,0,1" Padding="4,6">
+                                            <Grid ColumnSpacing="10">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <Border Grid.Column="0" Background="{ThemeResource AppCardSubtleBgBrush}" BorderBrush="{ThemeResource AppBorderBrush}" BorderThickness="1" CornerRadius="7" Width="30" Height="30" VerticalAlignment="Center">
+                                                    <FontIcon FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Glyph="{Binding Glyph}" FontSize="14" Foreground="{ThemeResource AppAccentIconBrush}" />
+                                                </Border>
+                                                <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
+                                                    <TextBlock Text="{Binding Title}" FontSize="13" FontWeight="SemiBold" Foreground="{ThemeResource AppTextPrimaryBrush}" TextTrimming="CharacterEllipsis" />
+                                                    <TextBlock Text="{Binding Subtitle}" Style="{StaticResource CaptionMutedTextStyle}" TextTrimming="CharacterEllipsis" />
+                                                </StackPanel>
+                                                <Border Grid.Column="2" Background="{ThemeResource AppCardSubtleBgBrush}" BorderBrush="{ThemeResource AppBorderBrush}" BorderThickness="1" CornerRadius="5" Padding="6,2" VerticalAlignment="Center">
+                                                    <TextBlock Text="{Binding BadgeLabel}" FontSize="10" FontWeight="Bold" Foreground="{ThemeResource AppPrimaryBlueBrush}" />
+                                                </Border>
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </ListView.ItemTemplate>
+                            </ListView>
+                        </Grid>
+                    </Grid>
+                </Border>
             </Grid>
         </Grid>
     </Grid>

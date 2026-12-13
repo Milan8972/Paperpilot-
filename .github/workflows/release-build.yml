@@ -46,6 +46,7 @@ jobs:
       msix_version: ${{ steps.meta.outputs.msix_version }}
       is_prerelease: ${{ steps.meta.outputs.is_prerelease }}
       should_publish: ${{ steps.meta.outputs.should_publish }}
+      android_version_code: ${{ steps.meta.outputs.android_version_code }}
       created_draft: ${{ steps.ensure.outputs.created_draft }}
 
     steps:
@@ -107,6 +108,11 @@ jobs:
             SHOULD_PUBLISH="true"
           fi
 
+          # Globally monotonic versionCode across all workflows (minutes since Unix epoch,
+          # always >= 1 and << Play Store 2,100,000,000 limit) to prevent INSTALL_FAILED_VERSION_DOWNGRADE
+          # ("App not installed as package appears to be invalid") when switching between workflows.
+          ANDROID_VERSION_CODE=$(( $(date -u +%s) / 60 ))
+
           {
             echo "release_tag=${TAG}"
             echo "version=${VERSION}"
@@ -114,9 +120,10 @@ jobs:
             echo "msix_version=${MSIX_VERSION}"
             echo "is_prerelease=${IS_PRERELEASE}"
             echo "should_publish=${SHOULD_PUBLISH}"
+            echo "android_version_code=${ANDROID_VERSION_CODE}"
           } >> "$GITHUB_OUTPUT"
 
-          echo "Resolved release_tag=${TAG} version=${VERSION} assembly=${ASSEMBLY_VERSION} msix=${MSIX_VERSION} prerelease=${IS_PRERELEASE} publish=${SHOULD_PUBLISH}"
+          echo "Resolved release_tag=${TAG} version=${VERSION} versionCode=${ANDROID_VERSION_CODE} assembly=${ASSEMBLY_VERSION} msix=${MSIX_VERSION} prerelease=${IS_PRERELEASE} publish=${SHOULD_PUBLISH}"
 
       - name: Prune Old Actions Artifacts (Reclaim Free Storage Quota)
         continue-on-error: true
@@ -234,6 +241,7 @@ jobs:
               base64 -d debug.keystore.base64 > debug.keystore
             fi
             if [ ! -f debug.keystore ]; then
+              echo "::warning::debug.keystore.base64 was not found in repository. Generating an ephemeral debug keystore — upgrading over a previously installed build will require uninstalling the old app first."
               keytool -genkeypair -noprompt \
                 -keystore debug.keystore \
                 -storepass android \
@@ -250,7 +258,12 @@ jobs:
               -alias androiddebugkey \
               -destalias upload \
               -storepass android \
-              -keypass android >/dev/null 2>&1
+              -keypass android
+            if ! keytool -list -keystore my-upload-key.jks -alias upload -storepass android >/dev/null 2>&1; then
+              echo "ERROR: Prepared debug-signed release keystore failed alias 'upload' verification." >&2
+              rm -f my-upload-key.jks
+              exit 1
+            fi
           fi
 
       - name: Run Android Unit & Robolectric Tests
@@ -278,7 +291,7 @@ jobs:
           KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
           SECRET_STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           SECRET_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-          ANDROID_VERSION_CODE: ${{ github.run_number }}
+          ANDROID_VERSION_CODE: ${{ needs.prepare-release.outputs.android_version_code }}
           ANDROID_VERSION_NAME: ${{ needs.prepare-release.outputs.version }}
           ADMOB_APP_ID: ${{ secrets.ADMOB_APP_ID }}
           ADMOB_BANNER_AD_UNIT_ID: ${{ secrets.ADMOB_BANNER_AD_UNIT_ID }}
@@ -310,6 +323,30 @@ jobs:
 
           APK_SRC="app/build/outputs/apk/release/app-release.apk"
           test -s "$APK_SRC" || { echo "ERROR: Missing or empty Gradle APK at $APK_SRC" >&2; exit 1; }
+
+          # Re-align to 4-byte + 16KB page boundaries and sign with APK Signature Schemes v1 + v2 + v3
+          # so all OEM Android package installers (including ColorOS, Realme UI, OxygenOS, MIUI, One UI)
+          # validate the APK cleanly on Android 7 through Android 16.
+          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          BUILD_TOOLS=$(ls -d "$SDK_ROOT"/build-tools/* 2>/dev/null | sort -V | tail -n 1)
+          APK_ALIGNED="app/build/outputs/apk/release/app-release-aligned.apk"
+          APK_RESIGNED="app/build/outputs/apk/release/app-release-signed.apk"
+          "$BUILD_TOOLS/zipalign" -f -P 16 4 "$APK_SRC" "$APK_ALIGNED"
+          "$BUILD_TOOLS/apksigner" sign \
+            --ks "$KEYSTORE_PATH" \
+            --ks-key-alias upload \
+            --ks-pass env:STORE_PASSWORD \
+            --key-pass env:KEY_PASSWORD \
+            --min-sdk-version 24 \
+            --v1-signing-enabled true \
+            --v2-signing-enabled true \
+            --v3-signing-enabled true \
+            --v4-signing-enabled false \
+            --out "$APK_RESIGNED" \
+            "$APK_ALIGNED"
+          mv -f "$APK_RESIGNED" "$APK_SRC"
+          rm -f "$APK_ALIGNED"
+
           bash scripts/validate_android_apk.sh "$APK_SRC" --require-release
 
       - name: Build Signed Release AAB (Gradle)
@@ -318,7 +355,7 @@ jobs:
           KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
           SECRET_STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           SECRET_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-          ANDROID_VERSION_CODE: ${{ github.run_number }}
+          ANDROID_VERSION_CODE: ${{ needs.prepare-release.outputs.android_version_code }}
           ANDROID_VERSION_NAME: ${{ needs.prepare-release.outputs.version }}
           ADMOB_APP_ID: ${{ secrets.ADMOB_APP_ID }}
           ADMOB_BANNER_AD_UNIT_ID: ${{ secrets.ADMOB_BANNER_AD_UNIT_ID }}
@@ -400,7 +437,8 @@ jobs:
           AAB_SIZE=$(du -h "release-assets/android/${AAB_NAME}" | cut -f1)
           {
             echo "## Android Build Summary (${RELEASE_TAG})"
-            echo "- **Signing:** \`${SIGNING_MODE}\` (APK Signature Scheme v2/v3 verified)"
+            echo "- **Signing:** \`${SIGNING_MODE}\` (APK Signature Schemes v1 + v2 + v3 verified)"
+            echo "- **Version Code:** \`${{ needs.prepare-release.outputs.android_version_code }}\`"
             echo "- **ABIs:** \`arm64-v8a\`, \`armeabi-v7a\`, \`x86\`, \`x86_64\` (16KB aligned)"
             echo "- **APK:** \`${APK_NAME}\` (${APK_SIZE})"
             echo "- **AAB:** \`${AAB_NAME}\` (${AAB_SIZE})"

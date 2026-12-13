@@ -107,13 +107,29 @@ public sealed record StorageUsageSummary(
     long QuotaBytes,
     int TrackedDocumentCount,
     long ManagedWorkspaceBytes,
-    long CacheBytes
+    long CacheBytes,
+    long DriveFreeBytes = 0
 )
 {
+    public long AvailableBytes => Math.Max(0L, QuotaBytes - UsedBytes);
     public double Ratio => QuotaBytes <= 0 ? 0.0 : Math.Clamp((double)UsedBytes / QuotaBytes, 0.0, 1.0);
     public int Percentage => (int)Math.Round(Ratio * 100.0);
     public string PercentageDisplay => $"{Percentage}%";
     public string UsedVsTotalDisplay => $"{OpenDocumentTab.FormatBytes(UsedBytes)} / {OpenDocumentTab.FormatBytes(QuotaBytes)}";
+    public string AvailableDisplay => $"{OpenDocumentTab.FormatBytes(AvailableBytes)} available";
+    public string DriveFreeDisplay => DriveFreeBytes > 0 ? $"{OpenDocumentTab.FormatBytes(DriveFreeBytes)} free on drive" : string.Empty;
+}
+
+public sealed record GlobalSearchResult(
+    string Kind, // "Tool" or "Document"
+    string IdOrPath,
+    string Title,
+    string Subtitle,
+    string Glyph
+)
+{
+    public bool IsTool => string.Equals(Kind, "Tool", StringComparison.OrdinalIgnoreCase);
+    public string BadgeLabel => IsTool ? "TOOL" : "PDF";
 }
 
 public sealed record AppSettingsModel(

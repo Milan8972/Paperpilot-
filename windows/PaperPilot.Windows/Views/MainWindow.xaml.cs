@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Linq;
+using System.Net.NetworkInformation;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.UI;
@@ -20,8 +22,9 @@ using Windows.Foundation;
 using Windows.Graphics;
 using Windows.Storage;
 using Windows.Storage.Pickers;
-using Windows.UI;
+using Windows.System;
 using WinRT.Interop;
+using Color = Windows.UI.Color;
 
 namespace PaperPilot.Windows.Views;
 
@@ -60,6 +63,15 @@ public sealed partial class MainWindow : Window
             {
                 UpdateStorageUi();
             }
+            else if (e.PropertyName == nameof(MainWorkspaceViewModel.IsBusy))
+            {
+                HomeUploadProgressBar.Visibility = ViewModel.IsBusy ? Visibility.Visible : Visibility.Collapsed;
+            }
+            else if (e.PropertyName == nameof(MainWorkspaceViewModel.LastErrorMessage))
+            {
+                if (!string.IsNullOrWhiteSpace(ViewModel.LastErrorMessage))
+                    ShowUploadBanner(ViewModel.LastErrorMessage);
+            }
         };
 
         ViewModel.OpenTabs.CollectionChanged += (_, _) => UpdateOpenTabsHeader();
@@ -74,7 +86,10 @@ public sealed partial class MainWindow : Window
         UpdateStorageUi();
         UpdateOpenTabsHeader();
         UpdateEmptyStates();
-        SwitchSection("Home");
+        RefreshConnectivityStatus();
+        UpdateSortPillVisuals();
+        UpdateCategoryPillVisuals();
+        SwitchSection("Home", recordHistory: false);
     }
 
     private void ConfigureNativeWindow()
@@ -146,28 +161,63 @@ public sealed partial class MainWindow : Window
 
     // ==================== NAVIGATION & THEME ====================
 
-    private void SwitchSection(string section)
+    private void SwitchSection(string section, bool recordHistory = true)
     {
-        _activeSection = section;
-        HomeView.Visibility = section == "Home" ? Visibility.Visible : Visibility.Collapsed;
-        AllDocumentsView.Visibility = section == "AllDocuments" ? Visibility.Visible : Visibility.Collapsed;
-        RecentView.Visibility = section == "Recent" ? Visibility.Visible : Visibility.Collapsed;
-        FavoritesView.Visibility = section == "Favorites" ? Visibility.Visible : Visibility.Collapsed;
-        PdfToolsView.Visibility = section == "PdfTools" ? Visibility.Visible : Visibility.Collapsed;
-        SettingsView.Visibility = section == "Settings" ? Visibility.Visible : Visibility.Collapsed;
-        WorkspaceView.Visibility = section == "Workspace" ? Visibility.Visible : Visibility.Collapsed;
+        if (recordHistory)
+        {
+            _activeSection = ViewModel.Navigation.NavigateTo(section);
+        }
+        else
+        {
+            if (section == "Home") ViewModel.Navigation.ResetToHome();
+            _activeSection = section;
+        }
+
+        // Dismiss open overlays/flyouts cleanly during navigation
+        GlobalSearchOverlay.Visibility = Visibility.Collapsed;
+        try { NotificationsFlyout?.Hide(); } catch { }
+        try { ProfileFlyout?.Hide(); } catch { }
+
+        HomeView.Visibility = _activeSection == "Home" ? Visibility.Visible : Visibility.Collapsed;
+        AllDocumentsView.Visibility = _activeSection == "AllDocuments" ? Visibility.Visible : Visibility.Collapsed;
+        RecentView.Visibility = _activeSection == "Recent" ? Visibility.Visible : Visibility.Collapsed;
+        FavoritesView.Visibility = _activeSection == "Favorites" ? Visibility.Visible : Visibility.Collapsed;
+        PdfToolsView.Visibility = _activeSection == "PdfTools" ? Visibility.Visible : Visibility.Collapsed;
+        SettingsView.Visibility = _activeSection == "Settings" ? Visibility.Visible : Visibility.Collapsed;
+        WorkspaceView.Visibility = _activeSection == "Workspace" ? Visibility.Visible : Visibility.Collapsed;
+
+        TopBackBtn.Visibility = ViewModel.Navigation.CanGoBack && _activeSection != "Home"
+            ? Visibility.Visible
+            : Visibility.Collapsed;
 
         UpdateNavVisuals();
-        if (section == "Home" || section == "Settings")
+        if (_activeSection == "Home" || _activeSection == "Settings")
         {
             UpdateStorageUi();
+            RefreshConnectivityStatus();
         }
+    }
+
+    private void NavigateBack_Click(object sender, RoutedEventArgs e)
+    {
+        if (!ViewModel.Navigation.CanGoBack)
+        {
+            SwitchSection("Home", recordHistory: false);
+            return;
+        }
+
+        string prev = ViewModel.Navigation.GoBack();
+        SwitchSection(prev, recordHistory: false);
     }
 
     private void UpdateThemeVisuals()
     {
         UpdateNavVisuals();
         UpdateTitleBarColors();
+        UpdateThemeSelectorVisuals();
+        UpdateSortPillVisuals();
+        UpdateCategoryPillVisuals();
+        SetDropZoneHighlight(false);
     }
 
     private void UpdateTitleBarColors()
@@ -177,12 +227,80 @@ public sealed partial class MainWindow : Window
             if (_appWindow is null || !AppWindowTitleBar.IsCustomizationSupported()) return;
             bool isDark = RootGrid.ActualTheme == ElementTheme.Dark;
             var tb = _appWindow.TitleBar;
-            tb.BackgroundColor = isDark ? Color.FromArgb(255, 12, 23, 43) : Color.FromArgb(255, 242, 246, 252);
+            tb.BackgroundColor = isDark ? Color.FromArgb(255, 11, 21, 40) : Color.FromArgb(255, 240, 245, 252);
             tb.ForegroundColor = isDark ? Color.FromArgb(255, 255, 255, 255) : Color.FromArgb(255, 15, 31, 61);
+            tb.InactiveBackgroundColor = tb.BackgroundColor;
+            tb.InactiveForegroundColor = isDark ? Color.FromArgb(255, 159, 179, 208) : Color.FromArgb(255, 91, 109, 135);
             tb.ButtonBackgroundColor = tb.BackgroundColor;
             tb.ButtonForegroundColor = tb.ForegroundColor;
-            tb.InactiveBackgroundColor = tb.BackgroundColor;
+            tb.ButtonHoverBackgroundColor = isDark ? Color.FromArgb(255, 28, 49, 86) : Color.FromArgb(255, 224, 236, 251);
+            tb.ButtonHoverForegroundColor = tb.ForegroundColor;
+            tb.ButtonPressedBackgroundColor = isDark ? Color.FromArgb(255, 37, 60, 100) : Color.FromArgb(255, 208, 226, 248);
+            tb.ButtonPressedForegroundColor = tb.ForegroundColor;
             tb.ButtonInactiveBackgroundColor = tb.BackgroundColor;
+            tb.ButtonInactiveForegroundColor = tb.InactiveForegroundColor;
+        }
+        catch { }
+    }
+
+    private void UpdateThemeSelectorVisuals()
+    {
+        var pref = ViewModel.Settings.Theme;
+        SetPillActiveState(ThemeLightBtn, pref == AppThemePreference.Light);
+        SetPillActiveState(ThemeDarkBtn, pref == AppThemePreference.Dark);
+        SetPillActiveState(ThemeSystemBtn, pref == AppThemePreference.System);
+
+        SetPillActiveState(ProfileThemeLightBtn, pref == AppThemePreference.Light);
+        SetPillActiveState(ProfileThemeDarkBtn, pref == AppThemePreference.Dark);
+        SetPillActiveState(ProfileThemeSystemBtn, pref == AppThemePreference.System);
+    }
+
+    private void UpdateSortPillVisuals()
+    {
+        SetPillActiveState(SortRecentBtn, ViewModel.SortOrder == "DateDesc");
+        SetPillActiveState(SortNameBtn, ViewModel.SortOrder == "NameAsc");
+        SetPillActiveState(SortSizeBtn, ViewModel.SortOrder == "SizeDesc");
+    }
+
+    private void UpdateCategoryPillVisuals()
+    {
+        var cat = ViewModel.SelectedToolCategory;
+        SetPillActiveState(CatAllBtn, cat is null);
+        SetPillActiveState(CatReadEditBtn, cat == PdfToolCategory.ReadAndEdit);
+        SetPillActiveState(CatOrganizeBtn, cat == PdfToolCategory.Organize);
+        SetPillActiveState(CatConvertBtn, cat == PdfToolCategory.ConvertAndOcr);
+        SetPillActiveState(CatSignBtn, cat == PdfToolCategory.SignAndForms);
+        SetPillActiveState(CatSecurityBtn, cat == PdfToolCategory.ProtectAndCompare);
+        SetPillActiveState(CatWorkflowsBtn, cat == PdfToolCategory.Workflows);
+    }
+
+    private void SetPillActiveState(Button btn, bool isActive)
+    {
+        if (isActive)
+        {
+            bool isDark = RootGrid.ActualTheme == ElementTheme.Dark;
+            btn.Background = new SolidColorBrush(isDark ? Color.FromArgb(255, 29, 123, 245) : Color.FromArgb(255, 22, 119, 242));
+            btn.Foreground = new SolidColorBrush(Colors.White);
+            btn.BorderBrush = new SolidColorBrush(isDark ? Color.FromArgb(255, 59, 147, 255) : Color.FromArgb(255, 15, 101, 216));
+        }
+        else
+        {
+            btn.ClearValue(Button.BackgroundProperty);
+            btn.ClearValue(Button.ForegroundProperty);
+            btn.ClearValue(Button.BorderBrushProperty);
+        }
+    }
+
+    private void RefreshConnectivityStatus()
+    {
+        try
+        {
+            bool hasNet = NetworkInterface.GetIsNetworkAvailable();
+            string netNote = hasNet
+                ? "Local PDF engine active — zero cloud uploads (network detected, stays 100% local)."
+                : "Offline mode confirmed — all 20 local PDF tools work without internet.";
+            ToolTipService.SetToolTip(OfflinePrivacyCard, netNote);
+            ToolTipService.SetToolTip(LocalProcessingCard, netNote);
         }
         catch { }
     }
@@ -221,8 +339,10 @@ public sealed partial class MainWindow : Window
         var s = ViewModel.StorageSummary;
         StoragePercentText.Text = s.PercentageDisplay;
         StorageUsedTotalText.Text = s.UsedVsTotalDisplay;
+        StorageAvailableText.Text = s.AvailableDisplay;
+        string driveNote = string.IsNullOrEmpty(s.DriveFreeDisplay) ? string.Empty : $" • {s.DriveFreeDisplay}";
         SettingsStorageBreakdownText.Text =
-            $"Used: {s.UsedVsTotalDisplay} ({s.PercentageDisplay}) • Tracked PDFs: {s.TrackedDocumentCount} • Managed Workspace: {OpenDocumentTab.FormatBytes(s.ManagedWorkspaceBytes)} • Cache: {OpenDocumentTab.FormatBytes(s.CacheBytes)}";
+            $"Used: {s.UsedVsTotalDisplay} ({s.PercentageDisplay}) • Available: {s.AvailableDisplay}{driveNote} • Tracked PDFs: {s.TrackedDocumentCount} • Managed Workspace: {OpenDocumentTab.FormatBytes(s.ManagedWorkspaceBytes)} • Cache: {OpenDocumentTab.FormatBytes(s.CacheBytes)}";
 
         DrawStorageArc(s.Ratio);
     }
@@ -272,9 +392,23 @@ public sealed partial class MainWindow : Window
     {
         HomeRecentEmptyText.Visibility = ViewModel.HomeRecentDocuments.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         HomeActivityEmptyText.Visibility = ViewModel.HomeActivities.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        NotifEmptyText.Visibility = ViewModel.HomeActivities.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        NotifBellDot.Visibility = ViewModel.HomeActivities.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         AllDocsEmptyText.Visibility = ViewModel.AllDocuments.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         RecentEmptyText.Visibility = ViewModel.RecentDocuments.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         FavoritesEmptyText.Visibility = ViewModel.FavoriteDocuments.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void ShowUploadBanner(string message)
+    {
+        HomeUploadStatusText.Text = message;
+        HomeUploadStatusBanner.Visibility = Visibility.Visible;
+    }
+
+    private void DismissUploadStatus_Click(object sender, RoutedEventArgs e)
+    {
+        HomeUploadStatusBanner.Visibility = Visibility.Collapsed;
+        HomeUploadStatusText.Text = string.Empty;
     }
 
     // ==================== VISUAL PDF RENDERING ====================
@@ -376,13 +510,70 @@ public sealed partial class MainWindow : Window
     private void NavSettings_Click(object sender, RoutedEventArgs e) => SwitchSection("Settings");
     private void OpenWorkspaceView_Click(object sender, RoutedEventArgs e) => SwitchSection("Workspace");
     private void ManageStorage_Click(object sender, RoutedEventArgs e) => SwitchSection("Settings");
+    private void OpenPrivacySettings_Tapped(object sender, TappedRoutedEventArgs e) => SwitchSection("Settings");
 
     private void TopSearchBox_TextChanged(object sender, TextChangedEventArgs e)
     {
-        ViewModel.SearchQuery = TopSearchBox.Text ?? string.Empty;
+        string q = TopSearchBox.Text ?? string.Empty;
+        ViewModel.SearchQuery = q;
         ViewModel.ApplyDocumentFilters();
         ViewModel.ApplyToolFilter();
+        ViewModel.UpdateGlobalSearchResults();
         UpdateEmptyStates();
+
+        bool hasQuery = !string.IsNullOrWhiteSpace(q);
+        ClearSearchBtn.Visibility = hasQuery ? Visibility.Visible : Visibility.Collapsed;
+        GlobalSearchOverlay.Visibility = hasQuery ? Visibility.Visible : Visibility.Collapsed;
+        if (hasQuery)
+        {
+            int count = ViewModel.GlobalSearchResults.Count;
+            GlobalSearchCountText.Text = count == 1 ? "1 Search Result" : $"{count} Search Results";
+            GlobalSearchEmptyText.Visibility = count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
+    }
+
+    private void TopSearchBox_KeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key == VirtualKey.Escape)
+        {
+            ClearSearch_Click(sender, new RoutedEventArgs());
+            e.Handled = true;
+        }
+        else if (e.Key == VirtualKey.Enter && ViewModel.GlobalSearchResults.Count > 0)
+        {
+            var first = ViewModel.GlobalSearchResults[0];
+            _ = HandleGlobalSearchResultAsync(first);
+            e.Handled = true;
+        }
+    }
+
+    private void ClearSearch_Click(object sender, RoutedEventArgs e)
+    {
+        TopSearchBox.Text = string.Empty;
+        GlobalSearchOverlay.Visibility = Visibility.Collapsed;
+        ClearSearchBtn.Visibility = Visibility.Collapsed;
+    }
+
+    private async void GlobalSearchResult_ItemClick(object sender, ItemClickEventArgs e)
+    {
+        if (e.ClickedItem is GlobalSearchResult result)
+        {
+            await HandleGlobalSearchResultAsync(result);
+        }
+    }
+
+    private async Task HandleGlobalSearchResultAsync(GlobalSearchResult result)
+    {
+        GlobalSearchOverlay.Visibility = Visibility.Collapsed;
+        if (result.IsTool)
+        {
+            await ExecuteToolEntryAsync(result.IdOrPath);
+        }
+        else
+        {
+            if (await ViewModel.OpenFileAsync(result.IdOrPath))
+                SwitchSection("Workspace");
+        }
     }
 
     private void SetLightTheme_Click(object sender, RoutedEventArgs e)
@@ -473,6 +664,7 @@ public sealed partial class MainWindow : Window
         {
             ViewModel.SortOrder = sort;
             ViewModel.ApplyDocumentFilters();
+            UpdateSortPillVisuals();
         }
     }
 
@@ -484,6 +676,7 @@ public sealed partial class MainWindow : Window
                 ? null
                 : Enum.TryParse<PdfToolCategory>(tag, out var parsed) ? parsed : null;
             ViewModel.ApplyToolFilter();
+            UpdateCategoryPillVisuals();
         }
     }
 
@@ -545,6 +738,7 @@ public sealed partial class MainWindow : Window
         var toolDef = ViewModel.AllTools.FirstOrDefault(t => t.Id == toolId);
         InspectorActiveToolTitle.Text = toolDef is not null ? toolDef.Title : "Document Inspector & Tools";
         SwitchSection("Workspace");
+        FocusInspectorGroupForTool(toolId);
 
         if (toolId == "ocr")
         {
@@ -553,6 +747,46 @@ public sealed partial class MainWindow : Window
         else if (toolId == "ai_assistant")
         {
             await RunLocalAiAnalysisAsync();
+        }
+    }
+
+    private void FocusInspectorGroupForTool(string toolId)
+    {
+        var (_, group) = NavigationCoordinator.ResolveToolRoute(toolId);
+        Border? target = group switch
+        {
+            "Edit" => InspectorCardEdit,
+            "Organize" => InspectorCardOrganize,
+            "Convert" => InspectorCardConvert,
+            "Security" => InspectorCardSecurity,
+            "Workflows" => InspectorCardWorkflows,
+            _ => InspectorCardProperties
+        };
+
+        var allCards = new[]
+        {
+            InspectorCardProperties,
+            InspectorCardEdit,
+            InspectorCardOrganize,
+            InspectorCardConvert,
+            InspectorCardSecurity,
+            InspectorCardWorkflows
+        };
+
+        var highlightBrush = new SolidColorBrush(Color.FromArgb(255, 22, 119, 242));
+        foreach (var card in allCards)
+        {
+            if (card == target)
+            {
+                card.BorderBrush = highlightBrush;
+                card.BorderThickness = new Thickness(1.8);
+                card.StartBringIntoView();
+            }
+            else
+            {
+                card.ClearValue(Border.BorderBrushProperty);
+                card.BorderThickness = new Thickness(1);
+            }
         }
     }
 
@@ -627,7 +861,40 @@ public sealed partial class MainWindow : Window
         removeItem.Click += (_, _) => { ViewModel.RemoveFromRecent(path); UpdateEmptyStates(); };
         flyout.Items.Add(removeItem);
 
+        var deleteItem = new MenuFlyoutItem
+        {
+            Text = "Delete File from Disk...",
+            Foreground = new SolidColorBrush(Color.FromArgb(255, 229, 57, 53))
+        };
+        deleteItem.Click += async (_, _) => await ShowDeleteConfirmDialogAsync(path);
+        flyout.Items.Add(deleteItem);
+
         flyout.ShowAt(anchor);
+    }
+
+    private async Task ShowDeleteConfirmDialogAsync(string path)
+    {
+        var dialog = new ContentDialog
+        {
+            Title = "Delete PDF File?",
+            Content = new TextBlock
+            {
+                Text = $"Are you sure you want to permanently delete '{Path.GetFileName(path)}' from your device?\n\nLocation: {path}\n\nThis action cannot be undone.",
+                TextWrapping = TextWrapping.Wrap
+            },
+            PrimaryButtonText = "Delete Permanently",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Close,
+            RequestedTheme = RootGrid.ActualTheme,
+            XamlRoot = RootGrid.XamlRoot
+        };
+
+        if (await dialog.ShowAsync() == ContentDialogResult.Primary)
+        {
+            ViewModel.DeleteDocumentFromDisk(path);
+            UpdateEmptyStates();
+            UpdateStorageUi();
+        }
     }
 
     private async Task ShowRenameDialogAsync(string path)
@@ -639,6 +906,7 @@ public sealed partial class MainWindow : Window
             Content = input,
             PrimaryButtonText = "Rename",
             CloseButtonText = "Cancel",
+            RequestedTheme = RootGrid.ActualTheme,
             XamlRoot = RootGrid.XamlRoot
         };
         if (await dialog.ShowAsync() == ContentDialogResult.Primary)
@@ -666,6 +934,7 @@ public sealed partial class MainWindow : Window
             Title = "File Information",
             Content = new TextBlock { Text = body, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true },
             CloseButtonText = "Close",
+            RequestedTheme = RootGrid.ActualTheme,
             XamlRoot = RootGrid.XamlRoot
         };
         await dialog.ShowAsync();
@@ -738,21 +1007,23 @@ public sealed partial class MainWindow : Window
 
     private async void SaveAsCopy_Click(object sender, RoutedEventArgs e)
     {
-        if (ViewModel.ActiveTab is null) return;
-        var dest = await PickSaveFileAsync($"{Path.GetFileNameWithoutExtension(ViewModel.ActiveTab.FileName)}_copy", ".pdf", "PDF Document");
+        var tab = ViewModel.ActiveTab;
+        if (tab is null) return;
+        var dest = await PickSaveFileAsync($"{Path.GetFileNameWithoutExtension(tab.FileName)}_copy", ".pdf", "PDF Document");
         if (dest is null) return;
-        File.Copy(ViewModel.ActiveTab.FilePath, dest, overwrite: true);
+        File.Copy(tab.FilePath, dest, overwrite: true);
         ViewModel.RecordOperationActivity("Saved", "Saved PDF Copy", Path.GetFileName(dest), "Saved copy locally", "\uE74E", "Green");
         await ViewModel.OpenFileAsync(dest, recordActivity: false);
     }
 
     private void PrintActive_Click(object sender, RoutedEventArgs e)
     {
-        if (ViewModel.ActiveTab is null) return;
+        var tab = ViewModel.ActiveTab;
+        if (tab is null) return;
         try
         {
-            Process.Start(new ProcessStartInfo(ViewModel.ActiveTab.FilePath) { Verb = "print", UseShellExecute = true });
-            ViewModel.RecordOperationActivity("Printed", "Sent to Printer", ViewModel.ActiveTab.FileName, "Windows print dialog", "\uE749", "Blue");
+            Process.Start(new ProcessStartInfo(tab.FilePath) { Verb = "print", UseShellExecute = true });
+            ViewModel.RecordOperationActivity("Printed", "Sent to Printer", tab.FileName, "Windows print dialog", "\uE749", "Blue");
         }
         catch (Exception ex)
         {
@@ -762,14 +1033,15 @@ public sealed partial class MainWindow : Window
 
     private async void FindInPdf_Click(object sender, RoutedEventArgs e)
     {
-        if (ViewModel.ActiveTab is null) return;
+        var tab = ViewModel.ActiveTab;
+        if (tab is null) return;
         var q = FindInPdfBox.Text?.Trim() ?? string.Empty;
         if (string.IsNullOrEmpty(q))
         {
             FindInPdfResultText.Text = "";
             return;
         }
-        var pages = await ViewModel.PdfEngine.SearchTextPagesAsync(ViewModel.ActiveTab.FilePath, q);
+        var pages = await ViewModel.PdfEngine.SearchTextPagesAsync(tab.FilePath, q);
         if (pages.Count == 0)
         {
             FindInPdfResultText.Text = $"No text matches found for '{q}'.";
@@ -791,6 +1063,21 @@ public sealed partial class MainWindow : Window
     private void Shortcut_Print_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args) { args.Handled = true; PrintActive_Click(sender, new RoutedEventArgs()); }
     private async void Shortcut_Undo_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args) { args.Handled = true; await ViewModel.UndoAsync(); }
     private async void Shortcut_Redo_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args) { args.Handled = true; await ViewModel.RedoAsync(); }
+    private void Shortcut_Back_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args) { args.Handled = true; NavigateBack_Click(sender, new RoutedEventArgs()); }
+    private void Shortcut_Escape_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
+    {
+        if (GlobalSearchOverlay.Visibility == Visibility.Visible)
+        {
+            args.Handled = true;
+            ClearSearch_Click(sender, new RoutedEventArgs());
+        }
+    }
+    private void Shortcut_NavHome_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args) { args.Handled = true; SwitchSection("Home"); }
+    private void Shortcut_NavDocs_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args) { args.Handled = true; SwitchSection("AllDocuments"); }
+    private void Shortcut_NavRecent_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args) { args.Handled = true; SwitchSection("Recent"); }
+    private void Shortcut_NavFav_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args) { args.Handled = true; SwitchSection("Favorites"); }
+    private void Shortcut_NavTools_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args) { args.Handled = true; SwitchSection("PdfTools"); }
+    private void Shortcut_NavSettings_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args) { args.Handled = true; SwitchSection("Settings"); }
 
     // ==================== ALL 20 TOOL IMPLEMENTATIONS ====================
 
@@ -825,16 +1112,26 @@ public sealed partial class MainWindow : Window
         return file?.Path;
     }
 
+    private bool TryGetActiveTab(string action, [NotNullWhen(true)] out OpenDocumentTab? tab)
+    {
+        tab = ViewModel.ActiveTab;
+        if (tab is not null) return true;
+        string msg = $"Open a PDF document first to {action}.";
+        ToolResultOutputText.Text = msg;
+        ViewModel.StatusMessage = msg;
+        return false;
+    }
+
     private async void ToolAddText_Click(object sender, RoutedEventArgs e)
     {
-        if (ViewModel.ActiveTab is null) return;
+        if (!TryGetActiveTab("add text", out var tab)) return;
         string text = EditOverlayTextBox.Text?.Trim() ?? string.Empty;
         if (string.IsNullOrEmpty(text)) { ToolResultOutputText.Text = "Enter text in the Edit box first."; return; }
-        string outPath = ViewModel.BuildDefaultOutputPath(ViewModel.ActiveTab.FilePath, "edited");
+        string outPath = ViewModel.BuildDefaultOutputPath(tab.FilePath, "edited");
         await RunWithBusyAsync("Applying text overlay...", async () =>
         {
-            ViewModel.PushUndoSnapshot(ViewModel.ActiveTab.FilePath, "Add text overlay");
-            var res = await ViewModel.PdfEngine.AddTextOverlayAsync(ViewModel.ActiveTab.FilePath, _currentPage, text, 54, 72, 13, outPath);
+            ViewModel.PushUndoSnapshot(tab.FilePath, "Add text overlay");
+            var res = await ViewModel.PdfEngine.AddTextOverlayAsync(tab.FilePath, _currentPage, text, 54, 72, 13, outPath);
             ToolResultOutputText.Text = res.Message;
             if (res.Success && res.OutputPath is not null)
             {
@@ -846,13 +1143,13 @@ public sealed partial class MainWindow : Window
 
     private async void ToolAddAnnotation_Click(object sender, RoutedEventArgs e)
     {
-        if (ViewModel.ActiveTab is null || sender is not Button btn || btn.Tag is not string kind) return;
+        if (!TryGetActiveTab("add annotations", out var tab) || sender is not Button btn || btn.Tag is not string kind) return;
         string note = string.IsNullOrWhiteSpace(EditOverlayTextBox.Text) ? $"{kind} note" : EditOverlayTextBox.Text.Trim();
-        string outPath = ViewModel.BuildDefaultOutputPath(ViewModel.ActiveTab.FilePath, kind.ToLowerInvariant());
+        string outPath = ViewModel.BuildDefaultOutputPath(tab.FilePath, kind.ToLowerInvariant());
         await RunWithBusyAsync($"Adding {kind}...", async () =>
         {
-            ViewModel.PushUndoSnapshot(ViewModel.ActiveTab.FilePath, $"Add {kind}");
-            var res = await ViewModel.PdfEngine.AddAnnotationAsync(ViewModel.ActiveTab.FilePath, _currentPage, kind, note, outPath);
+            ViewModel.PushUndoSnapshot(tab.FilePath, $"Add {kind}");
+            var res = await ViewModel.PdfEngine.AddAnnotationAsync(tab.FilePath, _currentPage, kind, note, outPath);
             ToolResultOutputText.Text = res.Message;
             if (res.Success && res.OutputPath is not null)
             {
@@ -864,14 +1161,14 @@ public sealed partial class MainWindow : Window
 
     private async void ToolSplit_Click(object sender, RoutedEventArgs e)
     {
-        if (ViewModel.ActiveTab is null) return;
+        if (!TryGetActiveTab("split pages", out var tab)) return;
         int from = int.TryParse(SplitFromBox.Text, out var s) ? s : 1;
-        int to = int.TryParse(SplitToBox.Text, out var en) ? en : ViewModel.ActiveTab.PageCount;
-        string? outPath = await PickSaveFileAsync($"{Path.GetFileNameWithoutExtension(ViewModel.ActiveTab.FileName)}_p{from}-{to}", ".pdf", "PDF Document");
+        int to = int.TryParse(SplitToBox.Text, out var en) ? en : tab.PageCount;
+        string? outPath = await PickSaveFileAsync($"{Path.GetFileNameWithoutExtension(tab.FileName)}_p{from}-{to}", ".pdf", "PDF Document");
         if (outPath is null) return;
         await RunWithBusyAsync("Splitting pages...", async () =>
         {
-            var res = await ViewModel.PdfEngine.SplitRangeAsync(ViewModel.ActiveTab.FilePath, from, to, outPath);
+            var res = await ViewModel.PdfEngine.SplitRangeAsync(tab.FilePath, from, to, outPath);
             ToolResultOutputText.Text = res.Message;
             if (res.Success && res.OutputPath is not null)
             {
@@ -883,12 +1180,12 @@ public sealed partial class MainWindow : Window
 
     private async void ToolRotate_Click(object sender, RoutedEventArgs e)
     {
-        if (ViewModel.ActiveTab is null) return;
-        string outPath = ViewModel.BuildDefaultOutputPath(ViewModel.ActiveTab.FilePath, "rotated");
+        if (!TryGetActiveTab("rotate pages", out var tab)) return;
+        string outPath = ViewModel.BuildDefaultOutputPath(tab.FilePath, "rotated");
         await RunWithBusyAsync("Rotating page 90°...", async () =>
         {
-            ViewModel.PushUndoSnapshot(ViewModel.ActiveTab.FilePath, "Rotate page 90°");
-            var res = await ViewModel.PdfEngine.RotatePageAsync(ViewModel.ActiveTab.FilePath, _currentPage - 1, 90, outPath);
+            ViewModel.PushUndoSnapshot(tab.FilePath, "Rotate page 90°");
+            var res = await ViewModel.PdfEngine.RotatePageAsync(tab.FilePath, _currentPage - 1, 90, outPath);
             ToolResultOutputText.Text = res.Message;
             if (res.Success && res.OutputPath is not null)
             {
@@ -900,7 +1197,7 @@ public sealed partial class MainWindow : Window
 
     private async void ToolOrganize_Click(object sender, RoutedEventArgs e)
     {
-        if (ViewModel.ActiveTab is null) return;
+        if (!TryGetActiveTab("reorganize pages", out var tab)) return;
         var tokens = (PageOrderBox.Text ?? string.Empty).Split(new[] { ',', ' ', ';' }, StringSplitOptions.RemoveEmptyEntries);
         var order = new List<int>();
         foreach (var tok in tokens)
@@ -909,11 +1206,11 @@ public sealed partial class MainWindow : Window
         }
         if (order.Count == 0) { ToolResultOutputText.Text = "Enter comma-separated page numbers (e.g. 2,1,3)."; return; }
 
-        string outPath = ViewModel.BuildDefaultOutputPath(ViewModel.ActiveTab.FilePath, "organized");
+        string outPath = ViewModel.BuildDefaultOutputPath(tab.FilePath, "organized");
         await RunWithBusyAsync("Reorganizing pages...", async () =>
         {
-            ViewModel.PushUndoSnapshot(ViewModel.ActiveTab.FilePath, "Organize pages");
-            var res = await ViewModel.PdfEngine.OrganizePagesAsync(ViewModel.ActiveTab.FilePath, order, outPath);
+            ViewModel.PushUndoSnapshot(tab.FilePath, "Organize pages");
+            var res = await ViewModel.PdfEngine.OrganizePagesAsync(tab.FilePath, order, outPath);
             ToolResultOutputText.Text = res.Message;
             if (res.Success && res.OutputPath is not null)
             {
@@ -963,11 +1260,11 @@ public sealed partial class MainWindow : Window
 
     private async void ToolCompress_Click(object sender, RoutedEventArgs e)
     {
-        if (ViewModel.ActiveTab is null) return;
-        string outPath = ViewModel.BuildDefaultOutputPath(ViewModel.ActiveTab.FilePath, "compressed");
+        if (!TryGetActiveTab("compress this PDF", out var tab)) return;
+        string outPath = ViewModel.BuildDefaultOutputPath(tab.FilePath, "compressed");
         await RunWithBusyAsync("Compressing PDF...", async () =>
         {
-            var res = await ViewModel.PdfEngine.CompressAsync(ViewModel.ActiveTab.FilePath, outPath);
+            var res = await ViewModel.PdfEngine.CompressAsync(tab.FilePath, outPath);
             ToolResultOutputText.Text = res.Message;
             if (res.Success && res.OutputPath is not null)
             {
@@ -979,13 +1276,13 @@ public sealed partial class MainWindow : Window
 
     private async void ToolWatermark_Click(object sender, RoutedEventArgs e)
     {
-        if (ViewModel.ActiveTab is null) return;
+        if (!TryGetActiveTab("apply a watermark", out var tab)) return;
         string wm = string.IsNullOrWhiteSpace(WatermarkTextBox.Text) ? "CONFIDENTIAL" : WatermarkTextBox.Text.Trim();
-        string outPath = ViewModel.BuildDefaultOutputPath(ViewModel.ActiveTab.FilePath, "watermarked");
+        string outPath = ViewModel.BuildDefaultOutputPath(tab.FilePath, "watermarked");
         await RunWithBusyAsync("Applying watermark & page numbers...", async () =>
         {
-            ViewModel.PushUndoSnapshot(ViewModel.ActiveTab.FilePath, "Watermark");
-            var res = await ViewModel.PdfEngine.AddWatermarkAndPageNumbersAsync(ViewModel.ActiveTab.FilePath, wm, true, outPath);
+            ViewModel.PushUndoSnapshot(tab.FilePath, "Watermark");
+            var res = await ViewModel.PdfEngine.AddWatermarkAndPageNumbersAsync(tab.FilePath, wm, true, outPath);
             ToolResultOutputText.Text = res.Message;
             if (res.Success && res.OutputPath is not null)
             {
@@ -997,46 +1294,46 @@ public sealed partial class MainWindow : Window
 
     private async void ToolToDocx_Click(object sender, RoutedEventArgs e)
     {
-        if (ViewModel.ActiveTab is null) return;
-        string? dest = await PickSaveFileAsync(Path.GetFileNameWithoutExtension(ViewModel.ActiveTab.FileName), ".docx", "Word Document");
+        if (!TryGetActiveTab("convert to DOCX", out var tab)) return;
+        string? dest = await PickSaveFileAsync(Path.GetFileNameWithoutExtension(tab.FileName), ".docx", "Word Document");
         if (dest is null) return;
         await RunWithBusyAsync("Converting PDF to DOCX...", async () =>
         {
-            var res = await ViewModel.PdfEngine.ConvertPdfToDocxAsync(ViewModel.ActiveTab.FilePath, dest);
+            var res = await ViewModel.PdfEngine.ConvertPdfToDocxAsync(tab.FilePath, dest);
             ToolResultOutputText.Text = res.Message;
-            if (res.Success) ViewModel.RecordOperationActivity("Converted", "Converted to DOCX", Path.GetFileName(dest), res.Message, "\uE8AB", "Blue");
+            if (res.Success) ViewModel.RecordOperationActivity("Converted", "Converted to DOCX", Path.GetFileName(dest), res.Message, "\uE8AB", "Cyan");
         });
     }
 
     private async void ToolToXlsx_Click(object sender, RoutedEventArgs e)
     {
-        if (ViewModel.ActiveTab is null) return;
-        string? dest = await PickSaveFileAsync(Path.GetFileNameWithoutExtension(ViewModel.ActiveTab.FileName), ".xlsx", "Excel Workbook");
+        if (!TryGetActiveTab("convert to XLSX", out var tab)) return;
+        string? dest = await PickSaveFileAsync(Path.GetFileNameWithoutExtension(tab.FileName), ".xlsx", "Excel Workbook");
         if (dest is null) return;
         await RunWithBusyAsync("Converting PDF to XLSX...", async () =>
         {
-            var res = await ViewModel.PdfEngine.ConvertPdfToXlsxAsync(ViewModel.ActiveTab.FilePath, dest);
+            var res = await ViewModel.PdfEngine.ConvertPdfToXlsxAsync(tab.FilePath, dest);
             ToolResultOutputText.Text = res.Message;
-            if (res.Success) ViewModel.RecordOperationActivity("Converted", "Converted to XLSX", Path.GetFileName(dest), res.Message, "\uE8AB", "Blue");
+            if (res.Success) ViewModel.RecordOperationActivity("Converted", "Converted to XLSX", Path.GetFileName(dest), res.Message, "\uE8AB", "Cyan");
         });
     }
 
     private async void ToolToTxt_Click(object sender, RoutedEventArgs e)
     {
-        if (ViewModel.ActiveTab is null) return;
-        string? dest = await PickSaveFileAsync(Path.GetFileNameWithoutExtension(ViewModel.ActiveTab.FileName), ".txt", "Text File");
+        if (!TryGetActiveTab("export text", out var tab)) return;
+        string? dest = await PickSaveFileAsync(Path.GetFileNameWithoutExtension(tab.FileName), ".txt", "Text File");
         if (dest is null) return;
         await RunWithBusyAsync("Exporting PDF text...", async () =>
         {
-            var res = await ViewModel.PdfEngine.ConvertPdfToTextAsync(ViewModel.ActiveTab.FilePath, dest);
+            var res = await ViewModel.PdfEngine.ConvertPdfToTextAsync(tab.FilePath, dest);
             ToolResultOutputText.Text = res.Message;
-            if (res.Success) ViewModel.RecordOperationActivity("Converted", "Exported Text", Path.GetFileName(dest), res.Message, "\uE8C1", "Blue");
+            if (res.Success) ViewModel.RecordOperationActivity("Converted", "Exported Text", Path.GetFileName(dest), res.Message, "\uE8C1", "Cyan");
         });
     }
 
     private async void ToolToPng_Click(object sender, RoutedEventArgs e)
     {
-        if (ViewModel.ActiveTab is null) return;
+        if (!TryGetActiveTab("export PNGs", out var tab)) return;
         var folderPicker = new FolderPicker();
         folderPicker.FileTypeFilter.Add("*");
         InitializeWithWindow.Initialize(folderPicker, WindowNative.GetWindowHandle(this));
@@ -1044,9 +1341,9 @@ public sealed partial class MainWindow : Window
         if (folder is null) return;
         await RunWithBusyAsync("Exporting PDF pages to PNG...", async () =>
         {
-            int count = await _renderer.ExportAllPagesToPngAsync(ViewModel.ActiveTab.FilePath, folder.Path);
+            int count = await _renderer.ExportAllPagesToPngAsync(tab.FilePath, folder.Path);
             ToolResultOutputText.Text = $"Exported {count} page PNG(s) to {folder.Path}.";
-            ViewModel.RecordOperationActivity("Converted", "Exported PNGs", ViewModel.ActiveTab.FileName, $"{count} page image(s)", "\uE8AB", "Blue");
+            ViewModel.RecordOperationActivity("Converted", "Exported PNGs", tab.FileName, $"{count} page image(s)", "\uE8AB", "Cyan");
         });
     }
 
@@ -1064,7 +1361,7 @@ public sealed partial class MainWindow : Window
             ToolResultOutputText.Text = res.Message;
             if (res.Success && res.OutputPath is not null)
             {
-                ViewModel.RecordOperationActivity("Converted", "DOCX to PDF", Path.GetFileName(res.OutputPath), res.Message, "\uE8AB", "Blue");
+                ViewModel.RecordOperationActivity("Converted", "DOCX to PDF", Path.GetFileName(res.OutputPath), res.Message, "\uE8AB", "Cyan");
                 await ViewModel.OpenFileAsync(res.OutputPath, recordActivity: false);
             }
         });
@@ -1102,30 +1399,30 @@ public sealed partial class MainWindow : Window
 
     private async Task RunOcrOnActivePageAsync()
     {
-        if (ViewModel.ActiveTab is null) return;
+        if (!TryGetActiveTab("run offline OCR", out var tab)) return;
         await RunWithBusyAsync("Running 100% offline Windows OCR...", async () =>
         {
-            string ocrText = await _renderer.RunOfflineWindowsOcrAsync(ViewModel.ActiveTab.FilePath, _currentPage, ViewModel.Settings.OcrLanguageTag);
+            string ocrText = await _renderer.RunOfflineWindowsOcrAsync(tab.FilePath, _currentPage, ViewModel.Settings.OcrLanguageTag);
             _showTextMode = true;
             WorkspaceViewModeBtn.Content = "Visual View";
             WorkspaceImageScroll.Visibility = Visibility.Collapsed;
             WorkspaceTextScroll.Visibility = Visibility.Visible;
-            WorkspaceTextHeader.Text = $"Offline Windows OCR — {ViewModel.ActiveTab.FileName} (Page {_currentPage})";
+            WorkspaceTextHeader.Text = $"Offline Windows OCR — {tab.FileName} (Page {_currentPage})";
             WorkspaceTextBody.Text = string.IsNullOrWhiteSpace(ocrText) ? "(No recognizable text detected on this page.)" : ocrText;
             ToolResultOutputText.Text = $"OCR completed locally ({ocrText.Length} characters recognized).";
-            ViewModel.RecordOperationActivity("OCR", "Ran Offline OCR", ViewModel.ActiveTab.FileName, $"Page {_currentPage}", "\uE8C1", "Green");
+            ViewModel.RecordOperationActivity("OCR", "Ran Offline OCR", tab.FileName, $"Page {_currentPage}", "\uE8C1", "Green");
         });
     }
 
     private async void ToolSign_Click(object sender, RoutedEventArgs e)
     {
-        if (ViewModel.ActiveTab is null) return;
+        if (!TryGetActiveTab("sign this PDF", out var tab)) return;
         string signer = string.IsNullOrWhiteSpace(SignerNameBox.Text) ? "PaperPilot User" : SignerNameBox.Text.Trim();
-        string outPath = ViewModel.BuildDefaultOutputPath(ViewModel.ActiveTab.FilePath, "signed");
+        string outPath = ViewModel.BuildDefaultOutputPath(tab.FilePath, "signed");
         await RunWithBusyAsync("Signing PDF...", async () =>
         {
-            ViewModel.PushUndoSnapshot(ViewModel.ActiveTab.FilePath, "Sign PDF");
-            var res = await ViewModel.PdfEngine.SignPdfAsync(ViewModel.ActiveTab.FilePath, _currentPage, signer, null, outPath);
+            ViewModel.PushUndoSnapshot(tab.FilePath, "Sign PDF");
+            var res = await ViewModel.PdfEngine.SignPdfAsync(tab.FilePath, _currentPage, signer, null, outPath);
             ToolResultOutputText.Text = res.Message;
             if (res.Success && res.OutputPath is not null)
             {
@@ -1189,13 +1486,13 @@ public sealed partial class MainWindow : Window
 
     private async void ToolProtect_Click(object sender, RoutedEventArgs e)
     {
-        if (ViewModel.ActiveTab is null) return;
+        if (!TryGetActiveTab("encrypt this PDF", out var tab)) return;
         string pwd = ProtectPasswordBox.Password;
         if (string.IsNullOrWhiteSpace(pwd)) { ToolResultOutputText.Text = "Enter a password in the Protect box first."; return; }
-        string outPath = ViewModel.BuildDefaultOutputPath(ViewModel.ActiveTab.FilePath, "protected");
+        string outPath = ViewModel.BuildDefaultOutputPath(tab.FilePath, "protected");
         await RunWithBusyAsync("Encrypting PDF...", async () =>
         {
-            var res = await ViewModel.PdfEngine.ProtectPdfAsync(ViewModel.ActiveTab.FilePath, pwd, pwd, true, false, false, outPath);
+            var res = await ViewModel.PdfEngine.ProtectPdfAsync(tab.FilePath, pwd, pwd, true, false, false, outPath);
             ToolResultOutputText.Text = res.Message;
             if (res.Success) ViewModel.RecordOperationActivity("Protected", "Protected PDF", Path.GetFileName(outPath), res.Message, "\uE72E", "Green");
         });
@@ -1203,11 +1500,11 @@ public sealed partial class MainWindow : Window
 
     private async void ToolScrubMeta_Click(object sender, RoutedEventArgs e)
     {
-        if (ViewModel.ActiveTab is null) return;
-        string outPath = ViewModel.BuildDefaultOutputPath(ViewModel.ActiveTab.FilePath, "clean");
+        if (!TryGetActiveTab("scrub PDF metadata", out var tab)) return;
+        string outPath = ViewModel.BuildDefaultOutputPath(tab.FilePath, "clean");
         await RunWithBusyAsync("Scrubbing PDF metadata...", async () =>
         {
-            var res = await ViewModel.PdfEngine.ScrubMetadataAsync(ViewModel.ActiveTab.FilePath, outPath);
+            var res = await ViewModel.PdfEngine.ScrubMetadataAsync(tab.FilePath, outPath);
             ToolResultOutputText.Text = res.Message;
             if (res.Success && res.OutputPath is not null)
             {
@@ -1219,13 +1516,13 @@ public sealed partial class MainWindow : Window
 
     private async void ToolRedact_Click(object sender, RoutedEventArgs e)
     {
-        if (ViewModel.ActiveTab is null) return;
+        if (!TryGetActiveTab("redact terms", out var tab)) return;
         var terms = (RedactTermsBox.Text ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries);
         if (terms.Length == 0) { ToolResultOutputText.Text = "Enter comma-separated terms to redact permanently."; return; }
-        string outPath = ViewModel.BuildDefaultOutputPath(ViewModel.ActiveTab.FilePath, "redacted");
+        string outPath = ViewModel.BuildDefaultOutputPath(tab.FilePath, "redacted");
         await RunWithBusyAsync("Permanently redacting & verifying...", async () =>
         {
-            var res = await ViewModel.PdfEngine.RedactTermsPermanentlyAsync(ViewModel.ActiveTab.FilePath, terms, outPath);
+            var res = await ViewModel.PdfEngine.RedactTermsPermanentlyAsync(tab.FilePath, terms, outPath);
             ToolResultOutputText.Text = res.Message;
             if (res.Success && res.OutputPath is not null)
             {
@@ -1263,12 +1560,12 @@ public sealed partial class MainWindow : Window
 
     private async Task RunLocalAiAnalysisAsync()
     {
-        if (ViewModel.ActiveTab is null) return;
+        if (!TryGetActiveTab("analyze this PDF offline", out var tab)) return;
         await RunWithBusyAsync("Analyzing PDF offline...", async () =>
         {
-            string summary = await ViewModel.PdfEngine.RunLocalDocumentAnalysisAsync(ViewModel.ActiveTab.FilePath, AiPromptBox.Text ?? string.Empty);
+            string summary = await ViewModel.PdfEngine.RunLocalDocumentAnalysisAsync(tab.FilePath, AiPromptBox.Text ?? string.Empty);
             ToolResultOutputText.Text = summary;
-            ViewModel.RecordOperationActivity("Analyzed", "Local PDF Analysis", ViewModel.ActiveTab.FileName, "100% Offline analyzer", "\uE99A", "Blue");
+            ViewModel.RecordOperationActivity("Analyzed", "Local PDF Analysis", tab.FileName, "100% Offline analyzer", "\uE99A", "Blue");
         });
     }
 
@@ -1315,21 +1612,70 @@ public sealed partial class MainWindow : Window
     private void RootGrid_DragOver(object sender, DragEventArgs e)
     {
         e.AcceptedOperation = DataPackageOperation.Copy;
+        if (e.DragUIOverride is not null)
+        {
+            e.DragUIOverride.Caption = "Open PDF in PaperPilot";
+            e.DragUIOverride.IsCaptionVisible = true;
+        }
+        SetDropZoneHighlight(true);
+    }
+
+    private void RootGrid_DragLeave(object sender, DragEventArgs e)
+    {
+        SetDropZoneHighlight(false);
+    }
+
+    private void SetDropZoneHighlight(bool active)
+    {
+        if (HomeDropZoneRect is null) return;
+        if (active)
+        {
+            bool isDark = RootGrid.ActualTheme == ElementTheme.Dark;
+            HomeDropZoneRect.Fill = new SolidColorBrush(isDark ? Color.FromArgb(255, 24, 52, 94) : Color.FromArgb(255, 230, 242, 255));
+        }
+        else
+        {
+            HomeDropZoneRect.ClearValue(Microsoft.UI.Xaml.Shapes.Shape.FillProperty);
+        }
     }
 
     private async void RootGrid_Drop(object sender, DragEventArgs e)
     {
+        SetDropZoneHighlight(false);
         if (!e.DataView.Contains(StandardDataFormats.StorageItems)) return;
         var items = await e.DataView.GetStorageItemsAsync();
         bool openedAny = false;
-        foreach (var item in items.OfType<StorageFile>())
+        var rejected = new List<string>();
+
+        HomeUploadStatusBanner.Visibility = Visibility.Collapsed;
+        HomeUploadProgressBar.Visibility = Visibility.Visible;
+        try
         {
-            if (item.FileType.Equals(".pdf", StringComparison.OrdinalIgnoreCase))
+            foreach (var item in items.OfType<StorageFile>())
             {
+                var (isValid, _) = NavigationCoordinator.ValidatePdfExtension(item.Path);
+                if (!isValid)
+                {
+                    rejected.Add(item.Name);
+                    continue;
+                }
+
                 if (await ViewModel.OpenFileAsync(item.Path))
                     openedAny = true;
             }
         }
+        finally
+        {
+            HomeUploadProgressBar.Visibility = Visibility.Collapsed;
+        }
+
+        if (rejected.Count > 0)
+        {
+            string msg = $"Unsupported file type skipped: {string.Join(", ", rejected.Take(3))}. Only PDF (.pdf) files are supported.";
+            ShowUploadBanner(msg);
+            ViewModel.StatusMessage = msg;
+        }
+
         if (openedAny) SwitchSection("Workspace");
     }
 }

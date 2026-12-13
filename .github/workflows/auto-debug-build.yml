@@ -86,7 +86,6 @@ jobs:
       - name: Build & Validate Android Debug APK (Gradle)
         id: android_build
         env:
-          ANDROID_VERSION_CODE: ${{ github.run_number }}
           ADMOB_APP_ID: ${{ secrets.ADMOB_APP_ID }}
           ADMOB_APP_OPEN_ID: ${{ secrets.ADMOB_APP_OPEN_ID }}
           ADMOB_BANNER_ID: ${{ secrets.ADMOB_BANNER_ID }}
@@ -96,6 +95,8 @@ jobs:
           ADMOB_REWARDED_INTERSTITIAL_ID: ${{ secrets.ADMOB_REWARDED_INTERSTITIAL_ID }}
           ADMOB_NATIVE_ID: ${{ secrets.ADMOB_NATIVE_ID }}
         run: |
+          export ANDROID_VERSION_CODE=$(( $(date -u +%s) / 60 ))
+          echo "version_code=${ANDROID_VERSION_CODE}" >> "$GITHUB_OUTPUT"
           ./gradlew :app:assembleDebug \
             --no-configuration-cache \
             --console=plain \
@@ -103,12 +104,31 @@ jobs:
             -Dorg.gradle.jvmargs="-Xmx5g -XX:MaxMetaspaceSize=1536m -Dfile.encoding=UTF-8"
           APK_SRC="app/build/outputs/apk/debug/app-debug.apk"
           test -s "$APK_SRC" || { echo "ERROR: Missing or empty Debug APK at $APK_SRC"; exit 1; }
+          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          BUILD_TOOLS=$(ls -d "$SDK_ROOT"/build-tools/* 2>/dev/null | sort -V | tail -n 1)
+          APK_ALIGNED="app/build/outputs/apk/debug/app-debug-aligned.apk"
+          APK_RESIGNED="app/build/outputs/apk/debug/app-debug-signed.apk"
+          "$BUILD_TOOLS/zipalign" -f -P 16 4 "$APK_SRC" "$APK_ALIGNED"
+          "$BUILD_TOOLS/apksigner" sign \
+            --ks debug.keystore \
+            --ks-key-alias androiddebugkey \
+            --ks-pass pass:android \
+            --key-pass pass:android \
+            --min-sdk-version 24 \
+            --v1-signing-enabled true \
+            --v2-signing-enabled true \
+            --v3-signing-enabled true \
+            --v4-signing-enabled false \
+            --out "$APK_RESIGNED" \
+            "$APK_ALIGNED"
+          mv -f "$APK_RESIGNED" "$APK_SRC"
+          rm -f "$APK_ALIGNED"
           bash scripts/validate_android_apk.sh "$APK_SRC"
 
       - name: Build & Validate Android Debug AAB (Gradle — Separate Step)
         id: android_aab_build
         env:
-          ANDROID_VERSION_CODE: ${{ github.run_number }}
+          ANDROID_VERSION_CODE: ${{ steps.android_build.outputs.version_code }}
           ADMOB_APP_ID: ${{ secrets.ADMOB_APP_ID }}
           ADMOB_APP_OPEN_ID: ${{ secrets.ADMOB_APP_OPEN_ID }}
           ADMOB_BANNER_ID: ${{ secrets.ADMOB_BANNER_ID }}

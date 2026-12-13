@@ -61,14 +61,27 @@ echo "[PASS] Confirmed genuine APK structure (AndroidManifest.xml, resources.ars
 "$ZIPALIGN" -c -P 16 4 "$APK_PATH" >/dev/null
 echo "[PASS] zipalign 4-byte + 16KB page alignment verified."
 
-# 4. Cryptographic APK signature verification (v2 or v3 required for API 24..35)
-VERIFY_OUT=$("$APKSIGNER" verify --verbose --print-certs --min-sdk-version 24 --max-sdk-version 35 "$APK_PATH")
+# 4. Cryptographic APK signature verification (v2/v3 required for API 24..36; v1+v2+v3 required for release)
+VERIFY_OUT=$("$APKSIGNER" verify --verbose --print-certs --min-sdk-version 24 --max-sdk-version 36 "$APK_PATH")
 echo "$VERIFY_OUT"
 if ! grep -qE "Verified using v[23] scheme \(APK Signature Scheme v[23]\): true" <<< "$VERIFY_OUT"; then
-  echo "ERROR: APK must be verified with APK Signature Scheme v2 or v3 for Android 11-15." >&2
+  echo "ERROR: APK must be verified with APK Signature Scheme v2 or v3 for Android 7-16." >&2
   exit 1
 fi
-echo "[PASS] APK signature verified (v2/v3) for API 24..35."
+if [ "$REQUIRE_RELEASE" = "true" ]; then
+  if ! grep -q "Verified using v2 scheme (APK Signature Scheme v2): true" <<< "$VERIFY_OUT" || \
+     ! grep -q "Verified using v3 scheme (APK Signature Scheme v3): true" <<< "$VERIFY_OUT"; then
+    echo "ERROR: Release APK must verify with both APK Signature Scheme v2 and v3 for OEM installer compatibility." >&2
+    exit 1
+  fi
+  if ! grep -qE "^META-INF/.*\.(RSA|EC|DSA)$" <<< "$APK_ENTRIES"; then
+    echo "ERROR: Release APK is missing v1 JAR signature block (META-INF/*.RSA) required by some OEM security scanners." >&2
+    exit 1
+  fi
+  echo "[PASS] Release APK signature verified (v1 JAR + v2 + v3) for API 24..36."
+else
+  echo "[PASS] APK signature verified (v2/v3) for API 24..36."
+fi
 
 # 5. Badging checks via aapt2 (and classic aapt when present): package, versionCode, minSdk, targetSdk, ABI, launcher
 if [ -x "$AAPT" ]; then

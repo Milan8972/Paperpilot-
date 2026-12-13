@@ -78,4 +78,8 @@
     <SolidColorBrush x:Key="AppOrbitAccentBrush" Color="#3B93FF" />
     <SolidColorBrush x:Key="AppDocGraphicFillBrush" Color="#26406D" />
     <SolidColorBrush x:Key="AppDocGraphicLineBrush" Color="#3B5C91" />
+    <SolidColorBrush x:Key="AppDropZoneActiveBgBrush" Color="#18345E" />
+    <SolidColorBrush x:Key="AppErrorBgBrush" Color="#3A151D" />
+    <SolidColorBrush x:Key="AppErrorBorderBrush" Color="#991B1B" />
+    <SolidColorBrush x:Key="AppErrorTextBrush" Color="#FCA5A5" />
 </ResourceDictionary>

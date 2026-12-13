@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.util.Log
 import com.example.paperpilot.editor.model.EditableImageObject
 import com.example.paperpilot.editor.model.EditableTextBlock
+import com.example.paperpilot.editor.model.EditorTextAlignment
 import com.example.paperpilot.editor.model.ImageOrigin
 import com.example.paperpilot.editor.model.PageInspectionResult
 import com.example.paperpilot.editor.model.TextBlockOrigin
@@ -12,6 +13,12 @@ import com.example.paperpilot.engine.PdfEditorAndAnnotator
 import com.example.paperpilot.engine.PdfEngineCore
 import com.tom_roush.pdfbox.contentstream.PDFStreamEngine
 import com.tom_roush.pdfbox.contentstream.operator.Operator
+import com.tom_roush.pdfbox.contentstream.operator.color.SetNonStrokingColor
+import com.tom_roush.pdfbox.contentstream.operator.color.SetNonStrokingColorN
+import com.tom_roush.pdfbox.contentstream.operator.color.SetNonStrokingColorSpace
+import com.tom_roush.pdfbox.contentstream.operator.color.SetNonStrokingDeviceCMYKColor
+import com.tom_roush.pdfbox.contentstream.operator.color.SetNonStrokingDeviceGrayColor
+import com.tom_roush.pdfbox.contentstream.operator.color.SetNonStrokingDeviceRGBColor
 import com.tom_roush.pdfbox.contentstream.operator.state.Concatenate
 import com.tom_roush.pdfbox.contentstream.operator.state.Restore
 import com.tom_roush.pdfbox.contentstream.operator.state.Save
@@ -31,6 +38,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
+import java.util.IdentityHashMap
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -177,7 +185,8 @@ object PdfObjectInspector {
         val maxX: Float,
         val maxY: Float,
         val fontSizePt: Float,
-        val fontName: String
+        val fontName: String,
+        val colorArgb: Int = 0xFF111827.toInt()
     )
 
     private fun extractTextBlocks(
@@ -190,6 +199,7 @@ object PdfObjectInspector {
         visualH: Float
     ): List<EditableTextBlock> {
         val spans = mutableListOf<RawTextSpan>()
+        val colorByPosition = IdentityHashMap<TextPosition, Int>()
         val mediaBox = page.mediaBox ?: box
         val cropOffsetX = ((box.lowerLeftX - mediaBox.lowerLeftX).takeIf { it.isFinite() } ?: 0f)
         val cropOffsetYTop = ((mediaBox.upperRightY - box.upperRightY).takeIf { it.isFinite() } ?: 0f)
@@ -197,6 +207,25 @@ object PdfObjectInspector {
         val rawH = box.height.takeIf { it.isFinite() && it > 1f } ?: visualH
 
         val stripper = object : PDFTextStripper() {
+            init {
+                addOperator(SetNonStrokingColorSpace())
+                addOperator(SetNonStrokingColor())
+                addOperator(SetNonStrokingColorN())
+                addOperator(SetNonStrokingDeviceGrayColor())
+                addOperator(SetNonStrokingDeviceRGBColor())
+                addOperator(SetNonStrokingDeviceCMYKColor())
+            }
+
+            override fun processTextPosition(text: TextPosition?) {
+                if (text != null) {
+                    val rgb = runCatching { graphicsState?.nonStrokingColor?.toRGB() }.getOrNull()
+                    if (rgb != null) {
+                        colorByPosition[text] = (0xFF shl 24) or (rgb and 0x00FFFFFF)
+                    }
+                }
+                super.processTextPosition(text)
+            }
+
             override fun writeString(text: String?, textPositions: MutableList<TextPosition>?) {
                 val safeText = text?.trim().orEmpty()
                 if (safeText.isEmpty() || textPositions.isNullOrEmpty()) return
@@ -207,6 +236,7 @@ object PdfObjectInspector {
                 var fontSizeSum = 0f
                 var validCount = 0
                 var firstFont = ""
+                var firstColorArgb: Int? = null
 
                 val maxH = visualH.coerceAtLeast(4f)
                 for (tp in textPositions) {
@@ -259,6 +289,9 @@ object PdfObjectInspector {
                                 ""
                             }
                         }
+                        if (firstColorArgb == null) {
+                            firstColorArgb = colorByPosition[tp]
+                        }
                     } catch (e: Exception) {
                         Log.w(TAG, "Skipping malformed TextPosition on page $pageIndex: ${e.message}")
                     }
@@ -275,7 +308,8 @@ object PdfObjectInspector {
                             maxX = maxX,
                             maxY = maxY,
                             fontSizePt = avgPt,
-                            fontName = firstFont
+                            fontName = firstFont,
+                            colorArgb = firstColorArgb ?: 0xFF111827.toInt()
                         )
                     )
                 }
@@ -356,6 +390,14 @@ object PdfObjectInspector {
             val nw = ((maxX - minX) / visualW).takeIf { it.isFinite() }?.coerceIn(0.08f, maxAvailW) ?: 0.25f
             val nh = ((maxY - minY) / visualH).takeIf { it.isFinite() }?.coerceIn(0.025f, maxAvailH) ?: 0.04f
 
+            val centerNorm = nx + nw / 2f
+            val rightMarginNorm = 1f - (nx + nw)
+            val inferredAlignment = when {
+                abs(centerNorm - 0.5f) <= 0.045f && nx >= 0.12f && rightMarginNorm >= 0.12f -> EditorTextAlignment.CENTER
+                nx >= 0.45f && rightMarginNorm <= 0.14f -> EditorTextAlignment.RIGHT
+                else -> EditorTextAlignment.LEFT
+            }
+
             EditableTextBlock(
                 id = "native_p${pageIndex}_t$idx",
                 pageIndex = pageIndex,
@@ -368,8 +410,10 @@ object PdfObjectInspector {
                 height = nh,
                 fontChoice = fontChoice,
                 fontSize = avgFontSize,
+                colorArgb = group.first().colorArgb,
                 bold = isBold,
-                italic = isItalic
+                italic = isItalic,
+                alignment = inferredAlignment
             )
         }
     }

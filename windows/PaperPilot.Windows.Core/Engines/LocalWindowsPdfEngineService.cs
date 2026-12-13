@@ -427,6 +427,7 @@ public sealed class LocalWindowsPdfEngineService : IPdfEngineService
                         lineIdx++;
                     }
                 }
+                wsPart.Worksheet.Save();
                 wbPart.Workbook.Save();
             }
 
@@ -837,7 +838,8 @@ public sealed class LocalWindowsPdfEngineService : IPdfEngineService
                     var state = gfx.Save();
                     gfx.TranslateTransform(page.Width.Point / 2.0, page.Height.Point / 2.0);
                     gfx.RotateTransform(-35);
-                    gfx.DrawString(watermarkText.Trim(), wmFont, new XSolidBrush(XColor.FromArgb(45, 22, 119, 242)), new XPoint(0, 0), XStringFormats.Center);
+                    gfx.DrawString(watermarkText.Trim(), wmFont, new XSolidBrush(XColor.FromArgb(45, 22, 119, 242)),
+                        new XRect(-page.Width.Point / 2.0, -30, page.Width.Point, 60), XStringFormats.Center);
                     gfx.Restore(state);
                 }
 

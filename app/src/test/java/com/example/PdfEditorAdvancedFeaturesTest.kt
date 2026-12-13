@@ -18,11 +18,14 @@ import androidx.test.core.app.ApplicationProvider
 import com.example.paperpilot.domain.model.AnnotationTool
 import com.example.paperpilot.domain.model.WorkspaceMode
 import com.example.paperpilot.editor.engine.PdfEditorSaveEngine
+import com.example.paperpilot.editor.engine.PdfObjectInspector
 import com.example.paperpilot.editor.model.EditableTextBlock
+import com.example.paperpilot.editor.model.EditorTab
 import com.example.paperpilot.editor.model.EditorTextAlignment
 import com.example.paperpilot.editor.model.EditorToolMode
 import com.example.paperpilot.editor.model.TextBlockOrigin
 import com.example.paperpilot.editor.ui.PaperPilotEditorScreen
+import com.example.paperpilot.editor.ui.estimateCursorIndexFromTap
 import com.example.paperpilot.editor.viewmodel.PdfEditorViewModel
 import com.example.paperpilot.engine.PdfEditorAndAnnotator
 import com.example.paperpilot.engine.PdfEngineCore
@@ -36,6 +39,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -539,5 +543,106 @@ class PdfEditorAdvancedFeaturesTest {
             assertTrue("Expected second inline line in saved PDF, got: $extracted", extracted.contains("Second Inline Line"))
         }
     }
+
+    @Test
+    fun originalColorAlignmentExtraction_andTapCursorEstimation_workAccurately() = runBlocking {
+        val file = File(app.cacheDir, "colored_centered_${System.nanoTime()}.pdf")
+        PDDocument().use { doc ->
+            val page = PDPage(PDRectangle.A4)
+            doc.addPage(page)
+            PDPageContentStream(doc, page).use { cs ->
+                // Centered crimson heading
+                val heading = "Welcome Guide"
+                val fontSize = 24f
+                val textWidth = PDType1Font.HELVETICA_BOLD.getStringWidth(heading) / 1000f * fontSize
+                val startX = (PDRectangle.A4.width - textWidth) / 2f
+                cs.beginText()
+                cs.setNonStrokingColor(220, 38, 38)
+                cs.setFont(PDType1Font.HELVETICA_BOLD, fontSize)
+                cs.newLineAtOffset(startX, 720f)
+                cs.showText(heading)
+                cs.endText()
+
+                // Left-aligned navy body
+                cs.beginText()
+                cs.setNonStrokingColor(29, 78, 216)
+                cs.setFont(PDType1Font.HELVETICA, 13f)
+                cs.newLineAtOffset(60f, 650f)
+                cs.showText("Left aligned navy body paragraph")
+                cs.endText()
+            }
+            doc.save(file)
+        }
+
+        val inspected = PdfObjectInspector.inspectPage(app, file, 0).getOrThrow()
+        val headingBlock = inspected.textBlocks.first { it.text.contains("Welcome Guide") }
+        val bodyBlock = inspected.textBlocks.first { it.text.contains("Left aligned navy") }
+
+        assertEquals(Color.rgb(220, 38, 38), headingBlock.colorArgb)
+        assertTrue(headingBlock.bold)
+        assertEquals(EditorTextAlignment.CENTER, headingBlock.alignment)
+
+        assertEquals(Color.rgb(29, 78, 216), bodyBlock.colorArgb)
+        assertEquals(EditorTextAlignment.LEFT, bodyBlock.alignment)
+
+        // Tap-to-cursor positioning accuracy (single line, multiline, empty, NaN safety)
+        assertEquals(0, estimateCursorIndexFromTap("Welcome Guide", 0f, 0.5f))
+        assertEquals(7, estimateCursorIndexFromTap("Welcome Guide", 0.5f, 0.5f))
+        assertEquals(13, estimateCursorIndexFromTap("Welcome Guide", 1f, 0.5f))
+        val multi = "Line One\nLine Two"
+        assertTrue(estimateCursorIndexFromTap(multi, 0.5f, 0.85f) > "Line One\n".length)
+        assertEquals(0, estimateCursorIndexFromTap("", 0.5f, 0.5f))
+        assertEquals(5, estimateCursorIndexFromTap("Hello", Float.NaN, Float.POSITIVE_INFINITY))
+    }
+
+    @Test
+    fun inlineEditingLifecycle_tabToolSwitches_wrappedHeight_andSaveAsPreservesOriginal() {
+        val original = createSamplePdf("save_as_preserve", listOf("Original Unchanged Heading"))
+        val originalBytes = original.readBytes()
+        val vm = PdfEditorViewModel(app)
+        vm.loadDocument(original.absolutePath, 0, EditorTab.EDIT)
+        awaitCondition { vm.uiState.value.currentPageTextBlocks.isNotEmpty() && !vm.uiState.value.isLoadingPage }
+
+        val block = vm.uiState.value.currentPageTextBlocks.first()
+        val startHeight = block.height
+
+        // Start inline edit and enter long wrapped paragraph -> height grows to prevent clipping/overflow
+        vm.startInlineTextEditing(block.id)
+        assertEquals(block.id, vm.uiState.value.inlineEditingTextId)
+        vm.updateInlineTextContent(
+            block.id,
+            "Save As Copy Heading with a significantly longer wrapped paragraph so the editable box expands cleanly without clipping."
+        )
+        val expanded = vm.uiState.value.currentPageTextBlocks.first()
+        assertTrue("Expected wrapped height to expand: start=$startHeight, now=${expanded.height}", expanded.height > startHeight)
+
+        // Switching to COMMENT tab cleanly finishes inline editing
+        vm.selectTab(EditorTab.COMMENT)
+        assertNull(vm.uiState.value.inlineEditingTextId)
+
+        // Re-enter inline edit, then switch to HIGHLIGHT tool -> cleanly clears inline editing & selection
+        vm.selectTab(EditorTab.EDIT)
+        vm.startInlineTextEditing(block.id)
+        assertEquals(block.id, vm.uiState.value.inlineEditingTextId)
+        vm.setToolMode(EditorToolMode.HIGHLIGHT)
+        assertNull(vm.uiState.value.inlineEditingTextId)
+        assertNull(vm.uiState.value.selectedTextId)
+
+        // Save As a new copy -> original PDF bytes remain 100% untouched while new PDF contains edits
+        var copyFile: File? = null
+        vm.saveDocument(overwriteCurrent = false, customBaseName = "PaperPilot_SaveAs_Copy") { res, overwritten ->
+            assertTrue(res.message, res.success)
+            assertFalse(overwritten)
+            copyFile = res.outputFile
+        }
+        awaitCondition(timeoutMs = 15_000L) { copyFile != null && !vm.uiState.value.isSaving }
+
+        assertTrue("Original PDF must remain identical after Save As", originalBytes.contentEquals(original.readBytes()))
+        PDDocument.load(copyFile!!).use { reopened ->
+            val extracted = PDFTextStripper().getText(reopened).replace(Regex("\\s+"), " ")
+            assertTrue("Expected Save As copy to contain edited text, got: $extracted", extracted.contains("Save As Copy Heading"))
+        }
+    }
 }
+
 

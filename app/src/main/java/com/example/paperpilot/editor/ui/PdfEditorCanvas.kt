@@ -16,6 +16,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
@@ -117,6 +118,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -127,6 +129,8 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextRange
@@ -252,6 +256,7 @@ fun PdfEditorCanvasWorkspace(
     onZoomIn: () -> Unit,
     onZoomOut: () -> Unit,
     onResetZoom: () -> Unit,
+    onSetZoom: (Float) -> Unit = {},
     onToggleDarkReading: () -> Unit,
     onStartInlineEditing: ((String) -> Unit)? = null,
     onInlineTextChange: ((String, String) -> Unit)? = null,
@@ -260,6 +265,18 @@ fun PdfEditorCanvasWorkspace(
 ) {
     val cs = MaterialTheme.colorScheme
     val density = LocalDensity.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+
+    // Hide soft keyboard and clear focus cleanly whenever inline editing exits
+    LaunchedEffect(state.inlineEditingTextId) {
+        if (state.inlineEditingTextId == null) {
+            runCatching {
+                focusManager.clearFocus(force = false)
+                keyboardController?.hide()
+            }
+        }
+    }
 
     // Transient drag-to-draw annotation state
     var dragStartNorm by remember { mutableStateOf<Offset?>(null) }
@@ -280,12 +297,16 @@ fun PdfEditorCanvasWorkspace(
     val latestOnCommitAnnotation by rememberUpdatedState(onCommitAnnotation)
     val latestOnEraseAnnotationAt by rememberUpdatedState(onEraseAnnotationAt)
 
+    val latestZoomScale by rememberUpdatedState(state.zoomScale)
+    val latestOnSetZoom by rememberUpdatedState(onSetZoom)
+
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
             .background(CanvasDarkBackdrop)
     ) {
         val viewportWidthDp = maxWidth.value.takeIf { it.isFinite() && it > 0f } ?: 360f
+        val isWideViewport = viewportWidthDp >= 720f
         val safeZoom = state.zoomScale.takeIf { it.isFinite() }?.coerceIn(0.6f, 2.8f) ?: 1.0f
         val baseWidthDp = ((viewportWidthDp - 28f).coerceIn(260f, 760f) * safeZoom).dp
         val sheetWidthPx = with(density) { baseWidthDp.toPx() }.takeIf { it.isFinite() && it > 1f } ?: 320f
@@ -310,6 +331,26 @@ fun PdfEditorCanvasWorkspace(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    // Smooth two-finger pinch-to-zoom without interfering with single-finger taps, drags, or scroll
+                    .pointerInput(Unit) {
+                        awaitEachGesture {
+                            awaitFirstDown(requireUnconsumed = false)
+                            var pinchZoom = latestZoomScale.takeIf { it.isFinite() } ?: 1.0f
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val pressedCount = event.changes.count { it.pressed }
+                                if (pressedCount == 0) break
+                                if (pressedCount >= 2) {
+                                    val zoomDelta = event.calculateZoom()
+                                    if (zoomDelta.isFinite() && kotlin.math.abs(zoomDelta - 1f) > 0.01f) {
+                                        pinchZoom = (pinchZoom * zoomDelta).coerceIn(0.6f, 2.8f)
+                                        latestOnSetZoom(pinchZoom)
+                                        event.changes.forEach { it.consume() }
+                                    }
+                                }
+                            }
+                        }
+                    }
                     .verticalScroll(rememberScrollState())
                     .horizontalScroll(rememberScrollState())
                     .padding(
@@ -724,6 +765,7 @@ fun PdfEditorCanvasWorkspace(
                     state.selectedTextBlock?.let { selText ->
                         FloatingTextFormattingBar(
                             block = selText,
+                            isWideViewport = isWideViewport,
                             onEditText = onRequestEditSelectedText,
                             onAddText = onQuickAddText,
                             onFontChange = { onUpdateTextStyle(it, null, null, null, null, null, null) },
@@ -957,13 +999,22 @@ private fun InteractiveTextBlockBox(
     val latestLeftEdgeResizeDrag by rememberUpdatedState(onLeftEdgeResizeDrag)
     val latestRotateDrag by rememberUpdatedState(onRotateDrag)
 
+    val textColor = Color(block.colorArgb)
+    val isLightText = textColor.luminance() > 0.72f
+    val adaptiveBackdrop = if (isLightText) {
+        Color(0xFF1E293B).copy(alpha = 0.88f)
+    } else {
+        Color.White.copy(alpha = 0.96f)
+    }
     val boxBgColor = when {
         block.backgroundColorArgb != 0 -> Color(block.backgroundColorArgb).copy(alpha = safeOpacity)
-        isInlineEditing -> Color.White.copy(alpha = 0.96f)
-        block.isModified || block.origin == TextBlockOrigin.USER_ADDED -> Color.White.copy(alpha = 0.94f)
+        isInlineEditing -> adaptiveBackdrop
+        block.isModified || block.origin == TextBlockOrigin.USER_ADDED -> adaptiveBackdrop
         isSelected -> selectionBlue.copy(alpha = 0.08f)
         else -> Color.Transparent
     }
+    // Capture exact tap location inside the text block so inline cursor opens where the user tapped
+    var pendingTapCursorOffset by remember(block.id) { mutableStateOf<Int?>(null) }
 
     val decorations = buildList {
         if (block.underline) add(TextDecoration.Underline)
@@ -1027,7 +1078,12 @@ private fun InteractiveTextBlockBox(
                         if (!change.pressed) {
                             if (!dragging && !change.isConsumed) {
                                 change.consume()
-                                Log.d(CANVAS_TAG, "InteractiveTextBlockBox tap committed: id=${block.id}, wasSelected=$latestIsSelected")
+                                val boxW = size.width.toFloat().coerceAtLeast(1f)
+                                val boxH = size.height.toFloat().coerceAtLeast(1f)
+                                val xRatio = (change.position.x / boxW).takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 1f
+                                val yRatio = (change.position.y / boxH).takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0f
+                                pendingTapCursorOffset = estimateCursorIndexFromTap(block.text, xRatio, yRatio)
+                                Log.d(CANVAS_TAG, "InteractiveTextBlockBox tap committed: id=${block.id}, wasSelected=$latestIsSelected, cursor=$pendingTapCursorOffset")
                                 latestTap()
                             }
                             break
@@ -1055,11 +1111,13 @@ private fun InteractiveTextBlockBox(
     ) {
         if (isInlineEditing) {
             val focusRequester = remember(block.id) { FocusRequester() }
+            val keyboardController = LocalSoftwareKeyboardController.current
+            val initialCursor = (pendingTapCursorOffset ?: block.text.length).coerceIn(0, block.text.length)
             var fieldValue by remember(block.id) {
                 mutableStateOf(
                     TextFieldValue(
                         text = block.text,
-                        selection = TextRange(block.text.length)
+                        selection = TextRange(initialCursor)
                     )
                 )
             }
@@ -1073,7 +1131,10 @@ private fun InteractiveTextBlockBox(
                 }
             }
             LaunchedEffect(isInlineEditing, block.id) {
-                runCatching { focusRequester.requestFocus() }
+                runCatching {
+                    focusRequester.requestFocus()
+                    keyboardController?.show()
+                }
             }
 
             val inlineTextStyle = TextStyle(
@@ -1569,6 +1630,7 @@ private fun SelectionHandleDot(modifier: Modifier, color: Color, sizeDp: Int = 9
 @Composable
 private fun FloatingTextFormattingBar(
     block: EditableTextBlock,
+    isWideViewport: Boolean = false,
     onEditText: () -> Unit,
     onAddText: () -> Unit,
     onFontChange: (PdfEditorAndAnnotator.FontChoice) -> Unit,
@@ -1667,18 +1729,25 @@ private fun FloatingTextFormattingBar(
             )
         }
 
-        // Full-Width Matte Dark Keyboard-Docked Formatting Strip
+        // Responsive Matte Dark Formatting Strip (full-width above keyboard on mobile, centered capsule on desktop/tablet)
         Surface(
+            shape = if (isWideViewport) RoundedCornerShape(22.dp) else RoundedCornerShape(0.dp),
             color = FloatingBarDarkSurface,
             shadowElevation = 12.dp,
             border = BorderStroke(0.8.dp, FloatingBarBorder),
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("floating_text_format_bar")
+            modifier = if (isWideViewport) {
+                Modifier
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                    .widthIn(max = 920.dp)
+                    .testTag("floating_text_format_bar")
+            } else {
+                Modifier
+                    .fillMaxWidth()
+                    .testTag("floating_text_format_bar")
+            }
         ) {
             Row(
                 modifier = Modifier
-                    .fillMaxWidth()
                     .horizontalScroll(rememberScrollState())
                     .padding(horizontal = 10.dp, vertical = 9.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -2513,3 +2582,19 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawArrowShape(
     drawLine(color = color, start = end, end = left, strokeWidth = strokeWidth, cap = StrokeCap.Round)
     drawLine(color = color, start = end, end = right, strokeWidth = strokeWidth, cap = StrokeCap.Round)
 }
+
+internal fun estimateCursorIndexFromTap(text: String, xRatio: Float, yRatio: Float): Int {
+    if (text.isEmpty()) return 0
+    val safeX = xRatio.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 1f
+    val safeY = yRatio.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0f
+    val lines = text.split('\n')
+    val targetLineIdx = (safeY * lines.size).toInt().coerceIn(0, lines.lastIndex)
+    var charOffset = 0
+    for (i in 0 until targetLineIdx) {
+        charOffset += lines[i].length + 1
+    }
+    val lineText = lines[targetLineIdx]
+    val inLinePos = (safeX * lineText.length).roundToInt().coerceIn(0, lineText.length)
+    return (charOffset + inLinePos).coerceIn(0, text.length)
+}
+

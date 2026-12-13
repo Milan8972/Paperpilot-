@@ -161,6 +161,7 @@ class PdfEditorViewModel(application: Application) : AndroidViewModel(applicatio
 
         undoStack.clear()
         redoStack.clear()
+        inlineEditUndoRecordedForId = null
 
         val nextTab = initialTab ?: current.activeTab
         val nextTool = defaultToolForTab(nextTab)
@@ -212,6 +213,9 @@ class PdfEditorViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun selectTab(tab: EditorTab) {
+        if (tab != EditorTab.EDIT && tab != EditorTab.HOME && _uiState.value.inlineEditingTextId != null) {
+            finishInlineTextEditing()
+        }
         val nextTool = when (tab) {
             EditorTab.EDIT -> if (_uiState.value.editAllActive) EditorToolMode.EDIT_ALL else EditorToolMode.SELECT
             EditorTab.COMMENT -> if (_uiState.value.toolMode.isAnnotationTool()) _uiState.value.toolMode else EditorToolMode.HIGHLIGHT
@@ -228,12 +232,20 @@ class PdfEditorViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun setToolMode(mode: EditorToolMode) {
+        val clearSelection = mode.isAnnotationTool() || mode == EditorToolMode.HAND
+        if (clearSelection && _uiState.value.inlineEditingTextId != null) {
+            finishInlineTextEditing()
+        }
+        if (clearSelection) {
+            inlineEditUndoRecordedForId = null
+        }
         _uiState.update { state ->
-            val clearSelection = mode.isAnnotationTool() || mode == EditorToolMode.HAND
             state.copy(
                 toolMode = mode,
                 editAllActive = mode == EditorToolMode.EDIT_ALL,
                 selectedTextId = if (clearSelection) null else state.selectedTextId,
+                selectedTextIds = if (clearSelection) emptySet() else state.selectedTextIds,
+                inlineEditingTextId = if (clearSelection) null else state.inlineEditingTextId,
                 selectedImageId = if (clearSelection) null else state.selectedImageId,
                 selectedAnnotationId = if (clearSelection) null else state.selectedAnnotationId
             )
@@ -540,17 +552,27 @@ class PdfEditorViewModel(application: Application) : AndroidViewModel(applicatio
             inlineEditUndoRecordedForId = blockId
         }
         mutateTextBlock(blockId) { blk ->
-            val lineCount = newText.lines().size.coerceAtLeast(1)
-            val safeFont = safeFinite(blk.fontSize, 12f).coerceIn(7f, 72f)
-            val pageH = safeFinite(_uiState.value.pageHeightPt, 842f).coerceAtLeast(400f)
-            val lineMult = safeFinite(blk.lineSpacingMultiplier, 1.28f).coerceIn(0.95f, 2.5f)
-            val estHeight = (lineCount * (safeFont * lineMult * 1.15f) / pageH).coerceIn(0.03f, 0.72f)
+            val estHeight = estimateTextBlockHeightNorm(blk, newText)
             blk.copy(
                 text = newText,
                 height = maxOf(safeFinite(blk.height, 0.04f), estHeight),
                 isModified = true
             )
         }
+    }
+
+    private fun estimateTextBlockHeightNorm(blk: EditableTextBlock, text: String): Float {
+        val safeFont = safeFinite(blk.fontSize, 12f).coerceIn(7f, 72f)
+        val pageW = safeFinite(_uiState.value.pageWidthPt, 595f).coerceAtLeast(300f)
+        val pageH = safeFinite(_uiState.value.pageHeightPt, 842f).coerceAtLeast(400f)
+        val boxWidthPt = (safeFinite(blk.width, 0.30f).coerceIn(0.08f, 0.96f) * pageW).coerceAtLeast(36f)
+        val charWidthPt = (safeFont * (0.56f + safeFinite(blk.letterSpacingEm, 0f).coerceAtLeast(0f))).coerceAtLeast(4f)
+        val charsPerLine = (boxWidthPt / charWidthPt).toInt().coerceAtLeast(4)
+        val visualLines = text.split('\n').sumOf { line ->
+            ((line.length + charsPerLine - 1) / charsPerLine).coerceAtLeast(1)
+        }.coerceAtLeast(1)
+        val lineMult = safeFinite(blk.lineSpacingMultiplier, 1.28f).coerceIn(0.95f, 2.5f)
+        return (visualLines * (safeFont * lineMult * 1.15f) / pageH).coerceIn(0.03f, 0.78f)
     }
 
     fun finishInlineTextEditing() {
@@ -728,11 +750,12 @@ class PdfEditorViewModel(application: Application) : AndroidViewModel(applicatio
             state.copy(
                 textBlocksByPage = updated,
                 selectedTextId = block.id,
+                selectedTextIds = setOf(block.id),
                 selectedImageId = null,
                 selectedAnnotationId = null,
                 toolMode = if (state.editAllActive) EditorToolMode.EDIT_ALL else EditorToolMode.SELECT,
                 hasUnsavedChanges = true,
-                inlineStatusMessage = "Added text block. Tap Edit or drag handles to adjust."
+                inlineStatusMessage = "Added text block. Type directly or drag handles to adjust."
             )
         }
         return block
@@ -761,10 +784,7 @@ class PdfEditorViewModel(application: Application) : AndroidViewModel(applicatio
         Log.d(TAG, "updateTextBlockContent: id=$blockId, oldChars=${target.text.length}, newChars=${sanitizedText.length}")
         recordUndoCheckpoint()
         mutateTextBlock(target.id) { blk ->
-            val lineCount = sanitizedText.lines().size.coerceAtLeast(1)
-            val safeFont = safeFinite(blk.fontSize, 12f).coerceIn(7f, 64f)
-            val pageH = safeFinite(_uiState.value.pageHeightPt, 842f).coerceAtLeast(400f)
-            val estHeight = (lineCount * (safeFont * 1.45f) / pageH).coerceIn(0.03f, 0.55f)
+            val estHeight = estimateTextBlockHeightNorm(blk, sanitizedText)
             blk.copy(
                 text = sanitizedText,
                 height = maxOf(safeFinite(blk.height, 0.04f), estHeight),
