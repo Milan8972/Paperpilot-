@@ -153,16 +153,10 @@ public sealed class PdfTextContentEditor
                     streamReplacements = ReplaceTokensInSequence(sequence, searchTarget, replacement);
                     if (streamReplacements > 0)
                     {
-                        using var ms = new MemoryStream();
-                        var writer = new ContentWriter(ms);
-                        foreach (var obj in sequence)
-                        {
-                            writer.WriteObject(obj);
-                        }
-
+                        byte[] updatedBytes = sequence.ToContent();
                         page.Contents.Elements.Clear();
                         var newContent = page.Contents.AppendContent();
-                        newContent.CreateStream(ms.ToArray());
+                        newContent.CreateStream(updatedBytes);
                         usedDirectStreamEdit = true;
                     }
                 }
@@ -191,12 +185,10 @@ public sealed class PdfTextContentEditor
                     var seq = ContentReader.ReadContent(page);
                     if (ReplaceTokensInSequence(seq, searchTarget, string.Empty) > 0)
                     {
-                        using var ms = new MemoryStream();
-                        var writer = new ContentWriter(ms);
-                        foreach (var obj in seq) writer.WriteObject(obj);
+                        byte[] clearedBytes = seq.ToContent();
                         page.Contents.Elements.Clear();
                         var newContent = page.Contents.AppendContent();
-                        newContent.CreateStream(ms.ToArray());
+                        newContent.CreateStream(clearedBytes);
                     }
                 }
                 catch { }

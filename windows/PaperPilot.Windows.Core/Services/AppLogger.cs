@@ -6,9 +6,11 @@ namespace PaperPilot.Windows.Services;
 public static class AppLogger
 {
     private static readonly object Sync = new();
-    private static readonly string LogPath = Path.Combine(
+    public static string LogDirectory { get; } = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "PaperPilot", "logs", "paperpilot.log");
+        "PaperPilot", "logs");
+
+    private static readonly string LogPath = Path.Combine(LogDirectory, "paperpilot.log");
 
     public static void Info(string message) => Write("INFO", message);
     public static void Error(string message, Exception? ex = null) =>
