@@ -1,0 +1,285 @@
+name: PaperPilot Windows EXE Build & Release
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "windows/**"
+      - ".github/workflows/windows-release.yml"
+    tags:
+      - "v*-win*"
+      - "win-v*"
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Optional version tag (e.g. v1.0.0). Leave empty for v1.0.0-win.<short-sha>."
+        required: false
+        default: ""
+        type: string
+      publish_release:
+        description: "Create or update a GitHub Release with the verified Windows ZIP & Setup EXE"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: paperpilot-windows-release-${{ inputs.release_tag || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  windows-build-and-package:
+    name: Build, Test & Package PaperPilot.exe (Windows x64)
+    runs-on: windows-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve Windows Version & Release Tag
+        id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_FULL: ${{ github.ref }}
+          REF_NAME: ${{ github.ref_name }}
+          COMMIT_SHA: ${{ github.sha }}
+          INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
+        shell: pwsh
+        run: |
+          $shortSha = $env:COMMIT_SHA.Substring(0, 7)
+          if ($env:EVENT_NAME -eq "push" -and $env:REF_FULL -like "refs/tags/*") {
+            $tag = $env:REF_NAME.Trim()
+          } elseif ($env:EVENT_NAME -eq "workflow_dispatch" -and -not [string]::IsNullOrWhiteSpace($env:INPUT_RELEASE_TAG)) {
+            $tag = $env:INPUT_RELEASE_TAG.Trim()
+          } else {
+            $tag = "v1.0.0-win.$shortSha"
+          }
+
+          $cleanVer = $tag -replace '^(win-)?v', ''
+          if ($cleanVer -match '^(\d+)\.(\d+)\.(\d+)') {
+            $assemblyVersion = "$($Matches[1]).$($Matches[2]).$($Matches[3])"
+          } else {
+            $assemblyVersion = "1.0.0"
+          }
+
+          $isPrerelease = if ($tag -like "*-*") { "true" } else { "false" }
+
+          echo "release_tag=$tag" >> $env:GITHUB_OUTPUT
+          echo "version=$cleanVer" >> $env:GITHUB_OUTPUT
+          echo "assembly_version=$assemblyVersion" >> $env:GITHUB_OUTPUT
+          echo "is_prerelease=$isPrerelease" >> $env:GITHUB_OUTPUT
+          Write-Host "Resolved tag=$tag version=$cleanVer assembly=$assemblyVersion prerelease=$isPrerelease"
+
+      - name: Setup .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Cache NuGet Packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-paperpilot-win-${{ hashFiles('windows/**/*.csproj') }}
+          restore-keys: nuget-paperpilot-win-
+
+      - name: Restore Windows Projects
+        shell: pwsh
+        run: |
+          dotnet --info
+          dotnet restore windows/PaperPilot.Windows.Tests/PaperPilot.Windows.Tests.csproj
+          dotnet restore windows/PaperPilot.Windows/PaperPilot.Windows.csproj -r win-x64
+
+      - name: Run PaperPilot Core Engine & Persistence Unit Tests
+        shell: pwsh
+        run: |
+          dotnet test windows/PaperPilot.Windows.Tests/PaperPilot.Windows.Tests.csproj `
+            -c Release `
+            --no-restore `
+            --verbosity normal `
+            --logger "trx;LogFileName=paperpilot-windows-tests.trx"
+
+      - name: Publish Self-Contained PaperPilot.exe (win-x64)
+        env:
+          ASSEMBLY_VERSION: ${{ steps.meta.outputs.assembly_version }}
+        shell: pwsh
+        run: |
+          $publishDir = "artifacts/PaperPilot-Windows-x64"
+          if (Test-Path $publishDir) { Remove-Item -Recurse -Force $publishDir }
+
+          dotnet publish windows/PaperPilot.Windows/PaperPilot.Windows.csproj `
+            -c Release `
+            -r win-x64 `
+            --self-contained true `
+            -p:Platform=x64 `
+            -p:RuntimeIdentifierOverride=win-x64 `
+            -p:WindowsPackageType=None `
+            -p:WindowsAppSDKSelfContained=true `
+            -p:Version=$env:ASSEMBLY_VERSION `
+            -o $publishDir
+
+      - name: Verify Published PaperPilot.exe & Dependencies
+        shell: pwsh
+        run: |
+          $publishDir = "artifacts/PaperPilot-Windows-x64"
+          $exePath = Join-Path $publishDir "PaperPilot.exe"
+          $coreDll = Join-Path $publishDir "PaperPilot.Windows.Core.dll"
+          $icoPath = Join-Path $publishDir "PaperPilot.ico"
+
+          if (-not (Test-Path $exePath)) { throw "ERROR: PaperPilot.exe was not produced at $exePath" }
+          if (-not (Test-Path $coreDll)) { throw "ERROR: PaperPilot.Windows.Core.dll missing at $coreDll" }
+          if (-not (Test-Path $icoPath)) { throw "ERROR: PaperPilot.ico missing at $icoPath" }
+
+          $exeItem = Get-Item $exePath
+          if ($exeItem.Length -lt 65536) {
+            throw "ERROR: PaperPilot.exe is unexpectedly small ($($exeItem.Length) bytes)."
+          }
+
+          # Validate Windows PE MZ header
+          $bytes = [System.IO.File]::ReadAllBytes($exePath)
+          if ($bytes[0] -ne 0x4D -or $bytes[1] -ne 0x5A) {
+            throw "ERROR: PaperPilot.exe does not start with a valid Windows PE (MZ) header."
+          }
+
+          $fileCount = (Get-ChildItem -Path $publishDir -Recurse -File).Count
+          Write-Host "Verified PaperPilot.exe ($($exeItem.Length) bytes, MZ header OK, $fileCount distribution files)."
+
+      - name: Package PaperPilot-Windows-Release.zip & Inno Setup Installer EXE
+        id: package
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+          ASSEMBLY_VERSION: ${{ steps.meta.outputs.assembly_version }}
+        shell: pwsh
+        run: |
+          $outDir = "release-output"
+          if (Test-Path $outDir) { Remove-Item -Recurse -Force $outDir }
+          New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+
+          $publishDir = (Resolve-Path "artifacts/PaperPilot-Windows-x64").Path
+          $zipPath = Join-Path (Resolve-Path $outDir).Path "PaperPilot-Windows-Release.zip"
+          Compress-Archive -Path "$publishDir\*" -DestinationPath $zipPath -Force
+          if (-not (Test-Path $zipPath) -or (Get-Item $zipPath).Length -lt 1048576) {
+            throw "ERROR: PaperPilot-Windows-Release.zip is missing or too small."
+          }
+
+          # Build Inno Setup installer EXE
+          $issPath = (Resolve-Path "windows/packaging/installer/PaperPilot.iss").Path
+          $setupBase = "PaperPilot-$($env:VERSION)-win-x64-Setup"
+          $iscc = Get-Command iscc.exe -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source
+          if (-not $iscc -and (Test-Path "C:\Program Files (x86)\Inno Setup 6\ISCC.exe")) {
+            $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          }
+          if (-not $iscc) {
+            choco install innosetup --no-progress -y
+            $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          }
+          if (-not (Test-Path $iscc)) {
+            throw "ERROR: Inno Setup compiler (ISCC.exe) unavailable."
+          }
+
+          & $iscc `
+            "/DMyAppVersion=$($env:ASSEMBLY_VERSION)" `
+            "/DSourceDir=$publishDir" `
+            "/DOutputDir=$((Resolve-Path $outDir).Path)" `
+            "/DOutputBaseFilename=$setupBase" `
+            $issPath
+          if ($LASTEXITCODE -ne 0) {
+            throw "ERROR: Inno Setup failed with exit code $LASTEXITCODE"
+          }
+
+          $setupExe = "$setupBase.exe"
+          $setupExeFull = Join-Path (Resolve-Path $outDir).Path $setupExe
+          if (-not (Test-Path $setupExeFull) -or (Get-Item $setupExeFull).Length -lt 1048576) {
+            throw "ERROR: Setup installer EXE missing or unexpectedly small: $setupExeFull"
+          }
+
+          # Generate SHA256SUMS.txt
+          $files = Get-ChildItem -Path $outDir -File | Sort-Object Name
+          $hashes = foreach ($f in $files) {
+            $h = (Get-FileHash -Path $f.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$h  $($f.Name)"
+          }
+          Set-Content -Path (Join-Path $outDir "SHA256SUMS.txt") -Value $hashes -Encoding ASCII
+          Get-Content (Join-Path $outDir "SHA256SUMS.txt")
+
+          echo "zip_name=PaperPilot-Windows-Release.zip" >> $env:GITHUB_OUTPUT
+          echo "setup_exe_name=$setupExe" >> $env:GITHUB_OUTPUT
+
+      - name: Upload Windows Release Artifact (PaperPilot-Windows-EXE-Release)
+        uses: actions/upload-artifact@v4
+        with:
+          name: PaperPilot-Windows-EXE-Release
+          path: release-output/
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Upload Test Results Artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: PaperPilot-Windows-Test-Results
+          path: windows/PaperPilot.Windows.Tests/TestResults/
+          retention-days: 14
+          if-no-files-found: ignore
+
+      - name: Create or Update GitHub Release Safely (Idempotent)
+        if: >-
+          (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) ||
+          (github.event_name == 'workflow_dispatch' && inputs.publish_release == true)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          RELEASE_TAG: ${{ steps.meta.outputs.release_tag }}
+          IS_PRERELEASE: ${{ steps.meta.outputs.is_prerelease }}
+          ZIP_NAME: ${{ steps.package.outputs.zip_name }}
+          SETUP_EXE_NAME: ${{ steps.package.outputs.setup_exe_name }}
+          COMMIT_SHA: ${{ github.sha }}
+        shell: pwsh
+        run: |
+          $tag = $env:RELEASE_TAG
+          $notesFile = "windows-release-notes.md"
+          $checksums = Get-Content "release-output/SHA256SUMS.txt" -Raw
+          @"
+          ## PaperPilot Windows Desktop ($tag)
+
+          **Your PDF workspace — Work smarter with 20 powerful local PDF tools.**
+
+          - **Target:** Windows 10 / Windows 11 (x64), Self-Contained WinUI 3 (.NET 8)
+          - **Commit:** ``$($env:COMMIT_SHA)``
+          - **Portable Distribution:** ``$($env:ZIP_NAME)`` (extract & launch ``PaperPilot.exe``)
+          - **Installer:** ``$($env:SETUP_EXE_NAME)``
+
+          ### SHA-256 Checksums
+          ``````text
+          $checksums``````
+          "@ | Set-Content -Path $notesFile -Encoding UTF8
+
+          $assets = @(
+            "release-output/$($env:ZIP_NAME)",
+            "release-output/$($env:SETUP_EXE_NAME)",
+            "release-output/SHA256SUMS.txt"
+          )
+
+          # Check if release already exists without ever deleting it
+          gh release view $tag --repo $env:GITHUB_REPOSITORY 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            Write-Host "Release $tag already exists — updating metadata and replacing assets with --clobber."
+            $editArgs = @("release", "edit", $tag, "--repo", $env:GITHUB_REPOSITORY, "--title", "PaperPilot Windows $tag", "--notes-file", $notesFile)
+            if ($env:IS_PRERELEASE -eq "true") { $editArgs += "--prerelease" } else { $editArgs += "--prerelease=false" }
+            & gh @editArgs
+            if ($LASTEXITCODE -ne 0) { throw "gh release edit failed." }
+            & gh release upload $tag @assets --repo $env:GITHUB_REPOSITORY --clobber
+            if ($LASTEXITCODE -ne 0) { throw "gh release upload --clobber failed." }
+          } else {
+            Write-Host "Creating new GitHub Release $tag."
+            $createArgs = @("release", "create", $tag, "--repo", $env:GITHUB_REPOSITORY, "--title", "PaperPilot Windows $tag", "--notes-file", $notesFile, "--target", $env:COMMIT_SHA)
+            if ($env:IS_PRERELEASE -eq "true") { $createArgs += "--prerelease" }
+            $createArgs += $assets
+            & gh @createArgs
+            if ($LASTEXITCODE -ne 0) { throw "gh release create failed." }
+          }

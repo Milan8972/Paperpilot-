@@ -33,23 +33,34 @@ PaperPilot is a **100% free**, local-first PDF suite featuring a native **Androi
 19. PDF Templates (Letters, Applications, Business Forms, Invoices, Reports, Personal, Checklists & Blank)
 20. **Bulk Sign PDF** (multi-PDF SAF queue, transparent PNG/JPG upload, touchscreen draw, styled typed signatures, saved signature library, background removal & crop editor, live drag-and-drop PDF placement, per-PDF overrides, batch progress/retry, and individual PDF or ZIP export)
 
-## Automatic GitHub Debug, APK, AAB & Windows EXE Builds
+## PaperPilot Windows Desktop (`windows/PaperPilot.Windows.sln`)
 
-Pushing this repository to GitHub automatically triggers **GitHub Actions** (`.github/workflows/auto-debug-build.yml`):
+PaperPilot includes a complete, native **Windows 10 / Windows 11 (x64)** desktop application built with **C#, .NET 8, WinUI 3 (Windows App SDK 1.6), XAML, and MVVM**:
 
-1. **Auto-Debug Android**:
-   - Restores `debug.keystore` automatically from `debug.keystore.base64` and prepares `.env`.
-   - Runs all unit & Robolectric acceptance tests (`./gradlew :app:testDebugUnitTest`).
-   - Runs Android Lint diagnostics (`./gradlew :app:lintDebug`).
-   - Builds and uploads downloadable **Debug APK** (`PaperPilot-Android-Debug-APK`), **Debug AAB** (`PaperPilot-Android-Debug-AAB`), and **Test + Lint Debug Reports** (`PaperPilot-Android-Debug-Reports`).
-2. **Auto-Debug Windows EXE**:
-   - Runs on `windows-latest` with `.NET 8`, builds `windows/PaperPilot.Windows/PaperPilot.Windows.csproj`, and uploads `PaperPilot-Windows-Debug-EXE` (`PaperPilot.exe`).
-3. **Signed Release Builds (`.github/workflows/release-build.yml`)**:
+- **Strict Light & Dark Desktop Dashboard:** Replicates the PaperPilot workspace layout with live Light/Dark/System theme switching, native title bar & icon, left sidebar (`Home`, `All Documents`, `Recent`, `Favorites`, `PDF Tools`, `Settings`), drag-and-drop PDF drop zone, 10 Quick Actions, real SQLite-backed Recent Documents & Activity Log, dynamic circular Storage Usage card, and `100% Offline` privacy card.
+- **20 Local PDF Tools (`PaperPilot.Windows.Core`):** Read & Render (`Windows.Data.Pdf`), Edit Text, Annotate, Organize/Rotate, Merge, Split, Compress, Convert (DOCX/XLSX/TXT/HTML/PNG & DOCX→PDF), Scan Images to PDF, Offline Windows OCR (`Windows.Media.Ocr`), Sign & Fill, Bulk Sign, Fillable Forms, Protect & Metadata Scrub, Permanent Redaction (with zero-match verification), Watermark & Page Numbers, Compare PDF (+ report), Offline Local Analyzer, Templates, and Batch Processing.
+- **Automated xUnit Test Suite (`windows/PaperPilot.Windows.Tests`):** Covers core PDF engine operations, original file preservation, error handling, SQLite persistence, and dynamic storage calculation.
+
+### Building & Testing Windows Locally (Windows 10/11 + .NET 8 SDK)
+
+```powershell
+dotnet test windows/PaperPilot.Windows.Tests/PaperPilot.Windows.Tests.csproj -c Release
+dotnet publish windows/PaperPilot.Windows/PaperPilot.Windows.csproj -c Release -r win-x64 --self-contained true -p:Platform=x64 -p:RuntimeIdentifierOverride=win-x64 -p:WindowsPackageType=None -p:WindowsAppSDKSelfContained=true -o artifacts/PaperPilot-Windows-x64
+```
+
+## Automatic GitHub Actions Builds & Releases
+
+1. **Windows-Only EXE Release (`.github/workflows/windows-release.yml`):**
+   - Runs on `windows-latest` with `.NET 8`, executes `PaperPilot.Windows.Tests`, publishes self-contained `PaperPilot.exe` (`win-x64`), validates the Windows PE header, packages `PaperPilot-Windows-Release.zip` + Inno Setup `.exe` installer + `SHA256SUMS.txt`, uploads artifact **`PaperPilot-Windows-EXE-Release`**, and safely creates/updates GitHub Releases when triggered by a tag or `workflow_dispatch` (`publish_release=true`).
+2. **Auto-Debug Builds (`.github/workflows/auto-debug-build.yml`):**
+   - Builds and uploads downloadable Android Debug APK/AAB and Windows Debug EXE artifacts on push to `main`.
+3. **Combined Multi-Platform Release (`.github/workflows/release-build.yml`):**
    - Triggered on version tags (`git tag v1.0.0 && git push --tags`) or manually from the **Actions** tab.
    - To enable signed Play Store `.aab` / `.apk` releases, add `RELEASE_KEYSTORE_BASE64`, `STORE_PASSWORD`, and `KEY_PASSWORD` under **GitHub Repository → Settings → Secrets and variables → Actions**.
 
 ## Documentation
 
+- [Windows Desktop Implementation, Testing & Limitations Report](docs/WINDOWS_IMPLEMENTATION_REPORT.md)
 - [Master Test Report & Tool Checklist](docs/TOOL_CHECKLIST.md)
 - [Library & Licensing Report](docs/LIBRARY_LICENSING_REPORT.md)
 - [Architecture Specification](docs/ARCHITECTURE.md)

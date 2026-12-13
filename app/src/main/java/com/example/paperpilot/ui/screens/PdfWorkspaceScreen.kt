@@ -127,7 +127,8 @@ fun PdfWorkspaceScreen(
     onAddFormField: (String, FormFieldType, Float, Float, Boolean, String, List<String>) -> Unit,
     onFillFormFields: (Map<String, String>) -> Unit,
     onRunRedaction: (String, String, Boolean) -> Unit,
-    onApplyPageDesign: (String, Float, Float, Boolean, String, Int, String, String, Boolean, Boolean) -> Unit
+    onApplyPageDesign: (String, Float, Float, Boolean, String, Int, String, String, Boolean, Boolean) -> Unit,
+    onApplyBulkPageNumbers: (com.example.paperpilot.engine.PageNumberConfig) -> Unit = {}
 ) {
     var activeMode by remember(initialMode) { mutableStateOf(initialMode) }
     var tapXFraction by remember { mutableFloatStateOf(0.14f) }
@@ -312,6 +313,7 @@ fun PdfWorkspaceScreen(
                     onFillFormFields = onFillFormFields,
                     onRunRedaction = onRunRedaction,
                     onApplyPageDesign = onApplyPageDesign,
+                    onApplyBulkPageNumbers = onApplyBulkPageNumbers,
                     modifier = Modifier.weight(1f).fillMaxHeight()
                 )
             }
@@ -346,6 +348,7 @@ fun PdfWorkspaceScreen(
                     onFillFormFields = onFillFormFields,
                     onRunRedaction = onRunRedaction,
                     onApplyPageDesign = onApplyPageDesign,
+                    onApplyBulkPageNumbers = onApplyBulkPageNumbers,
                     modifier = Modifier.fillMaxWidth().weight(0.95f)
                 )
             }
@@ -463,6 +466,7 @@ private fun WorkspaceInspectorPanel(
     onFillFormFields: (Map<String, String>) -> Unit,
     onRunRedaction: (String, String, Boolean) -> Unit,
     onApplyPageDesign: (String, Float, Float, Boolean, String, Int, String, String, Boolean, Boolean) -> Unit,
+    onApplyBulkPageNumbers: (com.example.paperpilot.engine.PageNumberConfig) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -853,77 +857,15 @@ private fun WorkspaceInspectorPanel(
             }
 
             WorkspaceMode.DESIGN -> {
-                var designTab by remember { mutableStateOf(0) } // 0: Watermark, 1: Page Number & Headers
-                var wmText by remember { mutableStateOf("CONFIDENTIAL") }
-                var wmOpacity by remember { mutableFloatStateOf(0.35f) }
-                var wmSize by remember { mutableFloatStateOf(42f) }
-                var addPageNums by remember { mutableStateOf(true) }
-                var batesPrefix by remember { mutableStateOf("PP-") }
-                var header by remember { mutableStateOf("") }
-                var footer by remember { mutableStateOf("") }
-                var border by remember { mutableStateOf(false) }
-                var tintBg by remember { mutableStateOf(false) }
-
-                Text("Watermark & Page Number (Tool 14)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(selected = designTab == 0, onClick = { designTab = 0 }, label = { Text("Watermark") })
-                    FilterChip(selected = designTab == 1, onClick = { designTab = 1 }, label = { Text("Page Number & Headers") })
-                }
-
-                if (designTab == 0) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1.3f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedTextField(
-                                value = wmText,
-                                onValueChange = { wmText = it },
-                                label = { Text("Watermark Text") },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                            Text("Opacity: ${(wmOpacity * 100).toInt()}%", style = MaterialTheme.typography.labelMedium)
-                            Slider(value = wmOpacity, onValueChange = { wmOpacity = it }, valueRange = 0.08f..0.75f)
-                            Text("Font Size: ${wmSize.toInt()} pt", style = MaterialTheme.typography.labelMedium)
-                            Slider(value = wmSize, onValueChange = { wmSize = it }, valueRange = 18f..72f)
-                        }
-                        // Live diagonal watermark preview card matching Reference Tool #15
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = Color.White,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                            modifier = Modifier.weight(0.75f).height(148.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                                Text(
-                                    text = wmText.ifBlank { "PREVIEW" },
-                                    color = Color(0xFFDC4C5B).copy(alpha = wmOpacity),
-                                    fontWeight = FontWeight.ExtraBold,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    maxLines = 1,
-                                    modifier = Modifier.graphicsLayer(rotationZ = -35f)
-                                )
-                            }
-                        }
+                com.example.paperpilot.ui.tools.WatermarkAndPageNumberWorkspacePanel(
+                    totalPages = state.totalPages.coerceAtLeast(1),
+                    initialTab = 0,
+                    isProcessing = state.isProcessing,
+                    onApplyBulkPageNumbers = onApplyBulkPageNumbers,
+                    onApplyWatermarkAndDesign = { wmText, wmOpacity, wmSize, batesPrefix, batesStart, header, footer, border, tintBg ->
+                        onApplyPageDesign(wmText, wmOpacity, wmSize, false, batesPrefix, batesStart, header, footer, border, tintBg)
                     }
-                } else {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(value = batesPrefix, onValueChange = { batesPrefix = it }, label = { Text("Bates Prefix") }, singleLine = true, modifier = Modifier.weight(1f))
-                        OutlinedTextField(value = header, onValueChange = { header = it }, label = { Text("Header") }, singleLine = true, modifier = Modifier.weight(1f))
-                    }
-                    OutlinedTextField(value = footer, onValueChange = { footer = it }, label = { Text("Footer Text") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        FilterChip(selected = addPageNums, onClick = { addPageNums = !addPageNums }, label = { Text("Page #") })
-                        FilterChip(selected = border, onClick = { border = !border }, label = { Text("Border") })
-                        FilterChip(selected = tintBg, onClick = { tintBg = !tintBg }, label = { Text("Paper Tint") })
-                    }
-                }
-                Button(
-                    onClick = { onApplyPageDesign(wmText, wmOpacity, wmSize, addPageNums, batesPrefix, 1, header, footer, border, tintBg) },
-                    modifier = Modifier.fillMaxWidth().testTag("apply_page_design_button")
-                ) { Text("Apply Page Design to Document") }
+                )
             }
         }
     }

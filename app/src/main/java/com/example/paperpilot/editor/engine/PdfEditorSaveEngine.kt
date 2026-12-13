@@ -107,7 +107,16 @@ object PdfEditorSaveEngine {
 
                 for (pageIndex in touchedPages) {
                     val page = doc.getPage(pageIndex)
-                    val box = page.cropBox ?: page.mediaBox
+                    val box = page.cropBox ?: page.mediaBox ?: PDRectangle.A4
+                    val rawW = box.width.takeIf { it.isFinite() && it > 1f } ?: PDRectangle.A4.width
+                    val rawH = box.height.takeIf { it.isFinite() && it > 1f } ?: PDRectangle.A4.height
+                    val llx = box.lowerLeftX.takeIf { it.isFinite() } ?: 0f
+                    val lly = box.lowerLeftY.takeIf { it.isFinite() } ?: 0f
+                    val rotation = PdfObjectInspector.normalizeRotation(page.rotation)
+                    val visualW = if (rotation == 90 || rotation == 270) rawH else rawW
+                    val visualH = if (rotation == 90 || rotation == 270) rawW else rawH
+                    val visualBox = PDRectangle(0f, 0f, visualW, visualH)
+
                     val pageBlocks = textBlocksByPage[pageIndex].orEmpty()
                     val pageImages = imagesByPage[pageIndex].orEmpty()
                     val pageAnnotations = annotationsByPage[pageIndex].orEmpty()
@@ -149,7 +158,14 @@ object PdfEditorSaveEngine {
                         .toSet()
 
                     if (textsToStrip.isNotEmpty() || xObjectsToRemove.isNotEmpty()) {
-                        rewritePageContentStream(doc, page, textsToStrip, xObjectsToRemove)
+                        try {
+                            rewritePageContentStream(doc, page, textsToStrip, xObjectsToRemove)
+                        } catch (e: Exception) {
+                            android.util.Log.w(
+                                "PdfEditorSaveEngine",
+                                "Content-stream token surgery skipped on page $pageIndex (${e.message}); falling back to clean overlay mask."
+                            )
+                        }
                     }
 
                     // 2. Cleanly clear original bounding boxes for OCR/fallback text edits so zero ghosting appears
@@ -158,16 +174,23 @@ object PdfEditorSaveEngine {
                     }
                     if (coverRects.isNotEmpty()) {
                         PDPageContentStream(doc, page, PDPageContentStream.AppendMode.APPEND, true, true).use { cs ->
+                            cs.saveGraphicsState()
+                            applyVisualPageTransform(cs, llx, lly, rawW, rawH, rotation)
                             cs.setNonStrokingColor(255, 255, 255)
                             for (blk in coverRects) {
                                 val pad = 1.5f
-                                val rx = (box.lowerLeftX + blk.origX * box.width - pad).coerceAtLeast(box.lowerLeftX)
-                                val rw = (blk.origWidth * box.width + pad * 2f).coerceAtMost(box.width)
-                                val rh = (blk.origHeight * box.height + pad * 2f).coerceAtMost(box.height)
-                                val ry = (box.lowerLeftY + box.height * (1f - blk.origY) - rh + pad).coerceAtLeast(box.lowerLeftY)
+                                val ox = finiteOr(blk.origX, 0.05f).coerceIn(0f, 0.99f)
+                                val oy = finiteOr(blk.origY, 0.05f).coerceIn(0f, 0.99f)
+                                val ow = finiteOr(blk.origWidth, 0.10f).coerceIn(0.01f, 1f)
+                                val oh = finiteOr(blk.origHeight, 0.03f).coerceIn(0.01f, 1f)
+                                val rx = (ox * visualW - pad).coerceAtLeast(0f)
+                                val rw = (ow * visualW + pad * 2f).coerceAtMost(visualW)
+                                val rh = (oh * visualH + pad * 2f).coerceAtMost(visualH)
+                                val ry = (visualH * (1f - oy) - rh + pad).coerceAtLeast(0f)
                                 cs.addRect(rx, ry, rw, rh)
                                 cs.fill()
                             }
+                            cs.restoreGraphicsState()
                         }
                     }
 
@@ -183,14 +206,17 @@ object PdfEditorSaveEngine {
                             } else {
                                 JPEGFactory.createFromImage(doc, bmp, 0.94f)
                             }
-                            val drawW = (imgObj.width * box.width).coerceIn(12f, box.width)
-                            val drawH = (imgObj.height * box.height).coerceIn(8f, box.height)
-                            val drawX = (box.lowerLeftX + imgObj.x * box.width).coerceIn(box.lowerLeftX, box.upperRightX - drawW)
-                            val drawY = (box.lowerLeftY + box.height * (1f - imgObj.y) - drawH).coerceIn(box.lowerLeftY, box.upperRightY - drawH)
+                            val minImgW = minOf(12f, visualW)
+                            val minImgH = minOf(8f, visualH)
+                            val drawW = (finiteOr(imgObj.width, 0.25f) * visualW).coerceIn(minImgW, visualW)
+                            val drawH = (finiteOr(imgObj.height, 0.20f) * visualH).coerceIn(minImgH, visualH)
+                            val drawX = (finiteOr(imgObj.x, 0.1f) * visualW).coerceIn(0f, (visualW - drawW).coerceAtLeast(0f))
+                            val drawY = (visualH * (1f - finiteOr(imgObj.y, 0.1f)) - drawH).coerceIn(0f, (visualH - drawH).coerceAtLeast(0f))
 
                             PDPageContentStream(doc, page, PDPageContentStream.AppendMode.APPEND, true, true).use { cs ->
                                 cs.saveGraphicsState()
-                                val normalizedRot = imgObj.rotationDeg % 360f
+                                applyVisualPageTransform(cs, llx, lly, rawW, rawH, rotation)
+                                val normalizedRot = finiteOr(imgObj.rotationDeg, 0f) % 360f
                                 if (normalizedRot != 0f) {
                                     val cx = drawX + drawW / 2f
                                     val cy = drawY + drawH / 2f
@@ -213,10 +239,13 @@ object PdfEditorSaveEngine {
                     // 4. Write all edited / newly added text blocks directly into the PDF content stream
                     if (blocksToRender.isNotEmpty()) {
                         PDPageContentStream(doc, page, PDPageContentStream.AppendMode.APPEND, true, true).use { cs ->
+                            cs.saveGraphicsState()
+                            applyVisualPageTransform(cs, llx, lly, rawW, rawH, rotation)
                             for (blk in blocksToRender) {
-                                writeEditableTextBlock(cs, page, box, blk)
+                                writeEditableTextBlock(cs, page, visualBox, llx, lly, rawW, rawH, rotation, blk)
                                 textEditsApplied++
                             }
+                            cs.restoreGraphicsState()
                         }
                     }
                     textEditsApplied += modifiedOrDeletedNativeText.count { it.isDeleted }
@@ -262,6 +291,56 @@ object PdfEditorSaveEngine {
         }
     }
 
+    private fun finiteOr(value: Float, fallback: Float): Float =
+        if (value.isFinite()) value else fallback
+
+    private fun applyVisualPageTransform(
+        cs: PDPageContentStream,
+        llx: Float,
+        lly: Float,
+        rawW: Float,
+        rawH: Float,
+        rotation: Int
+    ) {
+        val m = when (rotation) {
+            90 -> com.tom_roush.pdfbox.util.Matrix(0f, 1f, -1f, 0f, llx + rawW, lly)
+            180 -> com.tom_roush.pdfbox.util.Matrix(-1f, 0f, 0f, -1f, llx + rawW, lly + rawH)
+            270 -> com.tom_roush.pdfbox.util.Matrix(0f, -1f, 1f, 0f, llx, lly + rawH)
+            else -> com.tom_roush.pdfbox.util.Matrix(1f, 0f, 0f, 1f, llx, lly)
+        }
+        cs.transform(m)
+    }
+
+    private fun visualRectToPdfRect(
+        vx: Float,
+        vy: Float,
+        vw: Float,
+        vh: Float,
+        llx: Float,
+        lly: Float,
+        rawW: Float,
+        rawH: Float,
+        rotation: Int
+    ): PDRectangle {
+        fun mapPt(px: Float, py: Float): Pair<Float, Float> = when (rotation) {
+            90 -> Pair(llx + rawW - py, lly + px)
+            180 -> Pair(llx + rawW - px, lly + rawH - py)
+            270 -> Pair(llx + py, lly + rawH - px)
+            else -> Pair(llx + px, lly + py)
+        }
+        val corners = listOf(
+            mapPt(vx, vy),
+            mapPt(vx + vw, vy),
+            mapPt(vx, vy + vh),
+            mapPt(vx + vw, vy + vh)
+        )
+        val minX = corners.minOf { it.first }
+        val maxX = corners.maxOf { it.first }
+        val minY = corners.minOf { it.second }
+        val maxY = corners.maxOf { it.second }
+        return PDRectangle(minX, minY, (maxX - minX).coerceAtLeast(1f), (maxY - minY).coerceAtLeast(1f))
+    }
+
     /**
      * Rewrites a page's PDF content stream tokens to genuinely remove edited/deleted text operators
      * (Tj / TJ) and deleted/moved image XObject Do operators.
@@ -274,7 +353,7 @@ object PdfEditorSaveEngine {
     ) {
         val parser = PDFStreamParser(page)
         parser.parse()
-        val tokens = parser.tokens
+        val tokens = parser.tokens ?: return
         val outTokens = ArrayList<Any>(tokens.size)
         var changed = false
 
@@ -302,7 +381,7 @@ object PdfEditorSaveEngine {
                 tokens[i + 1] is Operator &&
                 (tokens[i + 1] as Operator).name == "Tj"
             ) {
-                val str = tok.string.trim()
+                val str = tok.string?.trim().orEmpty()
                 if (str.isNotEmpty() && targetLinesToRemove.any { line ->
                         line.equals(str, ignoreCase = false) ||
                             (str.length >= 3 && line.contains(str)) ||
@@ -325,7 +404,7 @@ object PdfEditorSaveEngine {
                 val joined = buildString {
                     for (j in 0 until tok.size()) {
                         val elem = tok.getObject(j)
-                        if (elem is COSString) append(elem.string)
+                        if (elem is COSString) append(elem.string.orEmpty())
                     }
                 }.trim()
                 if (joined.isNotEmpty() && targetLinesToRemove.any { line ->
@@ -370,18 +449,27 @@ object PdfEditorSaveEngine {
     private fun writeEditableTextBlock(
         cs: PDPageContentStream,
         page: PDPage,
-        box: PDRectangle,
+        visualBox: PDRectangle,
+        llx: Float,
+        lly: Float,
+        rawW: Float,
+        rawH: Float,
+        rotation: Int,
         blk: EditableTextBlock
     ) {
         val font = resolveFont(blk.fontChoice, blk.bold, blk.italic)
-        val fontSize = blk.fontSize.coerceIn(7f, 72f)
+        val fontSize = finiteOr(blk.fontSize, 12f).coerceIn(7f, 72f)
         val r = Color.red(blk.colorArgb)
         val g = Color.green(blk.colorArgb)
         val b = Color.blue(blk.colorArgb)
 
-        val blockX = box.lowerLeftX + blk.x * box.width
-        val blockW = (blk.width * box.width).coerceAtLeast(36f)
-        val topY = box.lowerLeftY + box.height * (1f - blk.y)
+        val safeX = finiteOr(blk.x, 0.05f).coerceIn(0f, 0.98f)
+        val safeY = finiteOr(blk.y, 0.05f).coerceIn(0f, 0.98f)
+        val safeW = finiteOr(blk.width, 0.25f).coerceIn(0.05f, 1f)
+
+        val blockX = visualBox.lowerLeftX + safeX * visualBox.width
+        val blockW = (safeW * visualBox.width).coerceAtLeast(minOf(36f, visualBox.width))
+        val topY = visualBox.lowerLeftY + visualBox.height * (1f - safeY)
 
         val wrappedLines = wrapTextToWidth(blk.text, font, fontSize, blockW)
         val lineLeading = fontSize * 1.28f
@@ -389,7 +477,12 @@ object PdfEditorSaveEngine {
         cs.setNonStrokingColor(r, g, b)
         cs.setStrokingColor(r, g, b)
 
-        var cursorY = (topY - fontSize).coerceIn(box.lowerLeftY + 8f, box.upperRightY - fontSize)
+        val minY = visualBox.lowerLeftY + 8f
+        val maxY = (visualBox.upperRightY - fontSize).coerceAtLeast(minY)
+        val minX = visualBox.lowerLeftX + 4f
+        val maxX = (visualBox.upperRightX - 8f).coerceAtLeast(minX)
+
+        var cursorY = (topY - fontSize).coerceIn(minY, maxY)
         for (line in wrappedLines) {
             val safe = PdfEditorAndAnnotator.sanitizeWinAnsi(line)
             val textWidth = runCatching { (font.getStringWidth(safe) / 1000f) * fontSize }.getOrDefault(0f)
@@ -397,7 +490,7 @@ object PdfEditorSaveEngine {
                 EditorTextAlignment.LEFT -> blockX
                 EditorTextAlignment.CENTER -> blockX + ((blockW - textWidth) / 2f).coerceAtLeast(0f)
                 EditorTextAlignment.RIGHT -> blockX + (blockW - textWidth).coerceAtLeast(0f)
-            }.coerceIn(box.lowerLeftX + 4f, box.upperRightX - 8f)
+            }.coerceIn(minX, maxX)
 
             cs.beginText()
             cs.setFont(font, fontSize)
@@ -408,11 +501,11 @@ object PdfEditorSaveEngine {
             if (blk.underline && safe.isNotEmpty()) {
                 cs.setLineWidth((fontSize * 0.06f).coerceIn(0.7f, 2.2f))
                 cs.moveTo(drawX, cursorY - 2f)
-                cs.lineTo((drawX + textWidth).coerceAtMost(box.upperRightX - 4f), cursorY - 2f)
+                cs.lineTo((drawX + textWidth).coerceAtMost(visualBox.upperRightX - 4f), cursorY - 2f)
                 cs.stroke()
             }
             cursorY -= lineLeading
-            if (cursorY < box.lowerLeftY + 6f) break
+            if (cursorY < visualBox.lowerLeftY + 6f) break
         }
 
         if (blk.hyperlinkUrl.isNotBlank()) {
@@ -421,9 +514,10 @@ object PdfEditorSaveEngine {
             } else {
                 "https://${blk.hyperlinkUrl}"
             }
+            val linkH = (wrappedLines.size * lineLeading).coerceAtLeast(fontSize * 1.4f)
+            val linkY = (topY - linkH).coerceAtLeast(visualBox.lowerLeftY)
             val link = PDAnnotationLink().apply {
-                val linkH = (wrappedLines.size * lineLeading).coerceAtLeast(fontSize * 1.4f)
-                rectangle = PDRectangle(blockX, (topY - linkH).coerceAtLeast(box.lowerLeftY), blockW, linkH)
+                rectangle = visualRectToPdfRect(blockX, linkY, blockW, linkH, llx, lly, rawW, rawH, rotation)
                 action = PDActionURI().apply { uri = safeUrl }
             }
             page.annotations.add(link)

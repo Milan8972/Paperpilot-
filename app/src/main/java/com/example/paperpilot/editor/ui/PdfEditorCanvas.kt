@@ -1,12 +1,16 @@
 package com.example.paperpilot.editor.ui
 
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.util.Log
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
@@ -24,6 +28,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -61,8 +66,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -103,12 +110,16 @@ import com.example.paperpilot.editor.model.ImageResizeCorner
 import com.example.paperpilot.editor.model.TextBlockOrigin
 import com.example.paperpilot.editor.viewmodel.PdfEditorUiState
 import com.example.paperpilot.engine.PdfEditorAndAnnotator
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
+
+private const val CANVAS_TAG = "PdfEditorCanvas"
 
 /**
  * Interactive PDF document viewport supporting:
@@ -136,7 +147,9 @@ fun PdfEditorCanvasWorkspace(
     ) -> Unit,
     onRecordUndoCheckpoint: () -> Unit,
     onMoveText: (String, Float, Float) -> Unit,
+    onMoveTextDelta: ((String, Float, Float) -> Unit)? = null,
     onResizeText: (String, Float, Float) -> Unit,
+    onResizeTextDelta: ((String, Float, Float) -> Unit)? = null,
     onDeleteSelectedText: () -> Unit,
     onMoveImage: (String, Float, Float) -> Unit,
     onMoveImageDelta: (String, Float, Float) -> Unit = { _, _, _ -> },
@@ -167,14 +180,31 @@ fun PdfEditorCanvasWorkspace(
     var dragCurrentNorm by remember { mutableStateOf<Offset?>(null) }
     val liveFreehandPoints = remember { mutableStateListOf<Pair<Float, Float>>() }
 
-    val pageAspect = (state.pageWidthPt / state.pageHeightPt.coerceAtLeast(1f)).coerceIn(0.45f, 1.85f)
+    val safePageW = state.pageWidthPt.takeIf { it.isFinite() && it > 1f } ?: 595f
+    val safePageH = state.pageHeightPt.takeIf { it.isFinite() && it > 1f } ?: 842f
+    val pageAspect = (safePageW / safePageH).coerceIn(0.45f, 1.85f)
+    val hasTopFloatingBar = state.selectedTextBlock != null ||
+        state.selectedImageObject != null ||
+        state.selectedAnnotation != null
 
-    Box(
+    val latestToolMode by rememberUpdatedState(state.toolMode)
+    val latestOnSelectAt by rememberUpdatedState(onSelectAt)
+    val latestOnAddTextAt by rememberUpdatedState(onAddTextAt)
+    val latestOnRequestNoteAnnotation by rememberUpdatedState(onRequestNoteAnnotation)
+    val latestOnCommitAnnotation by rememberUpdatedState(onCommitAnnotation)
+
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
             .background(cs.surfaceContainerHigh.copy(alpha = 0.55f))
     ) {
-        if (state.pageError != null && state.renderedPage == null) {
+        val viewportWidthDp = maxWidth.value.takeIf { it.isFinite() && it > 0f } ?: 360f
+        val safeZoom = state.zoomScale.takeIf { it.isFinite() }?.coerceIn(0.6f, 2.8f) ?: 1.0f
+        val baseWidthDp = ((viewportWidthDp - 28f).coerceIn(260f, 760f) * safeZoom).dp
+        val sheetWidthPx = with(density) { baseWidthDp.toPx() }.takeIf { it.isFinite() && it > 1f } ?: 320f
+        val sheetHeightPx = (sheetWidthPx / pageAspect).takeIf { it.isFinite() && it > 1f } ?: 450f
+
+        if (state.pageError != null && (state.renderedPage == null || state.renderedPage.isRecycled)) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Surface(
                     shape = RoundedCornerShape(16.dp),
@@ -190,194 +220,130 @@ fun PdfEditorCanvasWorkspace(
                 }
             }
         } else {
-            BoxWithConstraints(
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .verticalScroll(rememberScrollState())
                     .horizontalScroll(rememberScrollState())
-                    .padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 92.dp),
+                    .padding(
+                        start = 14.dp,
+                        end = 14.dp,
+                        top = if (hasTopFloatingBar) 66.dp else 10.dp,
+                        bottom = 92.dp
+                    ),
                 contentAlignment = Alignment.TopCenter
             ) {
-                val baseWidthDp = (maxWidth.value.coerceIn(300f, 760f) * state.zoomScale).dp
-                val sheetWidthPx = with(density) { baseWidthDp.toPx() }.coerceAtLeast(1f)
-                val sheetHeightPx = (sheetWidthPx / pageAspect).coerceAtLeast(1f)
-
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    // Floating Contextual Text Formatting Bar (PDNob-inspired) when a text block is selected
-                    state.selectedTextBlock?.let { selText ->
-                        FloatingTextFormattingBar(
-                            block = selText,
-                            onFontChange = { onUpdateTextStyle(it, null, null, null, null, null, null) },
-                            onSizeDelta = { delta -> onUpdateTextStyle(null, selText.fontSize + delta, null, null, null, null, null) },
-                            onColorChange = { onUpdateTextStyle(null, null, it, null, null, null, null) },
-                            onToggleBold = { onUpdateTextStyle(null, null, null, !selText.bold, null, null, null) },
-                            onToggleItalic = { onUpdateTextStyle(null, null, null, null, !selText.italic, null, null) },
-                            onToggleUnderline = { onUpdateTextStyle(null, null, null, null, null, !selText.underline, null) },
-                            onCycleAlignment = {
-                                val next = when (selText.alignment) {
-                                    EditorTextAlignment.LEFT -> EditorTextAlignment.CENTER
-                                    EditorTextAlignment.CENTER -> EditorTextAlignment.RIGHT
-                                    EditorTextAlignment.RIGHT -> EditorTextAlignment.LEFT
-                                }
-                                onUpdateTextStyle(null, null, null, null, null, null, next)
-                            },
-                            onEditText = onRequestEditSelectedText,
-                            onDelete = onDeleteSelectedText
-                        )
-                        Spacer(Modifier.height(8.dp))
-                    }
-
-                    // Floating Contextual Image / Signature Action Bar when selected
-                    state.selectedImageObject?.let { selImg ->
-                        FloatingImageActionBar(
-                            image = selImg,
-                            onReplace = onRequestReplaceSelectedImage,
-                            onRotateLeft15 = { onRotateSelectedImageBy(-15f) },
-                            onRotateRight15 = { onRotateSelectedImageBy(15f) },
-                            onRotate90 = onRotateSelectedImage,
-                            onToggleLock = onToggleImageAspectLock,
-                            onDelete = onDeleteSelectedImage
-                        )
-                        Spacer(Modifier.height(8.dp))
-                    }
-
-                    // Floating Annotation Delete Bar when an annotation is selected
-                    state.selectedAnnotation?.let { selAnn ->
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = cs.surface,
-                            shadowElevation = 4.dp,
-                            border = BorderStroke(1.dp, cs.outlineVariant),
-                            modifier = Modifier.padding(bottom = 8.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Text(
-                                    text = "${selAnn.tool.label} selected",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                IconButton(
-                                    onClick = onDeleteSelectedAnnotation,
-                                    modifier = Modifier.size(32.dp).testTag("delete_selected_annotation")
-                                ) {
-                                    Icon(Icons.Filled.DeleteOutline, contentDescription = "Delete annotation", tint = cs.error)
+                // Elevated PDF Page Sheet
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    shadowElevation = 8.dp,
+                    color = Color.White,
+                    border = BorderStroke(1.dp, cs.outlineVariant),
+                    modifier = Modifier
+                        .width(baseWidthDp)
+                        .aspectRatio(pageAspect)
+                        .testTag("pdf_editor_page_sheet")
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .pointerInput(state.currentPageIndex, sheetWidthPx, sheetHeightPx) {
+                                detectTapGestures { offset ->
+                                    val nx = (offset.x / sheetWidthPx).takeIf { it.isFinite() }?.coerceIn(0f, 1f)
+                                    val ny = (offset.y / sheetHeightPx).takeIf { it.isFinite() }?.coerceIn(0f, 1f)
+                                    if (nx == null || ny == null) {
+                                        Log.w(CANVAS_TAG, "Ignored non-finite page tap offset=$offset sheet=${sheetWidthPx}x${sheetHeightPx}")
+                                        return@detectTapGestures
+                                    }
+                                    Log.d(CANVAS_TAG, "Page sheet tap: tool=$latestToolMode, page=${state.currentPageIndex}, norm=($nx, $ny)")
+                                    when (latestToolMode) {
+                                        EditorToolMode.ADD_TEXT -> latestOnAddTextAt(nx, ny)
+                                        EditorToolMode.STICKY_NOTE -> latestOnRequestNoteAnnotation(AnnotationTool.STICKY_NOTE, nx, ny)
+                                        EditorToolMode.TEXT_COMMENT -> latestOnRequestNoteAnnotation(AnnotationTool.TEXT_BOX, nx, ny)
+                                        EditorToolMode.STAMP_APPROVED -> latestOnCommitAnnotation(
+                                            AnnotationTool.STAMP_APPROVED, nx, ny, 0.28f, 0.06f, "APPROVED", emptyList()
+                                        )
+                                        EditorToolMode.STAMP_CONFIDENTIAL -> latestOnCommitAnnotation(
+                                            AnnotationTool.STAMP_CONFIDENTIAL, nx, ny, 0.30f, 0.06f, "CONFIDENTIAL", emptyList()
+                                        )
+                                        EditorToolMode.HAND -> Unit
+                                        else -> latestOnSelectAt(nx, ny)
+                                    }
                                 }
                             }
-                        }
-                    }
-
-                    // Elevated PDF Page Sheet
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        shadowElevation = 8.dp,
-                        color = Color.White,
-                        border = BorderStroke(1.dp, cs.outlineVariant),
-                        modifier = Modifier
-                            .width(baseWidthDp)
-                            .aspectRatio(pageAspect)
-                            .testTag("pdf_editor_page_sheet")
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .pointerInput(state.toolMode, state.currentPageIndex, sheetWidthPx, sheetHeightPx) {
-                                    detectTapGestures { offset ->
-                                        val nx = (offset.x / sheetWidthPx).coerceIn(0f, 1f)
-                                        val ny = (offset.y / sheetHeightPx).coerceIn(0f, 1f)
-                                        when (state.toolMode) {
-                                            EditorToolMode.ADD_TEXT -> onAddTextAt(nx, ny)
-                                            EditorToolMode.STICKY_NOTE -> onRequestNoteAnnotation(AnnotationTool.STICKY_NOTE, nx, ny)
-                                            EditorToolMode.TEXT_COMMENT -> onRequestNoteAnnotation(AnnotationTool.TEXT_BOX, nx, ny)
-                                            EditorToolMode.STAMP_APPROVED -> onCommitAnnotation(
-                                                AnnotationTool.STAMP_APPROVED, nx, ny, 0.28f, 0.06f, "APPROVED", emptyList()
-                                            )
-                                            EditorToolMode.STAMP_CONFIDENTIAL -> onCommitAnnotation(
-                                                AnnotationTool.STAMP_CONFIDENTIAL, nx, ny, 0.30f, 0.06f, "CONFIDENTIAL", emptyList()
-                                            )
-                                            EditorToolMode.HAND -> Unit
-                                            else -> onSelectAt(nx, ny)
-                                        }
-                                    }
-                                }
-                                .pointerInput(state.toolMode, state.currentPageIndex, sheetWidthPx, sheetHeightPx) {
-                                    if (state.toolMode in setOf(
-                                            EditorToolMode.PEN,
-                                            EditorToolMode.HIGHLIGHT,
-                                            EditorToolMode.UNDERLINE,
-                                            EditorToolMode.STRIKETHROUGH,
-                                            EditorToolMode.RECTANGLE,
-                                            EditorToolMode.ARROW
-                                        )
-                                    ) {
-                                        detectDragGestures(
-                                            onDragStart = { start ->
-                                                val norm = Offset(
-                                                    (start.x / sheetWidthPx).coerceIn(0.01f, 0.99f),
-                                                    (start.y / sheetHeightPx).coerceIn(0.01f, 0.99f)
-                                                )
-                                                dragStartNorm = norm
-                                                dragCurrentNorm = norm
-                                                liveFreehandPoints.clear()
+                            .pointerInput(state.toolMode, state.currentPageIndex, sheetWidthPx, sheetHeightPx) {
+                                if (latestToolMode in setOf(
+                                        EditorToolMode.PEN,
+                                        EditorToolMode.HIGHLIGHT,
+                                        EditorToolMode.UNDERLINE,
+                                        EditorToolMode.STRIKETHROUGH,
+                                        EditorToolMode.RECTANGLE,
+                                        EditorToolMode.ARROW
+                                    )
+                                ) {
+                                    detectDragGestures(
+                                        onDragStart = { start ->
+                                            val sx = (start.x / sheetWidthPx).takeIf { it.isFinite() }?.coerceIn(0.01f, 0.99f) ?: return@detectDragGestures
+                                            val sy = (start.y / sheetHeightPx).takeIf { it.isFinite() }?.coerceIn(0.01f, 0.99f) ?: return@detectDragGestures
+                                            val norm = Offset(sx, sy)
+                                            dragStartNorm = norm
+                                            dragCurrentNorm = norm
+                                            liveFreehandPoints.clear()
+                                            liveFreehandPoints.add(norm.x to norm.y)
+                                        },
+                                        onDrag = { change, _ ->
+                                            change.consume()
+                                            val cx = (change.position.x / sheetWidthPx).takeIf { it.isFinite() }?.coerceIn(0.01f, 0.99f) ?: return@detectDragGestures
+                                            val cy = (change.position.y / sheetHeightPx).takeIf { it.isFinite() }?.coerceIn(0.01f, 0.99f) ?: return@detectDragGestures
+                                            val norm = Offset(cx, cy)
+                                            dragCurrentNorm = norm
+                                            if (latestToolMode == EditorToolMode.PEN) {
                                                 liveFreehandPoints.add(norm.x to norm.y)
-                                            },
-                                            onDrag = { change, _ ->
-                                                change.consume()
-                                                val norm = Offset(
-                                                    (change.position.x / sheetWidthPx).coerceIn(0.01f, 0.99f),
-                                                    (change.position.y / sheetHeightPx).coerceIn(0.01f, 0.99f)
-                                                )
-                                                dragCurrentNorm = norm
-                                                if (state.toolMode == EditorToolMode.PEN) {
-                                                    liveFreehandPoints.add(norm.x to norm.y)
-                                                }
-                                            },
-                                            onDragEnd = {
-                                                val s = dragStartNorm
-                                                val e = dragCurrentNorm
-                                                if (s != null && e != null) {
-                                                    val minX = min(s.x, e.x)
-                                                    val minY = min(s.y, e.y)
-                                                    val w = max(0.04f, kotlin.math.abs(e.x - s.x))
-                                                    val h = max(0.022f, kotlin.math.abs(e.y - s.y))
-                                                    val annTool = when (state.toolMode) {
-                                                        EditorToolMode.HIGHLIGHT -> AnnotationTool.HIGHLIGHT
-                                                        EditorToolMode.UNDERLINE -> AnnotationTool.UNDERLINE
-                                                        EditorToolMode.STRIKETHROUGH -> AnnotationTool.STRIKETHROUGH
-                                                        EditorToolMode.PEN -> AnnotationTool.FREEHAND
-                                                        EditorToolMode.RECTANGLE -> AnnotationTool.RECTANGLE
-                                                        EditorToolMode.ARROW -> AnnotationTool.ARROW
-                                                        else -> AnnotationTool.HIGHLIGHT
-                                                    }
-                                                    val pts = if (annTool == AnnotationTool.FREEHAND) liveFreehandPoints.toList() else emptyList()
-                                                    onCommitAnnotation(
-                                                        annTool,
-                                                        if (annTool == AnnotationTool.ARROW) s.x else minX,
-                                                        if (annTool == AnnotationTool.ARROW) s.y else minY,
-                                                        if (annTool == AnnotationTool.ARROW) (e.x - s.x).coerceAtLeast(0.05f) else w,
-                                                        if (annTool == AnnotationTool.ARROW) (e.y - s.y).coerceAtLeast(0.02f) else h,
-                                                        "",
-                                                        pts
-                                                    )
-                                                }
-                                                dragStartNorm = null
-                                                dragCurrentNorm = null
-                                                liveFreehandPoints.clear()
-                                            },
-                                            onDragCancel = {
-                                                dragStartNorm = null
-                                                dragCurrentNorm = null
-                                                liveFreehandPoints.clear()
                                             }
-                                        )
-                                    }
+                                        },
+                                        onDragEnd = {
+                                            val s = dragStartNorm
+                                            val e = dragCurrentNorm
+                                            if (s != null && e != null) {
+                                                val minX = min(s.x, e.x)
+                                                val minY = min(s.y, e.y)
+                                                val w = max(0.04f, kotlin.math.abs(e.x - s.x))
+                                                val h = max(0.022f, kotlin.math.abs(e.y - s.y))
+                                                val annTool = when (latestToolMode) {
+                                                    EditorToolMode.HIGHLIGHT -> AnnotationTool.HIGHLIGHT
+                                                    EditorToolMode.UNDERLINE -> AnnotationTool.UNDERLINE
+                                                    EditorToolMode.STRIKETHROUGH -> AnnotationTool.STRIKETHROUGH
+                                                    EditorToolMode.PEN -> AnnotationTool.FREEHAND
+                                                    EditorToolMode.RECTANGLE -> AnnotationTool.RECTANGLE
+                                                    EditorToolMode.ARROW -> AnnotationTool.ARROW
+                                                    else -> AnnotationTool.HIGHLIGHT
+                                                }
+                                                val pts = if (annTool == AnnotationTool.FREEHAND) liveFreehandPoints.toList() else emptyList()
+                                                latestOnCommitAnnotation(
+                                                    annTool,
+                                                    if (annTool == AnnotationTool.ARROW) s.x else minX,
+                                                    if (annTool == AnnotationTool.ARROW) s.y else minY,
+                                                    if (annTool == AnnotationTool.ARROW) (e.x - s.x).coerceAtLeast(0.05f) else w,
+                                                    if (annTool == AnnotationTool.ARROW) (e.y - s.y).coerceAtLeast(0.02f) else h,
+                                                    "",
+                                                    pts
+                                                )
+                                            }
+                                            dragStartNorm = null
+                                            dragCurrentNorm = null
+                                            liveFreehandPoints.clear()
+                                        },
+                                        onDragCancel = {
+                                            dragStartNorm = null
+                                            dragCurrentNorm = null
+                                            liveFreehandPoints.clear()
+                                        }
+                                    )
                                 }
-                        ) {
-                            // 1. Rendered base PDF page bitmap
-                            state.renderedPage?.let { bmp ->
+                            }
+                    ) {
+                            // 1. Rendered base PDF page bitmap (guarded against recycled bitmap)
+                            state.renderedPage?.takeUnless { it.isRecycled }?.let { bmp ->
                                 Image(
                                     bitmap = bmp.asImageBitmap(),
                                     contentDescription = "PDF page ${state.currentPageIndex + 1}",
@@ -388,13 +354,20 @@ fun PdfEditorCanvasWorkspace(
 
                             // 2. Mask original bounding boxes of deleted or modified native text/images cleanly
                             Canvas(modifier = Modifier.fillMaxSize()) {
+                                if (size.width <= 1f || size.height <= 1f || !size.width.isFinite() || !size.height.isFinite()) {
+                                    return@Canvas
+                                }
                                 val allTexts = state.textBlocksByPage[state.currentPageIndex].orEmpty()
                                 allTexts.filter { it.origin != TextBlockOrigin.USER_ADDED && (it.isModified || it.isDeleted) }
                                     .forEach { blk ->
+                                        val ox = blk.origX.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: return@forEach
+                                        val oy = blk.origY.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: return@forEach
+                                        val ow = blk.origWidth.takeIf { it.isFinite() && it > 0f }?.coerceIn(0.01f, 1f) ?: return@forEach
+                                        val oh = blk.origHeight.takeIf { it.isFinite() && it > 0f }?.coerceIn(0.01f, 1f) ?: return@forEach
                                         drawRect(
                                             color = Color.White,
-                                            topLeft = Offset(blk.origX * size.width - 2f, blk.origY * size.height - 2f),
-                                            size = Size(blk.origWidth * size.width + 4f, blk.origHeight * size.height + 4f)
+                                            topLeft = Offset(ox * size.width - 2f, oy * size.height - 2f),
+                                            size = Size(ow * size.width + 4f, oh * size.height + 4f)
                                         )
                                     }
 
@@ -402,10 +375,14 @@ fun PdfEditorCanvasWorkspace(
                                 allImgs.filter { it.isModified || it.isDeleted }
                                     .forEach { img ->
                                         if (img.xObjectName != null) {
+                                            val ox = img.origX.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: return@forEach
+                                            val oy = img.origY.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: return@forEach
+                                            val ow = img.origWidth.takeIf { it.isFinite() && it > 0f }?.coerceIn(0.01f, 1f) ?: return@forEach
+                                            val oh = img.origHeight.takeIf { it.isFinite() && it > 0f }?.coerceIn(0.01f, 1f) ?: return@forEach
                                             drawRect(
                                                 color = Color.White,
-                                                topLeft = Offset(img.origX * size.width, img.origY * size.height),
-                                                size = Size(img.origWidth * size.width, img.origHeight * size.height)
+                                                topLeft = Offset(ox * size.width, oy * size.height),
+                                                size = Size(ow * size.width, oh * size.height)
                                             )
                                         }
                                     }
@@ -461,52 +438,88 @@ fun PdfEditorCanvasWorkspace(
 
                             // 5. Render interactive Text Block overlays (blue PDNob-style selection box + handles)
                             state.currentPageTextBlocks.forEach { blk ->
-                                val isSelected = blk.id == state.selectedTextId
-                                val showOutline = isSelected || state.editAllActive || blk.isModified
-                                if (showOutline) {
-                                    InteractiveTextBlockBox(
-                                        block = blk,
-                                        isSelected = isSelected,
-                                        sheetWidthPx = sheetWidthPx,
-                                        sheetHeightPx = sheetHeightPx,
-                                        pageHeightPt = state.pageHeightPt,
-                                        onTap = {
-                                            if (isSelected) onRequestEditSelectedText() else onSelectText(blk.id)
-                                        },
-                                        onDragStart = { onRecordUndoCheckpoint() },
-                                        onDragMove = { dxPx, dyPx ->
-                                            onMoveText(blk.id, blk.x + dxPx / sheetWidthPx, blk.y + dyPx / sheetHeightPx)
-                                        },
-                                        onResizeDrag = { dwPx, dhPx ->
-                                            onResizeText(blk.id, blk.width + dwPx / sheetWidthPx, blk.height + dhPx / sheetHeightPx)
-                                        }
-                                    )
+                                key(blk.id) {
+                                    val isSelected = blk.id == state.selectedTextId
+                                    val showOutline = isSelected || state.editAllActive || blk.isModified
+                                    if (showOutline) {
+                                        InteractiveTextBlockBox(
+                                            block = blk,
+                                            isSelected = isSelected,
+                                            sheetWidthPx = sheetWidthPx,
+                                            sheetHeightPx = sheetHeightPx,
+                                            pageHeightPt = state.pageHeightPt,
+                                            onTap = {
+                                                if (isSelected) {
+                                                    Log.d(CANVAS_TAG, "Selected text block tapped again -> requesting edit dialog: id=${blk.id}")
+                                                    onRequestEditSelectedText()
+                                                } else {
+                                                    Log.d(CANVAS_TAG, "Unselected text block tapped -> selecting: id=${blk.id}")
+                                                    onSelectText(blk.id)
+                                                }
+                                            },
+                                            onDragStart = { onRecordUndoCheckpoint() },
+                                            onDragMove = { dxPx, dyPx ->
+                                                val dxNorm = dxPx / sheetWidthPx
+                                                val dyNorm = dyPx / sheetHeightPx
+                                                if (dxNorm.isFinite() && dyNorm.isFinite()) {
+                                                    if (onMoveTextDelta != null) {
+                                                        onMoveTextDelta(blk.id, dxNorm, dyNorm)
+                                                    } else {
+                                                        onMoveText(blk.id, blk.x + dxNorm, blk.y + dyNorm)
+                                                    }
+                                                }
+                                            },
+                                            onResizeDrag = { dwPx, dhPx ->
+                                                val dwNorm = dwPx / sheetWidthPx
+                                                val dhNorm = dhPx / sheetHeightPx
+                                                if (dwNorm.isFinite() && dhNorm.isFinite()) {
+                                                    if (onResizeTextDelta != null) {
+                                                        onResizeTextDelta(blk.id, dwNorm, dhNorm)
+                                                    } else {
+                                                        onResizeText(blk.id, blk.width + dwNorm, blk.height + dhNorm)
+                                                    }
+                                                }
+                                            }
+                                        )
+                                    }
                                 }
                             }
 
                             // 6. Render independently selectable Image & Signature overlays (4-corner resize + rotate handle)
                             //    Placed ABOVE text blocks in Z-order so image/signature selection never selects underlying text!
                             state.currentPageImages.forEach { img ->
-                                val isSelected = img.id == state.selectedImageId
-                                val showOverlay = isSelected || state.editAllActive || img.isModified
-                                if (showOverlay) {
-                                    InteractiveImageObjectBox(
-                                        image = img,
-                                        isSelected = isSelected,
-                                        sheetWidthPx = sheetWidthPx,
-                                        sheetHeightPx = sheetHeightPx,
-                                        onSelect = { onSelectImage(img.id) },
-                                        onDragStart = { onRecordUndoCheckpoint() },
-                                        onDragMove = { dxPx, dyPx ->
-                                            onMoveImageDelta(img.id, dxPx / sheetWidthPx, dyPx / sheetHeightPx)
-                                        },
-                                        onCornerResizeDrag = { corner, dxPx, dyPx ->
-                                            onResizeImageCorner(img.id, corner, dxPx / sheetWidthPx, dyPx / sheetHeightPx)
-                                        },
-                                        onRotateDrag = { deltaDeg ->
-                                            onRotateImageDelta(img.id, deltaDeg)
-                                        }
-                                    )
+                                key(img.id) {
+                                    val isSelected = img.id == state.selectedImageId
+                                    val showOverlay = isSelected || state.editAllActive || img.isModified
+                                    if (showOverlay) {
+                                        InteractiveImageObjectBox(
+                                            image = img,
+                                            isSelected = isSelected,
+                                            sheetWidthPx = sheetWidthPx,
+                                            sheetHeightPx = sheetHeightPx,
+                                            onSelect = { onSelectImage(img.id) },
+                                            onDragStart = { onRecordUndoCheckpoint() },
+                                            onDragMove = { dxPx, dyPx ->
+                                                val dxNorm = dxPx / sheetWidthPx
+                                                val dyNorm = dyPx / sheetHeightPx
+                                                if (dxNorm.isFinite() && dyNorm.isFinite()) {
+                                                    onMoveImageDelta(img.id, dxNorm, dyNorm)
+                                                }
+                                            },
+                                            onCornerResizeDrag = { corner, dxPx, dyPx ->
+                                                val dxNorm = dxPx / sheetWidthPx
+                                                val dyNorm = dyPx / sheetHeightPx
+                                                if (dxNorm.isFinite() && dyNorm.isFinite()) {
+                                                    onResizeImageCorner(img.id, corner, dxNorm, dyNorm)
+                                                }
+                                            },
+                                            onRotateDrag = { deltaDeg ->
+                                                if (deltaDeg.isFinite()) {
+                                                    onRotateImageDelta(img.id, deltaDeg)
+                                                }
+                                            }
+                                        )
+                                    }
                                 }
                             }
 
@@ -518,6 +531,79 @@ fun PdfEditorCanvasWorkspace(
                                     contentAlignment = Alignment.Center
                                 ) {
                                     CircularProgressIndicator()
+                                }
+                            }
+                        }
+                    }
+                }
+
+            // Pinned Contextual Floating Bars in bounded viewport coordinates (never nested inside horizontalScroll!)
+            if (hasTopFloatingBar) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(horizontal = 8.dp, vertical = 8.dp)
+                        .widthIn(max = (viewportWidthDp - 16f).coerceAtLeast(240f).dp),
+                    contentAlignment = Alignment.TopCenter
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        state.selectedTextBlock?.let { selText ->
+                            FloatingTextFormattingBar(
+                                block = selText,
+                                onFontChange = { onUpdateTextStyle(it, null, null, null, null, null, null) },
+                                onSizeDelta = { delta -> onUpdateTextStyle(null, selText.fontSize + delta, null, null, null, null, null) },
+                                onColorChange = { onUpdateTextStyle(null, null, it, null, null, null, null) },
+                                onToggleBold = { onUpdateTextStyle(null, null, null, !selText.bold, null, null, null) },
+                                onToggleItalic = { onUpdateTextStyle(null, null, null, null, !selText.italic, null, null) },
+                                onToggleUnderline = { onUpdateTextStyle(null, null, null, null, null, !selText.underline, null) },
+                                onCycleAlignment = {
+                                    val next = when (selText.alignment) {
+                                        EditorTextAlignment.LEFT -> EditorTextAlignment.CENTER
+                                        EditorTextAlignment.CENTER -> EditorTextAlignment.RIGHT
+                                        EditorTextAlignment.RIGHT -> EditorTextAlignment.LEFT
+                                    }
+                                    onUpdateTextStyle(null, null, null, null, null, null, next)
+                                },
+                                onEditText = onRequestEditSelectedText,
+                                onDelete = onDeleteSelectedText
+                            )
+                        }
+
+                        state.selectedImageObject?.let { selImg ->
+                            FloatingImageActionBar(
+                                image = selImg,
+                                onReplace = onRequestReplaceSelectedImage,
+                                onRotateLeft15 = { onRotateSelectedImageBy(-15f) },
+                                onRotateRight15 = { onRotateSelectedImageBy(15f) },
+                                onRotate90 = onRotateSelectedImage,
+                                onToggleLock = onToggleImageAspectLock,
+                                onDelete = onDeleteSelectedImage
+                            )
+                        }
+
+                        state.selectedAnnotation?.let { selAnn ->
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = cs.surface,
+                                shadowElevation = 6.dp,
+                                border = BorderStroke(1.dp, cs.outlineVariant)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = "${selAnn.tool.label} selected",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    IconButton(
+                                        onClick = onDeleteSelectedAnnotation,
+                                        modifier = Modifier.size(32.dp).testTag("delete_selected_annotation")
+                                    ) {
+                                        Icon(Icons.Filled.DeleteOutline, contentDescription = "Delete annotation", tint = cs.error)
+                                    }
                                 }
                             }
                         }
@@ -573,7 +659,7 @@ fun PdfEditorCanvasWorkspace(
                     Icon(Icons.Filled.ZoomOut, contentDescription = "Zoom out")
                 }
                 Text(
-                    text = "${(state.zoomScale * 100).roundToInt()}%",
+                    text = "${(safeZoom * 100f).roundToInt()}%",
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier
@@ -617,10 +703,19 @@ private fun InteractiveTextBlockBox(
     onResizeDrag: (Float, Float) -> Unit
 ) {
     val density = LocalDensity.current
-    val xPx = (block.x * sheetWidthPx).roundToInt()
-    val yPx = (block.y * sheetHeightPx).roundToInt()
-    val widthDp = with(density) { (block.width * sheetWidthPx).coerceAtLeast(36f).toDp() }
-    val heightDp = with(density) { (block.height * sheetHeightPx).coerceAtLeast(22f).toDp() }
+    val safeX = block.x.takeIf { it.isFinite() }?.coerceIn(0f, 0.99f) ?: 0.05f
+    val safeY = block.y.takeIf { it.isFinite() }?.coerceIn(0f, 0.99f) ?: 0.05f
+    val safeW = block.width.takeIf { it.isFinite() }?.coerceIn(0.05f, 1f) ?: 0.25f
+    val safeH = block.height.takeIf { it.isFinite() }?.coerceIn(0.02f, 1f) ?: 0.04f
+    val safeFontSize = block.fontSize.takeIf { it.isFinite() }?.coerceIn(7f, 64f) ?: 12f
+    val safePageH = pageHeightPt.takeIf { it.isFinite() && it > 1f }?.coerceAtLeast(400f) ?: 842f
+
+    val safeSheetW = sheetWidthPx.takeIf { it.isFinite() && it > 1f } ?: 320f
+    val safeSheetH = sheetHeightPx.takeIf { it.isFinite() && it > 1f } ?: 450f
+    val xPx = (safeX * safeSheetW).roundToInt()
+    val yPx = (safeY * safeSheetH).roundToInt()
+    val widthDp = with(density) { (safeW * safeSheetW).coerceAtLeast(36f).toDp() }
+    val heightDp = with(density) { (safeH * safeSheetH).coerceAtLeast(22f).toDp() }
     val selectionBlue = Color(0xFF2563EB)
     val ocrTeal = Color(0xFF0D9488)
     val borderColor = when {
@@ -629,8 +724,14 @@ private fun InteractiveTextBlockBox(
         else -> selectionBlue.copy(alpha = 0.35f)
     }
 
-    val scaledSp = ((block.fontSize / pageHeightPt.coerceAtLeast(400f)) * sheetHeightPx / density.density)
-        .coerceIn(8f, 34f).sp
+    val rawScaledSp = (safeFontSize / safePageH) * safeSheetH / density.density.coerceAtLeast(0.5f)
+    val scaledSp = (rawScaledSp.takeIf { it.isFinite() } ?: 12f).coerceIn(8f, 34f).sp
+
+    val latestIsSelected by rememberUpdatedState(isSelected)
+    val latestTap by rememberUpdatedState(onTap)
+    val latestDragStart by rememberUpdatedState(onDragStart)
+    val latestDragMove by rememberUpdatedState(onDragMove)
+    val latestResizeDrag by rememberUpdatedState(onResizeDrag)
 
     Box(
         modifier = Modifier
@@ -647,18 +748,43 @@ private fun InteractiveTextBlockBox(
                 else if (isSelected) selectionBlue.copy(alpha = 0.08f)
                 else Color.Transparent
             )
-            .pointerInput(block.id, isSelected) {
-                detectTapGestures(onTap = { onTap() })
-            }
-            .pointerInput(block.id, isSelected) {
-                if (isSelected) {
-                    detectDragGestures(
-                        onDragStart = { onDragStart() },
-                        onDrag = { change, dragAmount ->
-                            change.consume()
-                            onDragMove(dragAmount.x, dragAmount.y)
+            // Single pointerInput keyed ONLY on block.id so toggling isSelected never cancels/resets active gestures.
+            .pointerInput(block.id) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val pointerId = down.id
+                    var totalDrag = Offset.Zero
+                    var dragging = false
+                    val touchSlop = viewConfiguration.touchSlop
+
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+                        if (!change.pressed) {
+                            if (!dragging && !change.isConsumed) {
+                                change.consume()
+                                Log.d(CANVAS_TAG, "InteractiveTextBlockBox tap committed: id=${block.id}, wasSelected=$latestIsSelected")
+                                latestTap()
+                            }
+                            break
                         }
-                    )
+                        if (change.isConsumed) break
+                        val delta = change.position - change.previousPosition
+                        if (delta.x.isFinite() && delta.y.isFinite()) {
+                            totalDrag += delta
+                            if (!dragging && latestIsSelected && totalDrag.getDistance() > touchSlop) {
+                                dragging = true
+                                Log.d(CANVAS_TAG, "InteractiveTextBlockBox drag started: id=${block.id}")
+                                latestDragStart()
+                            }
+                            if (dragging) {
+                                change.consume()
+                                if (delta != Offset.Zero) {
+                                    latestDragMove(delta.x, delta.y)
+                                }
+                            }
+                        }
+                    }
                 }
             }
             .testTag("editable_text_block_${block.id}")
@@ -735,10 +861,10 @@ private fun InteractiveTextBlockBox(
                     .border(2.dp, Color.White, CircleShape)
                     .pointerInput(block.id) {
                         detectDragGestures(
-                            onDragStart = { onDragStart() },
+                            onDragStart = { latestDragStart() },
                             onDrag = { change, dragAmount ->
                                 change.consume()
-                                onResizeDrag(dragAmount.x, dragAmount.y)
+                                latestResizeDrag(dragAmount.x, dragAmount.y)
                             }
                         )
                     }
@@ -761,23 +887,43 @@ private fun InteractiveImageObjectBox(
     onRotateDrag: (Float) -> Unit
 ) {
     val density = LocalDensity.current
-    val xPx = (image.x * sheetWidthPx).roundToInt()
-    val yPx = (image.y * sheetHeightPx).roundToInt()
-    val widthDp = with(density) { (image.width * sheetWidthPx).coerceAtLeast(36f).toDp() }
-    val heightDp = with(density) { (image.height * sheetHeightPx).coerceAtLeast(24f).toDp() }
+    val safeX = image.x.takeIf { it.isFinite() }?.coerceIn(0f, 0.99f) ?: 0.1f
+    val safeY = image.y.takeIf { it.isFinite() }?.coerceIn(0f, 0.99f) ?: 0.1f
+    val safeW = image.width.takeIf { it.isFinite() }?.coerceIn(0.03f, 1f) ?: 0.25f
+    val safeH = image.height.takeIf { it.isFinite() }?.coerceIn(0.03f, 1f) ?: 0.2f
+    val safeSheetW = sheetWidthPx.takeIf { it.isFinite() && it > 1f } ?: 320f
+    val safeSheetH = sheetHeightPx.takeIf { it.isFinite() && it > 1f } ?: 450f
+    val xPx = (safeX * safeSheetW).roundToInt()
+    val yPx = (safeY * safeSheetH).roundToInt()
+    val widthDp = with(density) { (safeW * safeSheetW).coerceAtLeast(36f).toDp() }
+    val heightDp = with(density) { (safeH * safeSheetH).coerceAtLeast(24f).toDp() }
     val imageAccent = if (image.origin == ImageOrigin.SIGNATURE) {
         Color(0xFF1A73E8) // Crisp PaperPilot blue handles for signatures
     } else {
         Color(0xFFE11D48) // Crisp crimson handles distinguishing general images from text
     }
 
+    val latestIsSelected by rememberUpdatedState(isSelected)
+    val latestSelect by rememberUpdatedState(onSelect)
     val latestDragStart by rememberUpdatedState(onDragStart)
     val latestDragMove by rememberUpdatedState(onDragMove)
     val latestCornerResize by rememberUpdatedState(onCornerResizeDrag)
     val latestRotateDrag by rememberUpdatedState(onRotateDrag)
 
-    val previewBitmap = remember(image.replacementImagePath) {
-        image.replacementImagePath?.let { path -> runCatching { BitmapFactory.decodeFile(path) }.getOrNull() }
+    val shouldShowLivePreview = image.isModified || image.xObjectName == null
+    val previewBitmap by produceState<Bitmap?>(
+        initialValue = null,
+        key1 = image.replacementImagePath,
+        key2 = shouldShowLivePreview
+    ) {
+        val path = image.replacementImagePath
+        value = if (!shouldShowLivePreview || path.isNullOrBlank()) {
+            null
+        } else {
+            withContext(Dispatchers.IO) {
+                decodePreviewBitmapSafely(path, maxDimensionPx = 1024)
+            }
+        }
     }
 
     Box(
@@ -790,25 +936,50 @@ private fun InteractiveImageObjectBox(
                 color = if (isSelected) imageAccent else if (image.origin == ImageOrigin.SIGNATURE) Color.Transparent else imageAccent.copy(alpha = 0.45f),
                 shape = RoundedCornerShape(3.dp)
             )
-            .pointerInput(image.id, isSelected) {
-                detectTapGestures(onTap = { onSelect() })
-            }
-            .pointerInput(image.id, isSelected) {
-                if (isSelected) {
-                    detectDragGestures(
-                        onDragStart = { latestDragStart() },
-                        onDrag = { change, dragAmount ->
-                            change.consume()
-                            latestDragMove(dragAmount.x, dragAmount.y)
+            // Single pointerInput keyed ONLY on image.id to avoid self-cancellation when selection flips.
+            .pointerInput(image.id) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val pointerId = down.id
+                    var totalDrag = Offset.Zero
+                    var dragging = false
+                    val touchSlop = viewConfiguration.touchSlop
+
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+                        if (!change.pressed) {
+                            if (!dragging && !change.isConsumed) {
+                                change.consume()
+                                latestSelect()
+                            }
+                            break
                         }
-                    )
+                        if (change.isConsumed) break
+                        val delta = change.position - change.previousPosition
+                        if (delta.x.isFinite() && delta.y.isFinite()) {
+                            totalDrag += delta
+                            if (!dragging && latestIsSelected && totalDrag.getDistance() > touchSlop) {
+                                dragging = true
+                                latestDragStart()
+                            }
+                            if (dragging) {
+                                change.consume()
+                                if (delta != Offset.Zero) {
+                                    latestDragMove(delta.x, delta.y)
+                                }
+                            }
+                        }
+                    }
                 }
             }
             .testTag("editable_image_box_${image.id}")
     ) {
-        if ((image.isModified || image.xObjectName == null) && previewBitmap != null) {
+        val livePreview = previewBitmap?.takeUnless { it.isRecycled }
+        val safeRot = image.rotationDeg.takeIf { it.isFinite() } ?: 0f
+        if (shouldShowLivePreview && livePreview != null) {
             Image(
-                bitmap = previewBitmap.asImageBitmap(),
+                bitmap = livePreview.asImageBitmap(),
                 contentDescription = image.origin.badge,
                 contentScale = if (image.lockAspectRatio || image.origin == ImageOrigin.SIGNATURE) {
                     ContentScale.Fit
@@ -817,7 +988,7 @@ private fun InteractiveImageObjectBox(
                 },
                 modifier = Modifier
                     .fillMaxSize()
-                    .rotate(image.rotationDeg)
+                    .rotate(safeRot)
             )
         }
 
@@ -830,7 +1001,7 @@ private fun InteractiveImageObjectBox(
                     .offset(y = (-18).dp)
             ) {
                 Text(
-                    text = "${image.origin.badge} ${image.rotationDeg.roundToInt()}°",
+                    text = "${image.origin.badge} ${safeRot.roundToInt()}°",
                     color = Color.White,
                     fontSize = 9.sp,
                     fontWeight = FontWeight.SemiBold,
@@ -958,8 +1129,8 @@ private fun FloatingTextFormattingBar(
     onDelete: () -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
-    var showFontMenu by remember { mutableStateOf(false) }
-    var showColorRow by remember { mutableStateOf(false) }
+    var showFontMenu by remember(block.id) { mutableStateOf(false) }
+    var showColorRow by remember(block.id) { mutableStateOf(false) }
 
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Surface(
@@ -984,13 +1155,13 @@ private fun FloatingTextFormattingBar(
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
                             .clickable { showFontMenu = true }
-                            .padding(horizontal = 8.dp, vertical = 6.dp)
                             .testTag("format_font_dropdown")
                     ) {
                         Text(
                             text = block.fontChoice.label,
                             style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
                         )
                     }
                     DropdownMenu(expanded = showFontMenu, onDismissRequest = { showFontMenu = false }) {
@@ -1011,7 +1182,7 @@ private fun FloatingTextFormattingBar(
                     Icon(Icons.Filled.Remove, contentDescription = "Decrease font size", modifier = Modifier.size(16.dp))
                 }
                 Text(
-                    text = "${block.fontSize.roundToInt()}",
+                    text = "${block.fontSize.takeIf { it.isFinite() }?.roundToInt() ?: 12}",
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Bold
                 )
@@ -1208,16 +1379,43 @@ private fun FormatToggleIcon(
     }
 }
 
+private fun decodePreviewBitmapSafely(path: String, maxDimensionPx: Int): Bitmap? {
+    return try {
+        val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(path, boundsOpts)
+        if (boundsOpts.outWidth <= 0 || boundsOpts.outHeight <= 0) {
+            return BitmapFactory.decodeFile(path)
+        }
+        var sample = 1
+        while ((boundsOpts.outWidth / sample) > maxDimensionPx || (boundsOpts.outHeight / sample) > maxDimensionPx) {
+            sample *= 2
+        }
+        val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
+        BitmapFactory.decodeFile(path, decodeOpts)
+    } catch (e: OutOfMemoryError) {
+        Log.e(CANVAS_TAG, "OOM decoding image preview at $path", e)
+        null
+    } catch (e: Exception) {
+        Log.w(CANVAS_TAG, "Failed to decode image preview at $path: ${e.message}")
+        null
+    }
+}
+
 private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawAnnotationOverlay(
     ann: EditableAnnotation,
     isSelected: Boolean
 ) {
+    if (size.width <= 1f || size.height <= 1f || !size.width.isFinite() || !size.height.isFinite()) return
+    val ax = ann.x.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: return
+    val ay = ann.y.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: return
+    val aw = ann.width.takeIf { it.isFinite() && it >= 0f }?.coerceIn(0f, 1f) ?: 0.1f
+    val ah = ann.height.takeIf { it.isFinite() && it >= 0f }?.coerceIn(0f, 1f) ?: 0.04f
     val color = Color(ann.colorArgb)
-    val x = ann.x * size.width
-    val y = ann.y * size.height
-    val w = (ann.width * size.width).coerceAtLeast(24f)
-    val h = (ann.height * size.height).coerceAtLeast(14f)
-    val strokePx = (ann.strokeWidthPt * 1.4f).coerceIn(2f, 16f)
+    val x = ax * size.width
+    val y = ay * size.height
+    val w = (aw * size.width).coerceAtLeast(24f)
+    val h = (ah * size.height).coerceAtLeast(14f)
+    val strokePx = (ann.strokeWidthPt.takeIf { it.isFinite() } ?: 2.5f).let { (it * 1.4f).coerceIn(2f, 16f) }
 
     when (ann.tool) {
         AnnotationTool.HIGHLIGHT -> drawRect(
@@ -1238,11 +1436,12 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawAnnotationOverl
             strokeWidth = strokePx
         )
         AnnotationTool.FREEHAND -> {
-            if (ann.freehandPoints.size >= 2) {
+            val validPts = ann.freehandPoints.filter { (px, py) -> px.isFinite() && py.isFinite() }
+            if (validPts.size >= 2) {
                 val path = Path().apply {
-                    ann.freehandPoints.forEachIndexed { idx, (px, py) ->
-                        if (idx == 0) moveTo(px * size.width, py * size.height)
-                        else lineTo(px * size.width, py * size.height)
+                    validPts.forEachIndexed { idx, (px, py) ->
+                        if (idx == 0) moveTo(px.coerceIn(0f, 1f) * size.width, py.coerceIn(0f, 1f) * size.height)
+                        else lineTo(px.coerceIn(0f, 1f) * size.width, py.coerceIn(0f, 1f) * size.height)
                     }
                 }
                 drawPath(path, color = color, style = Stroke(width = strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round))
@@ -1256,7 +1455,7 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawAnnotationOverl
         )
         AnnotationTool.ARROW -> drawArrowShape(
             start = Offset(x, y),
-            end = Offset((x + w).coerceAtMost(size.width - 8f), (y + h).coerceAtMost(size.height - 8f)),
+            end = Offset((x + w).coerceAtMost((size.width - 8f).coerceAtLeast(x)), (y + h).coerceAtMost((size.height - 8f).coerceAtLeast(y))),
             color = color,
             strokeWidth = strokePx
         )
@@ -1292,8 +1491,10 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawArrowShape(
     color: Color,
     strokeWidth: Float
 ) {
+    if (!start.x.isFinite() || !start.y.isFinite() || !end.x.isFinite() || !end.y.isFinite()) return
     drawLine(color = color, start = start, end = end, strokeWidth = strokeWidth, cap = StrokeCap.Round)
     val angle = atan2((end.y - start.y).toDouble(), (end.x - start.x).toDouble())
+    if (!angle.isFinite()) return
     val head = 14f + strokeWidth * 1.4f
     val left = Offset(end.x - (head * cos(angle - 0.48)).toFloat(), end.y - (head * sin(angle - 0.48)).toFloat())
     val right = Offset(end.x - (head * cos(angle + 0.48)).toFloat(), end.y - (head * sin(angle + 0.48)).toFloat())

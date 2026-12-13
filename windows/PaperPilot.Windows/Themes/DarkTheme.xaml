@@ -1,0 +1,81 @@
+<ResourceDictionary
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <!-- ==================== EXACT PAPERPILOT REFERENCE — DARK THEME ==================== -->
+    <SolidColorBrush x:Key="AppWindowBgBrush" Color="#0B1528" />
+    <SolidColorBrush x:Key="AppSidebarBgBrush" Color="#0F1C34" />
+    <SolidColorBrush x:Key="AppCardBgBrush" Color="#152542" />
+    <SolidColorBrush x:Key="AppCardSubtleBgBrush" Color="#1A2D4F" />
+    <SolidColorBrush x:Key="AppCardHoverBgBrush" Color="#1C3156" />
+    <SolidColorBrush x:Key="AppCardPressedBgBrush" Color="#13223C" />
+
+    <LinearGradientBrush x:Key="AppHeroGlowBrush" StartPoint="0,0.5" EndPoint="1,0.5">
+        <GradientStop Color="#000B1528" Offset="0.0" />
+        <GradientStop Color="#7813305E" Offset="0.55" />
+        <GradientStop Color="#C818407E" Offset="1.0" />
+    </LinearGradientBrush>
+
+    <SolidColorBrush x:Key="AppHeroBannerBgBrush" Color="#122340" />
+    <SolidColorBrush x:Key="AppDropZoneBgBrush" Color="#12213C" />
+    <SolidColorBrush x:Key="AppDropZoneBorderBrush" Color="#32507E" />
+    <SolidColorBrush x:Key="AppSearchBgBrush" Color="#182946" />
+    <SolidColorBrush x:Key="AppBorderBrush" Color="#23385D" />
+    <SolidColorBrush x:Key="AppBorderHoverBrush" Color="#3A64A6" />
+    <SolidColorBrush x:Key="AppDividerBrush" Color="#1D3052" />
+    <SolidColorBrush x:Key="AppRowDividerBrush" Color="#1E3254" />
+
+    <!-- Text Hierarchy -->
+    <SolidColorBrush x:Key="AppTextPrimaryBrush" Color="#FFFFFF" />
+    <SolidColorBrush x:Key="AppTextSecondaryBrush" Color="#9FB3D0" />
+    <SolidColorBrush x:Key="AppTextMutedBrush" Color="#7489AA" />
+
+    <!-- Primary Brand Blue & Interactive States -->
+    <SolidColorBrush x:Key="AppPrimaryBlueBrush" Color="#1D7BF5" />
+    <SolidColorBrush x:Key="AppPrimaryBlueHoverBrush" Color="#348BFF" />
+    <SolidColorBrush x:Key="AppPrimaryBluePressedBrush" Color="#1566D4" />
+    <SolidColorBrush x:Key="AppPrimaryBlueFgBrush" Color="#FFFFFF" />
+    <SolidColorBrush x:Key="AppAccentIconBrush" Color="#2F8EFF" />
+    <SolidColorBrush x:Key="AppFolderBackBrush" Color="#3A96FF" />
+    <SolidColorBrush x:Key="AppFolderFrontBrush" Color="#1D7BF5" />
+
+    <!-- Navigation Sidebar States -->
+    <SolidColorBrush x:Key="AppNavActiveBgBrush" Color="#1B74EC" />
+    <SolidColorBrush x:Key="AppNavActiveFgBrush" Color="#FFFFFF" />
+    <SolidColorBrush x:Key="AppNavHoverBgBrush" Color="#182A4A" />
+    <SolidColorBrush x:Key="AppNavPressedBgBrush" Color="#13223D" />
+    <SolidColorBrush x:Key="AppNavIndicatorBrush" Color="#60A5FA" />
+
+    <!-- Secondary & Toolbar Controls -->
+    <SolidColorBrush x:Key="AppSecondaryBtnBgBrush" Color="#1D3052" />
+    <SolidColorBrush x:Key="AppSecondaryBtnHoverBgBrush" Color="#253C64" />
+    <SolidColorBrush x:Key="AppSecondaryBtnPressedBgBrush" Color="#172744" />
+    <SolidColorBrush x:Key="AppSecondaryBtnFgBrush" Color="#E6EFFB" />
+    <SolidColorBrush x:Key="AppToolbarIconHoverBgBrush" Color="#1C3052" />
+    <SolidColorBrush x:Key="AppProfileAvatarBgBrush" Color="#283F66" />
+    <SolidColorBrush x:Key="AppProfileAvatarFgBrush" Color="#D4E3FA" />
+
+    <!-- Sidebar Local Processing Card -->
+    <SolidColorBrush x:Key="AppLocalCardBgBrush" Color="#14233D" />
+    <SolidColorBrush x:Key="AppLocalCardBorderBrush" Color="#243A60" />
+
+    <!-- Bottom-Right 100% Offline Card -->
+    <SolidColorBrush x:Key="AppOfflineCardBgBrush" Color="#112F27" />
+    <SolidColorBrush x:Key="AppOfflineCardBorderBrush" Color="#1D5A47" />
+    <SolidColorBrush x:Key="AppOfflineCardTitleBrush" Color="#4ADE80" />
+    <SolidColorBrush x:Key="AppOfflineCardSubBrush" Color="#86EFAC" />
+
+    <!-- Semantic & Graphic Tokens -->
+    <SolidColorBrush x:Key="AppStorageTrackBrush" Color="#223659" />
+    <SolidColorBrush x:Key="AppPdfRedBrush" Color="#EF4444" />
+    <SolidColorBrush x:Key="AppPdfRedFoldBrush" Color="#B91C1C" />
+    <SolidColorBrush x:Key="AppSuccessGreenBrush" Color="#22C55E" />
+    <SolidColorBrush x:Key="AppCrownGoldBrush" Color="#FBBF24" />
+    <SolidColorBrush x:Key="AppActivityAmberBrush" Color="#FBBF24" />
+    <SolidColorBrush x:Key="AppActivityCyanBrush" Color="#38BDF8" />
+    <SolidColorBrush x:Key="AppNotifDotBrush" Color="#F87171" />
+    <SolidColorBrush x:Key="AppOrbitStrokeBrush" Color="#2D62B3" />
+    <SolidColorBrush x:Key="AppOrbitAccentBrush" Color="#3B93FF" />
+    <SolidColorBrush x:Key="AppDocGraphicFillBrush" Color="#26406D" />
+    <SolidColorBrush x:Key="AppDocGraphicLineBrush" Color="#3B5C91" />
+</ResourceDictionary>

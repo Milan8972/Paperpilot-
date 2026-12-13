@@ -102,7 +102,9 @@ object PaperPilotAdManager {
                 MobileAds.initialize(appContext) {
                     Log.i(TAG, "Google Mobile Ads SDK initialized cleanly.")
                     _status.update { it.copy(sdkInitialized = true, canRequestAds = true) }
-                    preloadAllFormats(appContext)
+                    scope.launch(Dispatchers.Main.immediate) {
+                        preloadAllFormats(appContext)
+                    }
                 }
             } catch (t: Throwable) {
                 initStarted.set(false)
@@ -113,7 +115,7 @@ object PaperPilotAdManager {
 
     fun preloadAllFormats(context: Context) {
         val appContext = context.applicationContext
-        if (!_status.value.canRequestAds) return
+        if (!_status.value.canRequestAds || !_status.value.sdkInitialized) return
         loadAppOpenAd(appContext)
         loadInterstitialAd(appContext)
         loadRewardedAd(appContext)

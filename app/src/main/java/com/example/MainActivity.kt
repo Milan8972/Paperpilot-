@@ -257,6 +257,30 @@ private fun PaperPilotRootApp(
         context.startActivity(Intent.createChooser(intent, "Share via PaperPilot"))
     }
 
+    fun openConvertedOutputFile(filePath: String) {
+        val file = File(filePath)
+        if (!file.exists()) {
+            viewModel.showStatusMessage("Converted file could not be found on device.")
+            return
+        }
+        if (file.extension.equals("pdf", ignoreCase = true)) {
+            activeWorkspaceMode = WorkspaceMode.READ
+            viewModel.openDocument(file.absolutePath)
+            navController.navigate(PaperPilotRoutes.WORKSPACE)
+        } else {
+            val viewIntent = viewModel.createViewFileIntent(file.absolutePath)
+            if (viewIntent != null) {
+                runCatching {
+                    context.startActivity(Intent.createChooser(viewIntent, "Open ${file.name}"))
+                }.onFailure {
+                    shareFile(file.absolutePath)
+                }
+            } else {
+                shareFile(file.absolutePath)
+            }
+        }
+    }
+
     fun navigateTopLevel(route: String) {
         navController.navigate(route) {
             popUpTo(navController.graph.findStartDestination().id) { saveState = true }
@@ -353,6 +377,16 @@ private fun PaperPilotRootApp(
 
     val exportPdfLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/pdf")
+    ) { destUri ->
+        val src = pendingExportPath
+        pendingExportPath = null
+        if (destUri != null && src != null) {
+            viewModel.exportDocumentToUri(src, destUri)
+        }
+    }
+
+    val exportAnyFileLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("*/*")
     ) { destUri ->
         val src = pendingExportPath
         pendingExportPath = null
@@ -925,6 +959,23 @@ private fun PaperPilotRootApp(
                                         tintBg = false
                                     )
                                 },
+                                onApplyBulkPageNumbers = { config ->
+                                    viewModel.applyBulkPageNumbersToActiveDoc(config)
+                                },
+                                onApplyWatermarkDesignFull = { wm, opacity, size, batesPrefix, batesStart, hdr, ftr, border, tintBg ->
+                                    viewModel.applyPageDesignToActiveDoc(
+                                        watermarkText = wm,
+                                        opacity = opacity,
+                                        size = size,
+                                        addPageNumbers = false,
+                                        batesPrefix = batesPrefix,
+                                        batesStart = batesStart,
+                                        header = hdr,
+                                        footer = ftr,
+                                        border = border,
+                                        tintBg = tintBg
+                                    )
+                                },
                                 onProtectPdf = { path, u, o, p, c, m, s256 ->
                                     viewModel.protectDocument(path, u, o, p, c, m, s256)
                                 },
@@ -1016,7 +1067,15 @@ private fun PaperPilotRootApp(
                                 onComparePdfs = { l, r -> viewModel.compareTwoDocuments(l, r) },
                                 onRunOcr = { path, lang, searchable, extractTxt -> viewModel.runOcr(path, lang, searchable, extractTxt) },
                                 onRunBatch = { paths, op, wm -> viewModel.runBatch(paths, op, wm) },
-                                onCreateFromTemplate = { tpl, h, b, name -> viewModel.createFromTemplate(tpl, h, b, name) }
+                                onCreateFromTemplate = { tpl, h, b, name -> viewModel.createFromTemplate(tpl, h, b, name) },
+                                onConvertSelectedFile = { selected, format -> viewModel.convertSelectedFile(selected, format) },
+                                onClearConversionResult = { viewModel.clearConversionResult() },
+                                onOpenConvertedFile = { path -> openConvertedOutputFile(path) },
+                                onShareFile = { path -> shareFile(path) },
+                                onSaveFile = { path ->
+                                    pendingExportPath = path
+                                    exportAnyFileLauncher.launch(File(path).name)
+                                }
                             )
                         }
                     }

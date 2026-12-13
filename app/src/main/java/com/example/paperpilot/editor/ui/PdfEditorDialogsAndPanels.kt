@@ -1,25 +1,36 @@
 package com.example.paperpilot.editor.ui
 
+import android.util.Log
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -30,9 +41,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.example.paperpilot.domain.model.FormFieldType
 import com.example.paperpilot.domain.model.FormFieldValue
 import com.example.paperpilot.editor.model.EditableTextBlock
+import com.example.paperpilot.engine.PageNumberConfig
+import com.example.paperpilot.ui.tools.WatermarkAndPageNumberWorkspacePanel
+
+private const val DIALOG_TAG = "PdfEditorDialogs"
 
 @Composable
 fun EditTextBlockDialog(
@@ -43,11 +60,23 @@ fun EditTextBlockDialog(
     var text by remember(block.id) { mutableStateOf(block.text) }
     var link by remember(block.id) { mutableStateOf(block.hyperlinkUrl) }
 
+    LaunchedEffect(block.id) {
+        Log.d(DIALOG_TAG, "EditTextBlockDialog composed: id=${block.id}, origin=${block.origin}, chars=${block.text.length}")
+    }
+
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = {
+            Log.d(DIALOG_TAG, "EditTextBlockDialog dismissed via outside/back: id=${block.id}")
+            onDismiss()
+        },
         title = { Text("Edit ${block.origin.badge}") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 OutlinedTextField(
                     value = text,
                     onValueChange = { text = it },
@@ -67,7 +96,10 @@ fun EditTextBlockDialog(
         },
         confirmButton = {
             Button(
-                onClick = { onConfirm(text, link.trim()) },
+                onClick = {
+                    Log.d(DIALOG_TAG, "EditTextBlockDialog confirm clicked: id=${block.id}, newChars=${text.length}")
+                    onConfirm(text, link.trim())
+                },
                 enabled = text.isNotBlank(),
                 modifier = Modifier.testTag("dialog_edit_text_confirm")
             ) {
@@ -75,7 +107,15 @@ fun EditTextBlockDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
+            TextButton(
+                onClick = {
+                    Log.d(DIALOG_TAG, "EditTextBlockDialog cancel clicked: id=${block.id}")
+                    onDismiss()
+                },
+                modifier = Modifier.testTag("dialog_edit_text_cancel")
+            ) {
+                Text("Cancel")
+            }
         }
     )
 }
@@ -378,62 +418,74 @@ fun RedactPdfDialog(
 
 @Composable
 fun PageDesignDialog(
+    totalPages: Int = 1,
+    initialTab: Int = 0,
     onDismiss: () -> Unit,
-    onApply: (watermark: String, pageNumbers: Boolean, header: String, footer: String) -> Unit
+    onApplyBulkPageNumbers: (PageNumberConfig) -> Unit = {},
+    onApply: (watermark: String, pageNumbers: Boolean, header: String, footer: String) -> Unit,
+    onApplyWatermarkFull: ((String, Float, Float, String, Int, String, String, Boolean, Boolean) -> Unit)? = null
 ) {
-    var watermark by remember { mutableStateOf("CONFIDENTIAL") }
-    var pageNumbers by remember { mutableStateOf(true) }
-    var header by remember { mutableStateOf("") }
-    var footer by remember { mutableStateOf("PaperPilot Document") }
-
-    AlertDialog(
+    Dialog(
         onDismissRequest = onDismiss,
-        title = { Text("Watermark, Headers & Page Numbers") },
-        text = {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                OutlinedTextField(
-                    value = watermark,
-                    onValueChange = { watermark = it },
-                    label = { Text("Watermark Text (blank to skip)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = header,
-                    onValueChange = { header = it },
-                    label = { Text("Header Text") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = footer,
-                    onValueChange = { footer = it },
-                    label = { Text("Footer Text") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(checked = pageNumbers, onCheckedChange = { pageNumbers = it })
-                    Text("Add Page Numbers (Page X of Y)")
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 6.dp,
+            modifier = Modifier
+                .fillMaxWidth(0.94f)
+                .widthIn(max = 560.dp)
+                .padding(vertical = 24.dp)
+                .testTag("page_design_dialog")
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 18.dp, end = 8.dp, top = 12.dp, bottom = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Watermark & Page Numbers",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.testTag("page_design_close_button")
+                    ) {
+                        Icon(Icons.Filled.Close, contentDescription = "Close dialog")
+                    }
+                }
+                HorizontalDivider()
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(16.dp)
+                ) {
+                    WatermarkAndPageNumberWorkspacePanel(
+                        totalPages = totalPages.coerceAtLeast(1),
+                        initialTab = initialTab,
+                        onApplyBulkPageNumbers = { config ->
+                            onApplyBulkPageNumbers(config)
+                            onDismiss()
+                        },
+                        onApplyWatermarkAndDesign = { wm, opacity, size, batesPrefix, batesStart, header, footer, border, tint ->
+                            if (onApplyWatermarkFull != null) {
+                                onApplyWatermarkFull(wm, opacity, size, batesPrefix, batesStart, header, footer, border, tint)
+                            } else {
+                                onApply(wm, false, header, footer)
+                            }
+                            onDismiss()
+                        }
+                    )
                 }
             }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    onApply(watermark, pageNumbers, header, footer)
-                    onDismiss()
-                },
-                modifier = Modifier.testTag("page_design_apply_button")
-            ) {
-                Text("Apply to Copy")
-            }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
-    )
+        }
+    }
 }
 
 @Composable

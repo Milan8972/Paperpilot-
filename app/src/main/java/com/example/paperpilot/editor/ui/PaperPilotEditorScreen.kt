@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.util.Log
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -93,6 +94,8 @@ import com.example.paperpilot.engine.LiquidModeReflowEngine
 import com.example.ui.theme.PaperIndigo
 import java.io.File
 
+private const val EDITOR_SCREEN_TAG = "PaperPilotEditorScreen"
+
 private enum class ViewerChromeMode {
     FULLSCREEN_READ,
     FILL_AND_SIGN,
@@ -146,6 +149,8 @@ fun PaperPilotEditorScreen(
     onConvertActivePdf: (String, String) -> Unit,
     onOpenOrganizePages: () -> Unit,
     onApplyPageDesign: (watermark: String, pageNumbers: Boolean, header: String, footer: String) -> Unit,
+    onApplyBulkPageNumbers: (com.example.paperpilot.engine.PageNumberConfig) -> Unit = {},
+    onApplyWatermarkDesignFull: ((String, Float, Float, String, Int, String, String, Boolean, Boolean) -> Unit)? = null,
     onProtectPdf: (path: String, userPass: String, ownerPass: String, allowPrint: Boolean, allowCopy: Boolean, allowModify: Boolean, strong256: Boolean) -> Unit,
     onUnlockPdf: (path: String, password: String) -> Unit,
     onRedactPdf: (path: String, terms: List<String>, scrubMetadata: Boolean) -> Unit,
@@ -208,12 +213,17 @@ fun PaperPilotEditorScreen(
 
     LaunchedEffect(activeDocPath, initialPageIndex, mappedInitialTab) {
         if (activeDocPath != null) {
+            val targetTab = if (chromeMode == ViewerChromeMode.STUDIO_EDITOR) {
+                EditorTab.EDIT
+            } else {
+                mappedInitialTab
+            }
             editorViewModel.loadDocument(
                 filePath = activeDocPath,
                 pageIndex = initialPageIndex,
-                initialTab = mappedInitialTab
+                initialTab = targetTab
             )
-            if (initialMode == WorkspaceMode.EDIT) {
+            if (initialMode == WorkspaceMode.EDIT || chromeMode == ViewerChromeMode.STUDIO_EDITOR) {
                 editorViewModel.setToolMode(EditorToolMode.EDIT_ALL)
             }
         }
@@ -250,13 +260,20 @@ fun PaperPilotEditorScreen(
     var showBookmarksSheet by remember { mutableStateOf(false) }
     var signatureDialogIsInitials by remember { mutableStateOf<Boolean?>(null) }
 
-    var showEditTextDialog by remember { mutableStateOf(false) }
+    var editingTextBlockId by remember(activeDocPath, state.currentPageIndex) { mutableStateOf<String?>(null) }
     var showFindReplaceDialog by remember { mutableStateOf(false) }
     var showSaveAsDialog by remember { mutableStateOf(false) }
     var showProtectDialog by remember { mutableStateOf(false) }
     var showUnlockDialog by remember { mutableStateOf(false) }
     var showRedactDialog by remember { mutableStateOf(false) }
     var showPageDesignDialog by remember { mutableStateOf(false) }
+    var autoOpenedDesignForMode by remember(activeDocPath, initialMode) { mutableStateOf(false) }
+    LaunchedEffect(initialMode, state.totalPages, activeDocPath) {
+        if (initialMode == WorkspaceMode.DESIGN && state.totalPages > 0 && !autoOpenedDesignForMode) {
+            autoOpenedDesignForMode = true
+            showPageDesignDialog = true
+        }
+    }
     var showAddFormFieldDialog by remember { mutableStateOf(false) }
     var showFillFormDialog by remember { mutableStateOf(false) }
     var showUnsavedExitDialog by remember { mutableStateOf(false) }
@@ -707,16 +724,27 @@ fun PaperPilotEditorScreen(
                 onSelectText = { id -> editorViewModel.selectTextBlock(id) },
                 onSelectImage = { id -> editorViewModel.selectImageObject(id) },
                 onAddTextAt = { nx, ny ->
-                    editorViewModel.addNewTextBlock(nx, ny, "New text")
-                    showEditTextDialog = true
+                    val created = editorViewModel.addNewTextBlock(nx, ny, "New text")
+                    Log.d(EDITOR_SCREEN_TAG, "onAddTextAt: created block id=${created.id}, opening edit dialog")
+                    editingTextBlockId = created.id
                 },
-                onRequestEditSelectedText = { showEditTextDialog = true },
+                onRequestEditSelectedText = {
+                    val targetId = state.selectedTextBlock?.id
+                    if (targetId != null) {
+                        Log.d(EDITOR_SCREEN_TAG, "onRequestEditSelectedText: opening edit dialog for id=$targetId")
+                        editingTextBlockId = targetId
+                    } else {
+                        Log.w(EDITOR_SCREEN_TAG, "onRequestEditSelectedText: ignored because selectedTextBlock is null")
+                    }
+                },
                 onUpdateTextStyle = { font, size, color, bold, italic, underline, align ->
                     editorViewModel.updateSelectedTextStyle(font, size, color, bold, italic, underline, align)
                 },
                 onRecordUndoCheckpoint = { editorViewModel.recordUndoCheckpoint() },
                 onMoveText = { id, x, y -> editorViewModel.moveTextBlock(id, x, y, recordUndo = false) },
+                onMoveTextDelta = { id, dx, dy -> editorViewModel.moveTextBlockByDelta(id, dx, dy) },
                 onResizeText = { id, w, h -> editorViewModel.resizeTextBlock(id, w, h, recordUndo = false) },
+                onResizeTextDelta = { id, dw, dh -> editorViewModel.resizeTextBlockByDelta(id, dw, dh) },
                 onDeleteSelectedText = { editorViewModel.deleteSelectedText() },
                 onMoveImage = { id, x, y -> editorViewModel.moveImageObject(id, x, y, recordUndo = false) },
                 onMoveImageDelta = { id, dx, dy -> editorViewModel.moveImageObjectByDelta(id, dx, dy) },
@@ -807,7 +835,7 @@ fun PaperPilotEditorScreen(
                         val blk = editorViewModel.addNewTextBlock(0.35f, 0.50f, glyph)
                         editorViewModel.selectTextBlock(blk.id)
                         if (label == "Text") {
-                            showEditTextDialog = true
+                            editingTextBlockId = blk.id
                         }
                     }
                 )
@@ -919,17 +947,28 @@ fun PaperPilotEditorScreen(
     }
 
     // --- STANDARD EDITOR DIALOGS ---
-    if (showEditTextDialog) {
-        state.selectedTextBlock?.let { blk ->
-            EditTextBlockDialog(
-                block = blk,
-                onDismiss = { showEditTextDialog = false },
-                onConfirm = { newText, newLink ->
-                    editorViewModel.updateSelectedTextContent(newText, newLink)
-                    showEditTextDialog = false
-                }
-            )
+    val activeEditingTextBlock = editingTextBlockId?.let { targetId ->
+        state.currentPageTextBlocks.firstOrNull { it.id == targetId }
+    }
+    LaunchedEffect(editingTextBlockId, activeEditingTextBlock?.id) {
+        if (editingTextBlockId != null && activeEditingTextBlock == null) {
+            Log.w(EDITOR_SCREEN_TAG, "Clearing stale editingTextBlockId=$editingTextBlockId because block no longer exists on page ${state.currentPageIndex}")
+            editingTextBlockId = null
         }
+    }
+    activeEditingTextBlock?.let { blk ->
+        EditTextBlockDialog(
+            block = blk,
+            onDismiss = {
+                Log.d(EDITOR_SCREEN_TAG, "EditTextBlockDialog closed without saving: id=${blk.id}")
+                editingTextBlockId = null
+            },
+            onConfirm = { newText, newLink ->
+                Log.d(EDITOR_SCREEN_TAG, "EditTextBlockDialog applying text update: id=${blk.id}")
+                editorViewModel.updateTextBlockContent(blk.id, newText, newLink)
+                editingTextBlockId = null
+            }
+        )
     }
 
     if (showFindReplaceDialog) {
@@ -994,8 +1033,12 @@ fun PaperPilotEditorScreen(
 
     if (showPageDesignDialog) {
         PageDesignDialog(
+            totalPages = state.totalPages.coerceAtLeast(1),
+            initialTab = 0,
             onDismiss = { showPageDesignDialog = false },
-            onApply = { wm, pgNum, hdr, ftr -> onApplyPageDesign(wm, pgNum, hdr, ftr) }
+            onApplyBulkPageNumbers = { config -> onApplyBulkPageNumbers(config) },
+            onApply = { wm, pgNum, hdr, ftr -> onApplyPageDesign(wm, pgNum, hdr, ftr) },
+            onApplyWatermarkFull = onApplyWatermarkDesignFull
         )
     }
 

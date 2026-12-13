@@ -1,168 +1,1378 @@
 <Window x:Class="PaperPilot.Windows.Views.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="PaperPilot — One Workspace. Every PDF Tool.">
+        Title="PaperPilot">
 
-    <Grid Background="{StaticResource LightBgBrush}" AllowDrop="True" DragOver="RootGrid_DragOver" Drop="RootGrid_Drop">
-        <Grid.RowDefinitions>
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="*" />
-            <RowDefinition Height="Auto" />
-        </Grid.RowDefinitions>
+    <Grid x:Name="RootGrid"
+          Background="{ThemeResource AppWindowBgBrush}"
+          AllowDrop="True"
+          DragOver="RootGrid_DragOver"
+          Drop="RootGrid_Drop">
 
-        <!-- Brand Title Header (Reference Windows Desktop Top Bar) -->
-        <Border Grid.Row="0" Background="#17113F" Padding="16,10">
-            <Grid>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-                <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                    <Border Background="#5146C7" CornerRadius="8" Width="30" Height="30">
-                        <TextBlock Text="P" FontSize="17" FontWeight="ExtraBold" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                    </Border>
-                    <TextBlock Text="PaperPilot" FontSize="20" FontWeight="Bold" Foreground="White" VerticalAlignment="Center" />
-                    <TextBlock Text="One Workspace. Every PDF Tool." FontSize="13" Foreground="#C8C4FF" VerticalAlignment="Center" />
-                </StackPanel>
-                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8">
-                    <Button Content="Open PDF (Ctrl+O)" Click="OpenPdf_Click" Background="{StaticResource PrimaryBrush}" Foreground="White" />
-                    <Button Content="Merge Open Tabs" Click="MergeTabs_Click" Background="{StaticResource AccentBrush}" Foreground="White" />
-                    <Button Content="Scrub Metadata" Click="ScrubMetadata_Click" />
-                </StackPanel>
-            </Grid>
-        </Border>
+        <!-- Responsive Desktop Breakpoints: 1366x768, 1920x1080, 2560x1440 -->
+        <VisualStateManager.VisualStateGroups>
+            <VisualStateGroup x:Name="DesktopLayoutStates">
+                <VisualState x:Name="CompactDesktopState">
+                    <VisualState.StateTriggers>
+                        <AdaptiveTrigger MinWindowWidth="0" />
+                    </VisualState.StateTriggers>
+                    <VisualState.Setters>
+                        <Setter Target="SidebarColumn.Width" Value="214" />
+                        <Setter Target="TopToolbarGrid.Padding" Value="22,14,22,10" />
+                        <Setter Target="HomeView.Padding" Value="22,4,22,20" />
+                        <Setter Target="RightInfoColumn.MinWidth" Value="248" />
+                        <Setter Target="HomeContentContainer.MaxWidth" Value="1380" />
+                    </VisualState.Setters>
+                </VisualState>
+                <VisualState x:Name="StandardDesktopState">
+                    <VisualState.StateTriggers>
+                        <AdaptiveTrigger MinWindowWidth="1500" />
+                    </VisualState.StateTriggers>
+                    <VisualState.Setters>
+                        <Setter Target="SidebarColumn.Width" Value="226" />
+                        <Setter Target="TopToolbarGrid.Padding" Value="28,16,28,12" />
+                        <Setter Target="HomeView.Padding" Value="28,6,28,24" />
+                        <Setter Target="RightInfoColumn.MinWidth" Value="280" />
+                        <Setter Target="HomeContentContainer.MaxWidth" Value="1520" />
+                    </VisualState.Setters>
+                </VisualState>
+                <VisualState x:Name="UltraWideDesktopState">
+                    <VisualState.StateTriggers>
+                        <AdaptiveTrigger MinWindowWidth="2100" />
+                    </VisualState.StateTriggers>
+                    <VisualState.Setters>
+                        <Setter Target="SidebarColumn.Width" Value="242" />
+                        <Setter Target="TopToolbarGrid.Padding" Value="36,18,36,14" />
+                        <Setter Target="HomeView.Padding" Value="36,8,36,28" />
+                        <Setter Target="RightInfoColumn.MinWidth" Value="312" />
+                        <Setter Target="HomeContentContainer.MaxWidth" Value="1720" />
+                    </VisualState.Setters>
+                </VisualState>
+            </VisualStateGroup>
+        </VisualStateManager.VisualStateGroups>
 
-        <!-- Full 10-Tab Editor Ribbon: File | Home | Edit | Annotate | Convert | Organize | Protect | Form & Sign | AI | View -->
-        <Border Grid.Row="1" Background="White" BorderBrush="#E1E4EE" BorderThickness="0,0,0,1" Padding="12,6">
-            <StackPanel Orientation="Horizontal" Spacing="6">
-                <Button Content="File" Click="RibbonTab_Click" Tag="File" />
-                <Button Content="Home" Click="RibbonTab_Click" Tag="Home" />
-                <Button Content="Edit" Click="RibbonTab_Click" Tag="Edit" />
-                <Button Content="Annotate" Click="RibbonTab_Click" Tag="Annotate" />
-                <Button Content="Convert" Click="RibbonTab_Click" Tag="Convert" />
-                <Button Content="Organize" Click="RibbonTab_Click" Tag="Organize" />
-                <Button Content="Protect" Click="RibbonTab_Click" Tag="Protect" />
-                <Button Content="Form &amp; Sign" Click="RibbonTab_Click" Tag="FormSign" />
-                <Button Content="AI" Click="RibbonTab_Click" Tag="AI" />
-                <Button Content="View" Click="RibbonTab_Click" Tag="View" />
-            </StackPanel>
-        </Border>
+        <Grid.KeyboardAccelerators>
+            <KeyboardAccelerator Key="O" Modifiers="Control" Invoked="Shortcut_Open_Invoked" />
+            <KeyboardAccelerator Key="S" Modifiers="Control" Invoked="Shortcut_Save_Invoked" />
+            <KeyboardAccelerator Key="S" Modifiers="Control,Shift" Invoked="Shortcut_SaveAs_Invoked" />
+            <KeyboardAccelerator Key="W" Modifiers="Control" Invoked="Shortcut_Close_Invoked" />
+            <KeyboardAccelerator Key="F" Modifiers="Control" Invoked="Shortcut_Find_Invoked" />
+            <KeyboardAccelerator Key="P" Modifiers="Control" Invoked="Shortcut_Print_Invoked" />
+            <KeyboardAccelerator Key="Z" Modifiers="Control" Invoked="Shortcut_Undo_Invoked" />
+            <KeyboardAccelerator Key="Y" Modifiers="Control" Invoked="Shortcut_Redo_Invoked" />
+        </Grid.KeyboardAccelerators>
 
-        <!-- Four-Pane Desktop Workspace: Sidebar + Local Storage | Thumbnails & Tools | Document Canvas | Format/Object/Page Inspector -->
-        <Grid Grid.Row="2">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="220" />
-                <ColumnDefinition Width="190" />
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="290" />
-            </Grid.ColumnDefinitions>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition x:Name="SidebarColumn" Width="216" />
+            <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
 
-            <!-- Left Navigation Sidebar (100% Local Storage, Zero Cloud Drives) -->
-            <Border Grid.Column="0" Background="White" BorderBrush="#E1E4EE" BorderThickness="0,0,1,0" Padding="10">
-                <ScrollViewer>
-                    <StackPanel Spacing="4">
-                        <TextBlock Text="WORKSPACE" FontSize="11" FontWeight="SemiBold" Foreground="#6C738A" Margin="8,4" />
-                        <Button Content="Home" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" />
-                        <Button Content="Local File Manager" Click="OpenPdf_Click" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" />
-                        <Button Content="All Tools (20+)" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" />
-                        <Button Content="Bulk Signature" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" />
-                        <Button Content="Scan" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" />
-                        <Button Content="AI Workspace (Online)" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" />
-                        <Button Content="Templates" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" />
-
-                        <TextBlock Text="LOCAL STORAGE" FontSize="11" FontWeight="SemiBold" Foreground="#6C738A" Margin="8,14,8,4" />
-                        <Button Content="Documents Folder" Click="OpenPdf_Click" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" />
-                        <Button Content="Signed PDFs Folder" Click="OpenPdf_Click" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" />
-                        <Button Content="Desktop / Downloads" Click="OpenPdf_Click" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" />
-
-                        <TextBlock Text="LIBRARY" FontSize="11" FontWeight="SemiBold" Foreground="#6C738A" Margin="8,14,8,4" />
-                        <Button Content="Recent" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" />
-                        <Button Content="Starred" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" />
-                        <Button Content="Settings" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" />
-                    </StackPanel>
-                </ScrollViewer>
-            </Border>
-
-            <!-- Page Thumbnail & 20-Tool Rail -->
-            <Border Grid.Column="1" Background="#F8F9FD" BorderBrush="#E1E4EE" BorderThickness="0,0,1,0" Padding="10">
-                <StackPanel Spacing="8">
-                    <TextBlock Text="20+ PDF TOOLS" FontSize="11" FontWeight="SemiBold" Foreground="#6C738A" />
-                    <ListView x:Name="ToolListView" ItemsSource="{x:Bind ViewModel.Tools}" SelectionMode="Single">
-                        <ListView.ItemTemplate>
-                            <DataTemplate>
-                                <StackPanel Padding="4">
-                                    <TextBlock Text="{Binding Title}" FontWeight="SemiBold" FontSize="13" />
-                                    <TextBlock Text="{Binding Description}" FontSize="11" Foreground="#626980" TextWrapping="Wrap" />
-                                </StackPanel>
-                            </DataTemplate>
-                        </ListView.ItemTemplate>
-                    </ListView>
-                </StackPanel>
-            </Border>
-
-            <!-- Center Multi-Tab Document Canvas -->
-            <Grid Grid.Row="0" Grid.Column="2" Padding="12" RowSpacing="8">
+        <!-- ==================== LEFT NAVIGATION SIDEBAR ==================== -->
+        <Border Grid.Column="0"
+                Background="{ThemeResource AppSidebarBgBrush}"
+                BorderBrush="{ThemeResource AppDividerBrush}"
+                BorderThickness="0,0,1,0">
+            <Grid Padding="0,18,0,16">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
 
-                <ListView Grid.Row="0" ItemsSource="{x:Bind ViewModel.OpenTabs}" SelectedItem="{x:Bind ViewModel.ActiveTab, Mode=OneWay}" SelectionChanged="TabsList_SelectionChanged">
-                    <ListView.ItemsPanel>
-                        <ItemsPanelTemplate>
-                            <ItemsStackPanel Orientation="Horizontal" />
-                        </ItemsPanelTemplate>
-                    </ListView.ItemsPanel>
-                    <ListView.ItemTemplate>
-                        <DataTemplate>
-                            <Border Background="White" BorderBrush="#D5D9E8" BorderThickness="1" CornerRadius="8" Padding="10,6" Margin="0,0,6,0">
-                                <TextBlock Text="{Binding FileName}" FontWeight="SemiBold" />
-                            </Border>
-                        </DataTemplate>
-                    </ListView.ItemTemplate>
-                </ListView>
+                <!-- PaperPilot Official Blue Paper-Airplane Brand Header -->
+                <Button Grid.Row="0"
+                        Click="NavHome_Click"
+                        Background="Transparent"
+                        BorderThickness="0"
+                        HorizontalAlignment="Left"
+                        Padding="6,2"
+                        Margin="14,0,12,18">
+                    <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                        <ContentControl IsTabStop="False" ContentTemplate="{StaticResource PaperPilotLogoIconTemplate}" />
+                        <TextBlock Text="PaperPilot"
+                                   FontFamily="Segoe UI Variable Display, Segoe UI"
+                                   FontSize="19.5"
+                                   FontWeight="Bold"
+                                   Foreground="{ThemeResource AppTextPrimaryBrush}"
+                                   VerticalAlignment="Center" />
+                    </StackPanel>
+                </Button>
 
-                <Border Grid.Row="1" Background="White" BorderBrush="#DCE0EE" BorderThickness="1" CornerRadius="12" Padding="20">
-                    <ScrollViewer>
-                        <StackPanel Spacing="10">
-                            <TextBlock x:Name="ActiveDocTitle" Text="Drop a PDF Anywhere or Click Open PDF (Ctrl+O)" FontSize="18" FontWeight="Bold" Foreground="#17113F" />
-                            <TextBlock x:Name="ActiveDocPreview" Text="PaperPilot for Windows stores and processes all documents 100% locally with zero mandatory login, zero third-party cloud storage, optional Online AI with explicit consent, and strictly zero ads using .NET 8 WinUI 3, PdfSharpCore, UglyToad.PdfPig, OpenXml, and SQLite."
-                                       FontFamily="Consolas" FontSize="13" TextWrapping="Wrap" Foreground="#2E3548" />
+                <!-- Exact 6-Item Navigation Order: Home, All Documents, Recent, Favorites | PDF Tools, Settings -->
+                <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+                    <StackPanel Spacing="4">
+                        <!-- 1. Home -->
+                        <Grid Padding="0,0,12,0">
+                            <Border x:Name="NavHomeIndicator" Width="4" Height="26" CornerRadius="0,3,3,0" HorizontalAlignment="Left" VerticalAlignment="Center" Background="{ThemeResource AppNavIndicatorBrush}" Visibility="Visible" />
+                            <Button x:Name="NavHomeBtn" Click="NavHome_Click" Style="{StaticResource SidebarNavButtonStyle}" Margin="12,0,0,0">
+                                <StackPanel Orientation="Horizontal" Spacing="12">
+                                    <FontIcon FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Glyph="&#xE80F;" FontSize="16" />
+                                    <TextBlock Text="Home" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+                        </Grid>
+
+                        <!-- 2. All Documents -->
+                        <Grid Padding="0,0,12,0">
+                            <Border x:Name="NavDocsIndicator" Width="4" Height="26" CornerRadius="0,3,3,0" HorizontalAlignment="Left" VerticalAlignment="Center" Background="{ThemeResource AppNavIndicatorBrush}" Visibility="Collapsed" />
+                            <Button x:Name="NavDocsBtn" Click="NavAllDocuments_Click" Style="{StaticResource SidebarNavButtonStyle}" Margin="12,0,0,0">
+                                <StackPanel Orientation="Horizontal" Spacing="12">
+                                    <FontIcon FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Glyph="&#xE8A5;" FontSize="16" />
+                                    <TextBlock Text="All Documents" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+                        </Grid>
+
+                        <!-- 3. Recent -->
+                        <Grid Padding="0,0,12,0">
+                            <Border x:Name="NavRecentIndicator" Width="4" Height="26" CornerRadius="0,3,3,0" HorizontalAlignment="Left" VerticalAlignment="Center" Background="{ThemeResource AppNavIndicatorBrush}" Visibility="Collapsed" />
+                            <Button x:Name="NavRecentBtn" Click="NavRecent_Click" Style="{StaticResource SidebarNavButtonStyle}" Margin="12,0,0,0">
+                                <StackPanel Orientation="Horizontal" Spacing="12">
+                                    <FontIcon FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Glyph="&#xE823;" FontSize="16" />
+                                    <TextBlock Text="Recent" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+                        </Grid>
+
+                        <!-- 4. Favorites -->
+                        <Grid Padding="0,0,12,0">
+                            <Border x:Name="NavFavIndicator" Width="4" Height="26" CornerRadius="0,3,3,0" HorizontalAlignment="Left" VerticalAlignment="Center" Background="{ThemeResource AppNavIndicatorBrush}" Visibility="Collapsed" />
+                            <Button x:Name="NavFavBtn" Click="NavFavorites_Click" Style="{StaticResource SidebarNavButtonStyle}" Margin="12,0,0,0">
+                                <StackPanel Orientation="Horizontal" Spacing="12">
+                                    <FontIcon FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Glyph="&#xE734;" FontSize="16" />
+                                    <TextBlock Text="Favorites" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+                        </Grid>
+
+                        <Border Height="1" Background="{ThemeResource AppDividerBrush}" Margin="16,12" />
+
+                        <!-- 5. PDF Tools -->
+                        <Grid Padding="0,0,12,0">
+                            <Border x:Name="NavToolsIndicator" Width="4" Height="26" CornerRadius="0,3,3,0" HorizontalAlignment="Left" VerticalAlignment="Center" Background="{ThemeResource AppNavIndicatorBrush}" Visibility="Collapsed" />
+                            <Button x:Name="NavToolsBtn" Click="NavPdfTools_Click" Style="{StaticResource SidebarNavButtonStyle}" Margin="12,0,0,0">
+                                <StackPanel Orientation="Horizontal" Spacing="12">
+                                    <FontIcon FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Glyph="&#xE90F;" FontSize="16" />
+                                    <TextBlock Text="PDF Tools" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+                        </Grid>
+
+                        <!-- 6. Settings -->
+                        <Grid Padding="0,0,12,0">
+                            <Border x:Name="NavSettingsIndicator" Width="4" Height="26" CornerRadius="0,3,3,0" HorizontalAlignment="Left" VerticalAlignment="Center" Background="{ThemeResource AppNavIndicatorBrush}" Visibility="Collapsed" />
+                            <Button x:Name="NavSettingsBtn" Click="NavSettings_Click" Style="{StaticResource SidebarNavButtonStyle}" Margin="12,0,0,0">
+                                <StackPanel Orientation="Horizontal" Spacing="12">
+                                    <FontIcon FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Glyph="&#xE713;" FontSize="16" />
+                                    <TextBlock Text="Settings" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+                        </Grid>
+                    </StackPanel>
+                </ScrollViewer>
+
+                <!-- Bottom Local Processing Card + About PaperPilot v1.0.0 -->
+                <StackPanel Grid.Row="2" Spacing="14" Margin="14,12,14,0">
+                    <Border Background="{ThemeResource AppLocalCardBgBrush}"
+                            BorderBrush="{ThemeResource AppLocalCardBorderBrush}"
+                            BorderThickness="1"
+                            CornerRadius="13"
+                            Padding="12,15">
+                        <StackPanel Spacing="7" HorizontalAlignment="Center">
+                            <!-- Gold Crown Vector -->
+                            <Viewbox Width="28" Height="22" HorizontalAlignment="Center">
+                                <Canvas Width="28" Height="22">
+                                    <Path Fill="{ThemeResource AppCrownGoldBrush}" Data="M 2,17.5 L 4.2,5.8 L 10.2,11.5 L 14,3 L 17.8,11.5 L 23.8,5.8 L 26,17.5 Z" />
+                                    <Rectangle Canvas.Left="3" Canvas.Top="18.8" Width="22" Height="2.6" RadiusX="1.2" RadiusY="1.2" Fill="{ThemeResource AppCrownGoldBrush}" />
+                                </Canvas>
+                            </Viewbox>
+                            <TextBlock Text="Local Processing"
+                                       FontFamily="Segoe UI Variable Text, Segoe UI"
+                                       FontSize="13.5"
+                                       FontWeight="Bold"
+                                       Foreground="{ThemeResource AppTextPrimaryBrush}"
+                                       HorizontalAlignment="Center" />
+                            <StackPanel Orientation="Horizontal" Spacing="7" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                <Border Background="{ThemeResource AppSuccessGreenBrush}" CornerRadius="9" Width="17" Height="17" VerticalAlignment="Center">
+                                    <FontIcon FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Glyph="&#xE73E;" FontSize="9.5" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                </Border>
+                                <TextBlock Text="Your files stay on&#x0a;your device"
+                                           FontFamily="Segoe UI Variable Text, Segoe UI"
+                                           FontSize="11.5"
+                                           Foreground="{ThemeResource AppTextSecondaryBrush}"
+                                           LineHeight="15" />
+                            </StackPanel>
                         </StackPanel>
-                    </ScrollViewer>
-                </Border>
-            </Grid>
+                    </Border>
 
-            <!-- Right Properties Inspector matching Reference Windows Editor (Format | Object | Page) -->
-            <Border Grid.Column="3" Background="White" BorderBrush="#E1E4EE" BorderThickness="1,0,0,0" Padding="14">
-                <StackPanel Spacing="10">
-                    <Grid ColumnSpacing="6">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="*" />
-                        </Grid.ColumnDefinitions>
-                        <Button Grid.Column="0" Content="Format" HorizontalAlignment="Stretch" Background="#EDE9FE" Foreground="#5146C7" />
-                        <Button Grid.Column="1" Content="Object" HorizontalAlignment="Stretch" />
-                        <Button Grid.Column="2" Content="Page" HorizontalAlignment="Stretch" />
-                    </Grid>
-                    <TextBlock Text="DOCUMENT PROPERTIES" FontSize="11" FontWeight="SemiBold" Foreground="#6C738A" Margin="0,6,0,0" />
-                    <TextBlock x:Name="InspectorStats" Text="No active document selected." TextWrapping="Wrap" />
-                    <TextBlock Text="LOCAL PRIVACY &amp; SAFETY" FontSize="11" FontWeight="SemiBold" Foreground="#5146C7" Margin="0,12,0,0" />
-                    <TextBlock Text="100% local file storage, guest access by default (no mandatory login), strictly ad-free on Windows, and non-destructive PDF editing."
-                               FontSize="12" Foreground="#4A5268" TextWrapping="Wrap" />
+                    <StackPanel Spacing="2" HorizontalAlignment="Center">
+                        <TextBlock Text="About PaperPilot"
+                                   FontFamily="Segoe UI Variable Text, Segoe UI"
+                                   FontSize="12"
+                                   FontWeight="SemiBold"
+                                   Foreground="{ThemeResource AppTextPrimaryBrush}"
+                                   HorizontalAlignment="Center" />
+                        <TextBlock Text="v1.0.0"
+                                   Style="{StaticResource CaptionMutedTextStyle}"
+                                   HorizontalAlignment="Center" />
+                    </StackPanel>
                 </StackPanel>
-            </Border>
-        </Grid>
-
-        <!-- Bottom Status Bar -->
-        <Border Grid.Row="3" Background="#ECEEF6" BorderBrush="#D7DCE8" BorderThickness="0,1,0,0" Padding="14,6">
-            <Grid>
-                <TextBlock x:Name="StatusText" Text="Local Document Workspace Ready • Guest Mode (No Login Required) • Online AI Available" FontSize="12" Foreground="#2B3245" />
-                <TextBlock Text="WinUI 3 Desktop • Local Storage • Ad-Free" HorizontalAlignment="Right" FontSize="12" FontWeight="SemiBold" Foreground="#5146C7" />
             </Grid>
         </Border>
+
+        <!-- ==================== RIGHT MAIN SHELL ==================== -->
+        <Grid Grid.Column="1" Background="{ThemeResource AppWindowBgBrush}">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+
+            <!-- Top Toolbar: Search Input + Notification Bell (with dot) + User/Profile Circle -->
+            <Grid x:Name="TopToolbarGrid" Grid.Row="0" Padding="24,14,24,10" ColumnSpacing="14">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <Border Grid.Column="0"
+                        MaxWidth="480"
+                        HorizontalAlignment="Left"
+                        Background="{ThemeResource AppSearchBgBrush}"
+                        BorderBrush="{ThemeResource AppBorderBrush}"
+                        BorderThickness="1"
+                        CornerRadius="10"
+                        Padding="12,2">
+                    <Grid ColumnSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <FontIcon Grid.Column="0"
+                                  FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                  Glyph="&#xE721;"
+                                  FontSize="14"
+                                  Foreground="{ThemeResource AppTextMutedBrush}"
+                                  VerticalAlignment="Center" />
+                        <TextBox x:Name="TopSearchBox"
+                                 Grid.Column="1"
+                                 MinWidth="330"
+                                 PlaceholderText="Search PDF tools and documents..."
+                                 Background="Transparent"
+                                 BorderThickness="0"
+                                 Foreground="{ThemeResource AppTextPrimaryBrush}"
+                                 TextChanged="TopSearchBox_TextChanged" />
+                    </Grid>
+                </Border>
+
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                    <!-- Active Workspace Shortcut Pill (visible when tabs are open) -->
+                    <Button x:Name="ReturnToWorkspaceBtn"
+                            Click="OpenWorkspaceView_Click"
+                            Style="{StaticResource SecondaryButtonStyle}"
+                            Visibility="Collapsed">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <FontIcon FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Glyph="&#xE8A5;" FontSize="13" Foreground="{ThemeResource AppPrimaryBlueBrush}" />
+                            <TextBlock x:Name="OpenTabsButtonLabel" Text="Open Editor (1)" FontSize="12.5" />
+                        </StackPanel>
+                    </Button>
+
+                    <!-- Notification Bell Icon with Subtle Red Indicator Dot -->
+                    <Button Style="{StaticResource IconToolbarButtonStyle}"
+                            ToolTipService.ToolTip="Recent activity notifications">
+                        <Button.Flyout>
+                            <Flyout>
+                                <StackPanel Width="290" Spacing="8">
+                                    <TextBlock Text="Activity &amp; Status" Style="{StaticResource CardTitleTextStyle}" />
+                                    <TextBlock x:Name="NotificationStatusText" Text="100% Offline • Local workspace ready" Style="{StaticResource BodySecondaryTextStyle}" TextWrapping="Wrap" />
+                                    <Button Content="Open Settings" Click="NavSettings_Click" Style="{StaticResource SecondaryButtonStyle}" HorizontalAlignment="Stretch" />
+                                </StackPanel>
+                            </Flyout>
+                        </Button.Flyout>
+                        <Grid Width="24" Height="24">
+                            <FontIcon FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                      Glyph="&#xEA8F;"
+                                      FontSize="18"
+                                      Foreground="{ThemeResource AppTextPrimaryBrush}"
+                                      HorizontalAlignment="Center"
+                                      VerticalAlignment="Center" />
+                            <Ellipse Width="7" Height="7"
+                                     Fill="{ThemeResource AppNotifDotBrush}"
+                                     Stroke="{ThemeResource AppWindowBgBrush}"
+                                     StrokeThickness="1.2"
+                                     HorizontalAlignment="Right"
+                                     VerticalAlignment="Top"
+                                     Margin="0,1,1,0" />
+                        </Grid>
+                    </Button>
+
+                    <!-- User / Local Profile Avatar Circle -->
+                    <Button Style="{StaticResource IconToolbarButtonStyle}"
+                            Background="{ThemeResource AppProfileAvatarBgBrush}"
+                            BorderBrush="{ThemeResource AppBorderBrush}"
+                            BorderThickness="1"
+                            Width="36"
+                            Height="36"
+                            CornerRadius="18"
+                            ToolTipService.ToolTip="Local Workspace Profile &amp; Quick Theme Switch">
+                        <Button.Flyout>
+                            <Flyout>
+                                <StackPanel Width="260" Spacing="10">
+                                    <TextBlock Text="Local Desktop User" Style="{StaticResource CardTitleTextStyle}" />
+                                    <TextBlock Text="No account or sign-in required. All PDFs remain private on this PC." Style="{StaticResource BodySecondaryTextStyle}" TextWrapping="Wrap" />
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <Button Content="Light" Click="SetLightTheme_Click" Style="{StaticResource SecondaryButtonStyle}" />
+                                        <Button Content="Dark" Click="SetDarkTheme_Click" Style="{StaticResource SecondaryButtonStyle}" />
+                                        <Button Content="System" Click="SetSystemTheme_Click" Style="{StaticResource SecondaryButtonStyle}" />
+                                    </StackPanel>
+                                </StackPanel>
+                            </Flyout>
+                        </Button.Flyout>
+                        <Viewbox Width="20" Height="20">
+                            <Canvas Width="24" Height="24">
+                                <Ellipse Canvas.Left="7" Canvas.Top="3" Width="10" Height="10" Fill="{ThemeResource AppProfileAvatarFgBrush}" />
+                                <Path Fill="{ThemeResource AppProfileAvatarFgBrush}" Data="M 3,22 C 3,16.8 7,14 12,14 C 17,14 21,16.8 21,22 Z" />
+                            </Canvas>
+                        </Viewbox>
+                    </Button>
+                </StackPanel>
+            </Grid>
+
+            <!-- ==================== SCREEN CONTAINER ==================== -->
+            <Grid Grid.Row="1">
+
+                <!-- ========== 1. HOME DASHBOARD (STRICT PIXEL-FAITHFUL REFERENCE) ========== -->
+                <ScrollViewer x:Name="HomeView" Visibility="Visible" Padding="24,4,24,20">
+                    <StackPanel x:Name="HomeContentContainer" Spacing="16" MaxWidth="1480" HorizontalAlignment="Stretch">
+
+                        <!-- Main Dashboard Heading Row + Atmospheric PDF Orbit Illustration -->
+                        <Grid MinHeight="88" CornerRadius="14">
+                            <Border Background="{ThemeResource AppHeroGlowBrush}" CornerRadius="14" Opacity="0.88" />
+                            <Grid Padding="2,4,10,4">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+
+                                <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="4">
+                                    <TextBlock Text="Your PDF workspace" Style="{StaticResource HeroTitleTextStyle}" />
+                                    <TextBlock Text="Work smarter with 20 powerful PDF tools" Style="{StaticResource HeroSubtitleTextStyle}" />
+                                </StackPanel>
+
+                                <!-- Multi-Layered Glowing PDF + Tilted Orbit Graphic Matching Reference -->
+                                <Viewbox Grid.Column="1" Width="250" Height="90" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                    <Canvas Width="260" Height="96">
+                                        <!-- Outer Soft Orbital Ellipse (Tilted) -->
+                                        <Ellipse Canvas.Left="16" Canvas.Top="22" Width="228" Height="54"
+                                                 Stroke="{ThemeResource AppOrbitStrokeBrush}"
+                                                 StrokeThickness="1.6"
+                                                 Opacity="0.65">
+                                            <Ellipse.RenderTransform>
+                                                <RotateTransform Angle="-9" CenterX="114" CenterY="27" />
+                                            </Ellipse.RenderTransform>
+                                        </Ellipse>
+                                        <!-- Inner Luminous Sweeping Orbit Arc -->
+                                        <Path Stroke="{ThemeResource AppOrbitAccentBrush}"
+                                              StrokeThickness="2.2"
+                                              Opacity="0.72"
+                                              Data="M 18,68 C 72,90 184,70 242,24" />
+                                        <!-- Orbiting Sparkle Accent Dots -->
+                                        <Ellipse Canvas.Left="42" Canvas.Top="64" Width="5" Height="5" Fill="{ThemeResource AppOrbitAccentBrush}" Opacity="0.7" />
+                                        <Ellipse Canvas.Left="222" Canvas.Top="24" Width="6" Height="6" Fill="#60A5FA" Opacity="0.85" />
+                                        <Ellipse Canvas.Left="196" Canvas.Top="70" Width="4" Height="4" Fill="{ThemeResource AppOrbitStrokeBrush}" Opacity="0.8" />
+
+                                        <!-- Back Shadow Ghost Document -->
+                                        <Border Canvas.Left="124" Canvas.Top="14" Width="56" Height="68" CornerRadius="7"
+                                                Background="{ThemeResource AppDocGraphicFillBrush}"
+                                                Opacity="0.45" />
+
+                                        <!-- Primary Floating Document Page with Folded Corner & Content Lines -->
+                                        <Border Canvas.Left="114" Canvas.Top="8" Width="60" Height="74" CornerRadius="8"
+                                                Background="{ThemeResource AppDocGraphicFillBrush}"
+                                                BorderBrush="{ThemeResource AppBorderBrush}"
+                                                BorderThickness="1.4">
+                                            <Grid>
+                                                <Path Fill="{ThemeResource AppDocGraphicLineBrush}" HorizontalAlignment="Right" VerticalAlignment="Top"
+                                                      Data="M 0,0 L 14,14 L 0,14 Z" Opacity="0.6" />
+                                                <StackPanel Margin="9,18,9,10" Spacing="6">
+                                                    <Border Height="3.5" CornerRadius="1.5" Background="{ThemeResource AppDocGraphicLineBrush}" />
+                                                    <Border Height="3.5" CornerRadius="1.5" Background="{ThemeResource AppDocGraphicLineBrush}" Width="30" HorizontalAlignment="Left" />
+                                                    <Border Height="3.5" CornerRadius="1.5" Background="{ThemeResource AppDocGraphicLineBrush}" Width="38" HorizontalAlignment="Left" />
+                                                    <Border Height="3.5" CornerRadius="1.5" Background="{ThemeResource AppDocGraphicLineBrush}" Width="24" HorizontalAlignment="Left" />
+                                                </StackPanel>
+                                            </Grid>
+                                        </Border>
+
+                                        <!-- Foreground Sweeping Orbit Highlight -->
+                                        <Path Stroke="#38BDF8" StrokeThickness="1.8" Opacity="0.65"
+                                              Data="M 68,72 C 122,82 182,66 226,40" />
+
+                                        <!-- Vivid Electric-Blue PDF Pill Badge -->
+                                        <Border Canvas.Left="92" Canvas.Top="38" Width="52" Height="27" CornerRadius="6"
+                                                Background="{ThemeResource AppPrimaryBlueBrush}">
+                                            <TextBlock Text="PDF" FontSize="13" FontWeight="Bold" Foreground="White"
+                                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                        </Border>
+                                    </Canvas>
+                                </Viewbox>
+                            </Grid>
+                        </Grid>
+
+                        <!-- Two-Column Dashboard Body -->
+                        <Grid ColumnSpacing="18">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="2.35*" />
+                                <ColumnDefinition x:Name="RightInfoColumn" Width="1*" MinWidth="252" />
+                            </Grid.ColumnDefinitions>
+
+                            <!-- LEFT MAIN COLUMN: Upload Drop Zone + 10 Quick Actions (5x2) + Recent Documents -->
+                            <StackPanel Grid.Column="0" Spacing="16">
+
+                                <!-- Dashed Drag & Drop PDF Upload Area -->
+                                <Grid MinHeight="178">
+                                    <Rectangle Fill="{ThemeResource AppDropZoneBgBrush}"
+                                               Stroke="{ThemeResource AppDropZoneBorderBrush}"
+                                               StrokeThickness="1.5"
+                                               StrokeDashArray="5,3"
+                                               RadiusX="14"
+                                               RadiusY="14" />
+                                    <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="6" Padding="18,22">
+                                        <!-- Two-Tone Blue Folder Vector Icon -->
+                                        <ContentControl IsTabStop="False" ContentTemplate="{StaticResource BlueFolderIconTemplate}" HorizontalAlignment="Center" Margin="0,0,0,2" />
+                                        <TextBlock Text="Drag &amp; Drop your PDF files here"
+                                                   FontFamily="Segoe UI Variable Text, Segoe UI"
+                                                   FontSize="16"
+                                                   FontWeight="Bold"
+                                                   Foreground="{ThemeResource AppTextPrimaryBrush}"
+                                                   HorizontalAlignment="Center" />
+                                        <Button Content="or click to browse files"
+                                                Click="OpenPdf_Click"
+                                                Style="{StaticResource LinkTextButtonStyle}"
+                                                HorizontalAlignment="Center" />
+                                        <Button Click="OpenPdf_Click"
+                                                Style="{StaticResource PrimaryBlueButtonStyle}"
+                                                HorizontalAlignment="Center"
+                                                Margin="0,6,0,0"
+                                                Padding="26,9">
+                                            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                                <FontIcon FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Glyph="&#xE8E5;" FontSize="14" />
+                                                <TextBlock Text="Open PDF" VerticalAlignment="Center" />
+                                            </StackPanel>
+                                        </Button>
+                                    </StackPanel>
+                                </Grid>
+
+                                <!-- Quick Actions: EXACT 5 Columns x 2 Rows = 10 Reference Cards -->
+                                <StackPanel Spacing="10">
+                                    <TextBlock Text="Quick Actions" Style="{StaticResource SectionHeadingTextStyle}" />
+
+                                    <Grid ColumnSpacing="10" RowSpacing="10">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="82" />
+                                            <RowDefinition Height="82" />
+                                        </Grid.RowDefinitions>
+
+                                        <!-- Row 1: Read PDF, Edit PDF, Merge PDF, Split PDF, Compress PDF -->
+                                        <!-- 1. Read PDF (Solid Open Book Vector) -->
+                                        <Button Grid.Row="0" Grid.Column="0" Tag="read" Click="QuickAction_Click" Style="{StaticResource QuickActionTileButtonStyle}">
+                                            <StackPanel Spacing="8" HorizontalAlignment="Center">
+                                                <Viewbox Width="26" Height="22" HorizontalAlignment="Center">
+                                                    <Canvas Width="28" Height="24">
+                                                        <Path Fill="{ThemeResource AppAccentIconBrush}" Data="M 2,4 C 6,3 10.5,4 13.2,6.5 L 13.2,21 C 10.2,19 6,18.2 2,19.2 Z" />
+                                                        <Path Fill="{ThemeResource AppAccentIconBrush}" Data="M 26,4 C 22,3 17.5,4 14.8,6.5 L 14.8,21 C 17.8,19 22,18.2 26,19.2 Z" />
+                                                    </Canvas>
+                                                </Viewbox>
+                                                <TextBlock Text="Read PDF" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Center" />
+                                            </StackPanel>
+                                        </Button>
+
+                                        <!-- 2. Edit PDF (Solid Diagonal Pencil Vector) -->
+                                        <Button Grid.Row="0" Grid.Column="1" Tag="edit" Click="QuickAction_Click" Style="{StaticResource QuickActionTileButtonStyle}">
+                                            <StackPanel Spacing="8" HorizontalAlignment="Center">
+                                                <Viewbox Width="24" Height="22" HorizontalAlignment="Center">
+                                                    <Canvas Width="24" Height="24">
+                                                        <Path Fill="{ThemeResource AppAccentIconBrush}" Data="M 3,17.2 L 15.6,4.6 L 19.4,8.4 L 6.8,21 L 2,22 Z" />
+                                                        <Path Fill="{ThemeResource AppAccentIconBrush}" Data="M 17,3.2 L 18.8,1.4 C 19.6,0.6 20.8,0.6 21.6,1.4 L 22.6,2.4 C 23.4,3.2 23.4,4.4 22.6,5.2 L 20.8,7 Z" />
+                                                    </Canvas>
+                                                </Viewbox>
+                                                <TextBlock Text="Edit PDF" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Center" />
+                                            </StackPanel>
+                                        </Button>
+
+                                        <!-- 3. Merge PDF (Two Overlapping Documents Vector) -->
+                                        <Button Grid.Row="0" Grid.Column="2" Tag="merge" Click="QuickAction_Click" Style="{StaticResource QuickActionTileButtonStyle}">
+                                            <StackPanel Spacing="8" HorizontalAlignment="Center">
+                                                <Viewbox Width="24" Height="22" HorizontalAlignment="Center">
+                                                    <Canvas Width="26" Height="24">
+                                                        <Path Fill="{ThemeResource AppAccentIconBrush}" Opacity="0.72" Data="M 2,2 L 12,2 L 15.5,5.5 L 15.5,17 L 2,17 Z" />
+                                                        <Path Fill="{ThemeResource AppAccentIconBrush}" Data="M 10,7 L 20,7 L 24,11 L 24,22 L 10,22 Z" />
+                                                    </Canvas>
+                                                </Viewbox>
+                                                <TextBlock Text="Merge PDF" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Center" />
+                                            </StackPanel>
+                                        </Button>
+
+                                        <!-- 4. Split PDF (Four Outward Corner Arrows Vector) -->
+                                        <Button Grid.Row="0" Grid.Column="3" Tag="split" Click="QuickAction_Click" Style="{StaticResource QuickActionTileButtonStyle}">
+                                            <StackPanel Spacing="8" HorizontalAlignment="Center">
+                                                <Viewbox Width="24" Height="22" HorizontalAlignment="Center">
+                                                    <Canvas Width="24" Height="24">
+                                                        <Path Stroke="{ThemeResource AppAccentIconBrush}" StrokeThickness="2.4" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                                                              Data="M 9,3 L 3,3 L 3,9 M 3,3 L 9.5,9.5 M 15,3 L 21,3 L 21,9 M 21,3 L 14.5,9.5 M 9,21 L 3,21 L 3,15 M 3,21 L 9.5,14.5 M 15,21 L 21,21 L 21,15 M 21,21 L 14.5,14.5" />
+                                                    </Canvas>
+                                                </Viewbox>
+                                                <TextBlock Text="Split PDF" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Center" />
+                                            </StackPanel>
+                                        </Button>
+
+                                        <!-- 5. Compress PDF (Four Inward Compress Arrows Vector) -->
+                                        <Button Grid.Row="0" Grid.Column="4" Tag="compress" Click="QuickAction_Click" Style="{StaticResource QuickActionTileButtonStyle}">
+                                            <StackPanel Spacing="8" HorizontalAlignment="Center">
+                                                <Viewbox Width="24" Height="22" HorizontalAlignment="Center">
+                                                    <Canvas Width="24" Height="24">
+                                                        <Path Stroke="{ThemeResource AppAccentIconBrush}" StrokeThickness="2.4" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                                                              Data="M 3,3 L 9.5,9.5 M 9.5,5 L 9.5,9.5 L 5,9.5 M 21,3 L 14.5,9.5 M 14.5,5 L 14.5,9.5 L 19,9.5 M 3,21 L 9.5,14.5 M 9.5,19 L 9.5,14.5 L 5,14.5 M 21,21 L 14.5,14.5 M 14.5,19 L 14.5,14.5 L 19,14.5" />
+                                                    </Canvas>
+                                                </Viewbox>
+                                                <TextBlock Text="Compress PDF" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Center" />
+                                            </StackPanel>
+                                        </Button>
+
+                                        <!-- Row 2: Convert PDF, Scan & OCR, Sign & Fill, Protect PDF, Compare PDF -->
+                                        <!-- 6. Convert PDF (Circular Dual-Arrow Refresh/Convert Vector) -->
+                                        <Button Grid.Row="1" Grid.Column="0" Tag="convert" Click="QuickAction_Click" Style="{StaticResource QuickActionTileButtonStyle}">
+                                            <StackPanel Spacing="8" HorizontalAlignment="Center">
+                                                <Viewbox Width="24" Height="22" HorizontalAlignment="Center">
+                                                    <Canvas Width="24" Height="24">
+                                                        <Path Stroke="{ThemeResource AppAccentIconBrush}" StrokeThickness="2.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                                              Data="M 4,10 A 8.5,8.5 0 0 1 19,6.5 M 20,14 A 8.5,8.5 0 0 1 5,17.5" />
+                                                        <Path Fill="{ThemeResource AppAccentIconBrush}" Data="M 19.5,2.5 L 21.5,8.5 L 15.5,7.8 Z" />
+                                                        <Path Fill="{ThemeResource AppAccentIconBrush}" Data="M 4.5,21.5 L 2.5,15.5 L 8.5,16.2 Z" />
+                                                    </Canvas>
+                                                </Viewbox>
+                                                <TextBlock Text="Convert PDF" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Center" />
+                                            </StackPanel>
+                                        </Button>
+
+                                        <!-- 7. Scan & OCR (Solid Camera Scanner Vector) -->
+                                        <Button Grid.Row="1" Grid.Column="1" Tag="scan_ocr" Click="QuickAction_Click" Style="{StaticResource QuickActionTileButtonStyle}">
+                                            <StackPanel Spacing="8" HorizontalAlignment="Center">
+                                                <Viewbox Width="26" Height="22" HorizontalAlignment="Center">
+                                                    <Canvas Width="28" Height="24">
+                                                        <Path Fill="{ThemeResource AppAccentIconBrush}" Data="M 5,6 L 9,6 L 11,3 L 17,3 L 19,6 L 23,6 C 25.2,6 27,7.8 27,10 L 27,19 C 27,21.2 25.2,23 23,23 L 5,23 C 2.8,23 1,21.2 1,19 L 1,10 C 1,7.8 2.8,6 5,6 Z" />
+                                                        <Ellipse Canvas.Left="9.5" Canvas.Top="9.5" Width="9" Height="9" Fill="{ThemeResource AppCardBgBrush}" />
+                                                        <Ellipse Canvas.Left="11.8" Canvas.Top="11.8" Width="4.4" Height="4.4" Fill="{ThemeResource AppAccentIconBrush}" />
+                                                    </Canvas>
+                                                </Viewbox>
+                                                <TextBlock Text="Scan &amp; OCR" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Center" />
+                                            </StackPanel>
+                                        </Button>
+
+                                        <!-- 8. Sign & Fill (Pen Nib + Signature Wave Vector) -->
+                                        <Button Grid.Row="1" Grid.Column="2" Tag="sign_fill" Click="QuickAction_Click" Style="{StaticResource QuickActionTileButtonStyle}">
+                                            <StackPanel Spacing="8" HorizontalAlignment="Center">
+                                                <Viewbox Width="25" Height="22" HorizontalAlignment="Center">
+                                                    <Canvas Width="26" Height="24">
+                                                        <Path Fill="{ThemeResource AppAccentIconBrush}" Data="M 10,14 L 19.5,4.5 L 22.5,7.5 L 13,17 L 9,18 Z" />
+                                                        <Path Stroke="{ThemeResource AppAccentIconBrush}" StrokeThickness="2.2" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                                              Data="M 3,20.5 C 6,18 8.5,22 12,19.8 C 15.5,17.8 18.5,21.2 23,20" />
+                                                    </Canvas>
+                                                </Viewbox>
+                                                <TextBlock Text="Sign &amp; Fill" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Center" />
+                                            </StackPanel>
+                                        </Button>
+
+                                        <!-- 9. Protect PDF (Solid Padlock Vector) -->
+                                        <Button Grid.Row="1" Grid.Column="3" Tag="protect" Click="QuickAction_Click" Style="{StaticResource QuickActionTileButtonStyle}">
+                                            <StackPanel Spacing="8" HorizontalAlignment="Center">
+                                                <Viewbox Width="22" Height="22" HorizontalAlignment="Center">
+                                                    <Canvas Width="24" Height="24">
+                                                        <Path Stroke="{ThemeResource AppAccentIconBrush}" StrokeThickness="2.6"
+                                                              Data="M 7.5,10 L 7.5,7 C 7.5,4.2 9.5,2.2 12,2.2 C 14.5,2.2 16.5,4.2 16.5,7 L 16.5,10" />
+                                                        <Rectangle Canvas.Left="4" Canvas.Top="10" Width="16" Height="12" RadiusX="3" RadiusY="3" Fill="{ThemeResource AppAccentIconBrush}" />
+                                                        <Ellipse Canvas.Left="10.4" Canvas.Top="14.2" Width="3.2" Height="3.2" Fill="{ThemeResource AppCardBgBrush}" />
+                                                    </Canvas>
+                                                </Viewbox>
+                                                <TextBlock Text="Protect PDF" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Center" />
+                                            </StackPanel>
+                                        </Button>
+
+                                        <!-- 10. Compare PDF (Side-by-Side Document Compare Vector) -->
+                                        <Button Grid.Row="1" Grid.Column="4" Tag="compare" Click="QuickAction_Click" Style="{StaticResource QuickActionTileButtonStyle}">
+                                            <StackPanel Spacing="8" HorizontalAlignment="Center">
+                                                <Viewbox Width="26" Height="22" HorizontalAlignment="Center">
+                                                    <Canvas Width="28" Height="24">
+                                                        <Rectangle Canvas.Left="2" Canvas.Top="3" Width="10" Height="16" RadiusX="2" RadiusY="2" Fill="{ThemeResource AppAccentIconBrush}" />
+                                                        <Rectangle Canvas.Left="16" Canvas.Top="5" Width="10" Height="16" RadiusX="2" RadiusY="2" Fill="{ThemeResource AppAccentIconBrush}" Opacity="0.78" />
+                                                        <Path Stroke="{ThemeResource AppCardBgBrush}" StrokeThickness="1.6" Data="M 4.5,8 L 9.5,8 M 4.5,12 L 8.5,12 M 18.5,10 L 23.5,10 M 18.5,14 L 22.5,14" />
+                                                    </Canvas>
+                                                </Viewbox>
+                                                <TextBlock Text="Compare PDF" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Center" />
+                                            </StackPanel>
+                                        </Button>
+                                    </Grid>
+                                </StackPanel>
+
+                                <!-- Recent Documents Section -->
+                                <StackPanel Spacing="8">
+                                    <Grid>
+                                        <TextBlock Text="Recent Documents"
+                                                   Style="{StaticResource SectionHeadingTextStyle}"
+                                                   VerticalAlignment="Center" />
+                                        <Button Content="View All &#x2192;"
+                                                Click="NavRecent_Click"
+                                                HorizontalAlignment="Right"
+                                                Style="{StaticResource LinkTextButtonStyle}" />
+                                    </Grid>
+
+                                    <Border Style="{StaticResource PaperPilotCardBorderStyle}" Padding="6,4">
+                                        <Grid>
+                                            <TextBlock x:Name="HomeRecentEmptyText"
+                                                       Text="No recent documents yet. Drag &amp; drop a PDF above or click Open PDF to start."
+                                                       Style="{StaticResource BodySecondaryTextStyle}"
+                                                       Padding="14,18"
+                                                       TextWrapping="Wrap"
+                                                       Visibility="Collapsed" />
+                                            <ListView x:Name="HomeRecentListView"
+                                                      ItemsSource="{x:Bind ViewModel.HomeRecentDocuments}"
+                                                      SelectionMode="None"
+                                                      IsItemClickEnabled="True"
+                                                      ItemClick="DocumentItem_Click">
+                                                <ListView.ItemTemplate>
+                                                    <DataTemplate>
+                                                        <Border BorderBrush="{ThemeResource AppRowDividerBrush}" BorderThickness="0,0,0,1" Padding="4,6">
+                                                            <Grid ColumnSpacing="12">
+                                                                <Grid.ColumnDefinitions>
+                                                                    <ColumnDefinition Width="Auto" />
+                                                                    <ColumnDefinition Width="*" />
+                                                                    <ColumnDefinition Width="136" />
+                                                                    <ColumnDefinition Width="70" />
+                                                                    <ColumnDefinition Width="Auto" />
+                                                                </Grid.ColumnDefinitions>
+                                                                <ContentControl Grid.Column="0" IsTabStop="False" ContentTemplate="{StaticResource RedPdfBadgeIconTemplate}" VerticalAlignment="Center" />
+                                                                <TextBlock Grid.Column="1" Text="{Binding FileName}" Style="{StaticResource BodyPrimaryTextStyle}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                                                <TextBlock Grid.Column="2" Text="{Binding LastOpenedDisplay}" Style="{StaticResource BodySecondaryTextStyle}" VerticalAlignment="Center" />
+                                                                <TextBlock Grid.Column="3" Text="{Binding SizeDisplay}" Style="{StaticResource BodySecondaryTextStyle}" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                                                                <Button Grid.Column="4" Tag="{Binding FilePath}" Click="DocumentMoreMenu_Click" Background="Transparent" BorderThickness="0" Padding="6,4" ToolTipService.ToolTip="More options">
+                                                                    <FontIcon FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Glyph="&#xE712;" FontSize="14" Foreground="{ThemeResource AppAccentIconBrush}" />
+                                                                </Button>
+                                                            </Grid>
+                                                        </Border>
+                                                    </DataTemplate>
+                                                </ListView.ItemTemplate>
+                                            </ListView>
+                                        </Grid>
+                                    </Border>
+                                </StackPanel>
+                            </StackPanel>
+
+                            <!-- RIGHT COLUMN: Storage Usage Card + Recent Activity Card + 100% Offline Privacy Card -->
+                            <StackPanel Grid.Column="1" Spacing="14">
+
+                                <!-- Storage Usage Card with Smooth Gradient Circular Ring -->
+                                <Border Style="{StaticResource PaperPilotCardBorderStyle}" Padding="16">
+                                    <StackPanel Spacing="10">
+                                        <TextBlock Text="Storage Usage" Style="{StaticResource CardTitleTextStyle}" />
+
+                                        <Grid Width="116" Height="116" HorizontalAlignment="Center" Margin="0,4,0,2">
+                                            <Canvas Width="116" Height="116">
+                                                <Ellipse Canvas.Left="8" Canvas.Top="8" Width="100" Height="100" Stroke="{ThemeResource AppStorageTrackBrush}" StrokeThickness="10.5" />
+                                                <Path x:Name="StorageArcPath" StrokeThickness="10.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round">
+                                                    <Path.Stroke>
+                                                        <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                                                            <GradientStop Color="#1677F2" Offset="0.0" />
+                                                            <GradientStop Color="#06B6D4" Offset="0.52" />
+                                                            <GradientStop Color="#22C55E" Offset="1.0" />
+                                                        </LinearGradientBrush>
+                                                    </Path.Stroke>
+                                                </Path>
+                                            </Canvas>
+                                            <TextBlock x:Name="StoragePercentText"
+                                                       Text="0%"
+                                                       FontFamily="Segoe UI Variable Display, Segoe UI"
+                                                       FontSize="23"
+                                                       FontWeight="Bold"
+                                                       Foreground="{ThemeResource AppTextPrimaryBrush}"
+                                                       HorizontalAlignment="Center"
+                                                       VerticalAlignment="Center" />
+                                        </Grid>
+
+                                        <TextBlock x:Name="StorageUsedTotalText"
+                                                   Text="0 B / 10.00 GB"
+                                                   FontFamily="Segoe UI Variable Text, Segoe UI"
+                                                   FontSize="12.5"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="{ThemeResource AppTextPrimaryBrush}"
+                                                   HorizontalAlignment="Center" />
+
+                                        <Button Content="Manage Storage"
+                                                Click="ManageStorage_Click"
+                                                Style="{StaticResource PrimaryBlueButtonStyle}"
+                                                HorizontalAlignment="Stretch" />
+                                    </StackPanel>
+                                </Border>
+
+                                <!-- Recent Activity Card -->
+                                <Border Style="{StaticResource PaperPilotCardBorderStyle}" Padding="16">
+                                    <StackPanel Spacing="12">
+                                        <TextBlock Text="Recent Activity" Style="{StaticResource CardTitleTextStyle}" />
+
+                                        <TextBlock x:Name="HomeActivityEmptyText"
+                                                   Text="Recent PDF actions (open, edit, merge, convert, sign) will appear here."
+                                                   Style="{StaticResource BodySecondaryTextStyle}"
+                                                   TextWrapping="Wrap"
+                                                   Visibility="Collapsed" />
+
+                                        <ItemsControl ItemsSource="{x:Bind ViewModel.HomeActivities}">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <Grid Margin="0,0,0,11" ColumnSpacing="10">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="Auto" />
+                                                            <ColumnDefinition Width="*" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <Border Grid.Column="0"
+                                                                Background="{ThemeResource AppCardSubtleBgBrush}"
+                                                                BorderBrush="{ThemeResource AppBorderBrush}"
+                                                                BorderThickness="1"
+                                                                CornerRadius="8"
+                                                                Width="32"
+                                                                Height="32"
+                                                                VerticalAlignment="Top"
+                                                                Margin="0,2,0,0">
+                                                            <FontIcon FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                                                      Glyph="{Binding Glyph}"
+                                                                      FontSize="14"
+                                                                      Foreground="{ThemeResource AppAccentIconBrush}" />
+                                                        </Border>
+                                                        <StackPanel Grid.Column="1" Spacing="1">
+                                                            <TextBlock Text="{Binding Title}" FontSize="12.5" FontWeight="SemiBold" Foreground="{ThemeResource AppTextPrimaryBrush}" />
+                                                            <TextBlock Text="{Binding FileName}" FontSize="11.5" Foreground="{ThemeResource AppTextSecondaryBrush}" TextTrimming="CharacterEllipsis" />
+                                                            <TextBlock Text="{Binding RelativeTimestamp}" Style="{StaticResource CaptionMutedTextStyle}" />
+                                                        </StackPanel>
+                                                    </Grid>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </StackPanel>
+                                </Border>
+
+                                <!-- Bottom-Right 100% Offline Privacy Indicator Card -->
+                                <Border x:Name="OfflinePrivacyCard"
+                                        Background="{ThemeResource AppOfflineCardBgBrush}"
+                                        BorderBrush="{ThemeResource AppOfflineCardBorderBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="13"
+                                        Padding="14,13">
+                                    <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                                        <ContentControl IsTabStop="False" ContentTemplate="{StaticResource OfflineShieldIconTemplate}" VerticalAlignment="Center" />
+                                        <StackPanel Spacing="1" VerticalAlignment="Center">
+                                            <TextBlock x:Name="PrivacyCardTitle"
+                                                       Text="100% Offline"
+                                                       FontFamily="Segoe UI Variable Text, Segoe UI"
+                                                       FontSize="14.5"
+                                                       FontWeight="Bold"
+                                                       Foreground="{ThemeResource AppOfflineCardTitleBrush}" />
+                                            <TextBlock x:Name="PrivacyCardSubtitle"
+                                                       Text="Your files are private"
+                                                       FontFamily="Segoe UI Variable Text, Segoe UI"
+                                                       FontSize="12"
+                                                       Foreground="{ThemeResource AppOfflineCardSubBrush}" />
+                                        </StackPanel>
+                                    </StackPanel>
+                                </Border>
+                            </StackPanel>
+                        </Grid>
+                    </StackPanel>
+                </ScrollViewer>
+
+                <!-- ========== 2. ALL DOCUMENTS VIEW ========== -->
+                <Grid x:Name="AllDocumentsView" Visibility="Collapsed" Padding="24,8,24,20" RowSpacing="12">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+
+                    <Grid Grid.Row="0">
+                        <StackPanel Spacing="2">
+                            <TextBlock Text="All Documents" Style="{StaticResource PageTitleTextStyle}" />
+                            <TextBlock Text="Local PDFs discovered in PaperPilot, Documents, Downloads, Desktop, and recent history." Style="{StaticResource PageSubtitleTextStyle}" />
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right" VerticalAlignment="Center">
+                            <Button x:Name="DocsLayoutToggleBtn" Content="Grid View" Click="ToggleDocsLayout_Click" Style="{StaticResource SecondaryButtonStyle}" />
+                            <Button Content="Refresh" Click="RefreshLibrary_Click" Style="{StaticResource SecondaryButtonStyle}" />
+                            <Button Content="Open PDF" Click="OpenPdf_Click" Style="{StaticResource PrimaryBlueButtonStyle}" />
+                        </StackPanel>
+                    </Grid>
+
+                    <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="8">
+                        <Button Content="Sort: Recent" Tag="DateDesc" Click="SortDocuments_Click" Style="{StaticResource SecondaryButtonStyle}" />
+                        <Button Content="Sort: Name (A-Z)" Tag="NameAsc" Click="SortDocuments_Click" Style="{StaticResource SecondaryButtonStyle}" />
+                        <Button Content="Sort: Largest" Tag="SizeDesc" Click="SortDocuments_Click" Style="{StaticResource SecondaryButtonStyle}" />
+                    </StackPanel>
+
+                    <Border Grid.Row="2" Style="{StaticResource PaperPilotCardBorderStyle}" Padding="8">
+                        <Grid>
+                            <TextBlock x:Name="AllDocsEmptyText" Text="No local PDF documents match your search." FontSize="14" Foreground="{ThemeResource AppTextSecondaryBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed" />
+
+                            <!-- List Mode -->
+                            <ListView x:Name="AllDocsListView" ItemsSource="{x:Bind ViewModel.AllDocuments}" SelectionMode="None" IsItemClickEnabled="True" ItemClick="DocumentItem_Click">
+                                <ListView.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border BorderBrush="{ThemeResource AppRowDividerBrush}" BorderThickness="0,0,0,1" Padding="6,8">
+                                            <Grid ColumnSpacing="12">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="136" />
+                                                    <ColumnDefinition Width="74" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <ContentControl Grid.Column="0" IsTabStop="False" ContentTemplate="{StaticResource RedPdfBadgeIconTemplate}" VerticalAlignment="Center" />
+                                                <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
+                                                    <TextBlock Text="{Binding FileName}" Style="{StaticResource BodyPrimaryTextStyle}" TextTrimming="CharacterEllipsis" />
+                                                    <TextBlock Text="{Binding FolderName}" Style="{StaticResource CaptionMutedTextStyle}" />
+                                                </StackPanel>
+                                                <TextBlock Grid.Column="2" Text="{Binding LastOpenedDisplay}" Style="{StaticResource BodySecondaryTextStyle}" VerticalAlignment="Center" />
+                                                <TextBlock Grid.Column="3" Text="{Binding SizeDisplay}" Style="{StaticResource BodySecondaryTextStyle}" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                                                <Button Grid.Column="4" Tag="{Binding FilePath}" Click="ToggleFavorite_Click" Background="Transparent" BorderThickness="0" Padding="6">
+                                                    <FontIcon FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Glyph="{Binding FavoriteGlyph}" FontSize="15" Foreground="{ThemeResource AppCrownGoldBrush}" />
+                                                </Button>
+                                                <Button Grid.Column="5" Tag="{Binding FilePath}" Click="DocumentMoreMenu_Click" Background="Transparent" BorderThickness="0" Padding="6">
+                                                    <FontIcon FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Glyph="&#xE712;" FontSize="14" Foreground="{ThemeResource AppAccentIconBrush}" />
+                                                </Button>
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </ListView.ItemTemplate>
+                            </ListView>
+
+                            <!-- Grid Mode -->
+                            <GridView x:Name="AllDocsGridView" Visibility="Collapsed" ItemsSource="{x:Bind ViewModel.AllDocuments}" SelectionMode="None" IsItemClickEnabled="True" ItemClick="DocumentItem_Click">
+                                <GridView.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border Width="216" Height="134" Margin="6" Background="{ThemeResource AppCardSubtleBgBrush}" BorderBrush="{ThemeResource AppBorderBrush}" BorderThickness="1" CornerRadius="12" Padding="14">
+                                            <StackPanel Spacing="9">
+                                                <Grid>
+                                                    <ContentControl IsTabStop="False" ContentTemplate="{StaticResource RedPdfBadgeIconTemplate}" HorizontalAlignment="Left" />
+                                                    <Button Tag="{Binding FilePath}" Click="ToggleFavorite_Click" HorizontalAlignment="Right" Background="Transparent" BorderThickness="0" Padding="4">
+                                                        <FontIcon FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Glyph="{Binding FavoriteGlyph}" FontSize="15" Foreground="{ThemeResource AppCrownGoldBrush}" />
+                                                    </Button>
+                                                </Grid>
+                                                <TextBlock Text="{Binding FileName}" Style="{StaticResource BodyPrimaryTextStyle}" TextTrimming="CharacterEllipsis" />
+                                                <TextBlock Text="{Binding SubtitleLine}" Style="{StaticResource CaptionMutedTextStyle}" TextTrimming="CharacterEllipsis" />
+                                            </StackPanel>
+                                        </Border>
+                                    </DataTemplate>
+                                </GridView.ItemTemplate>
+                            </GridView>
+                        </Grid>
+                    </Border>
+                </Grid>
+
+                <!-- ========== 3. RECENT VIEW ========== -->
+                <Grid x:Name="RecentView" Visibility="Collapsed" Padding="24,8,24,20" RowSpacing="12">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+
+                    <Grid Grid.Row="0">
+                        <StackPanel Spacing="2">
+                            <TextBlock Text="Recent Documents" Style="{StaticResource PageTitleTextStyle}" />
+                            <TextBlock Text="Documents opened or created with PaperPilot. Removing from history never deletes original files." Style="{StaticResource PageSubtitleTextStyle}" />
+                        </StackPanel>
+                        <Button Content="Clear Recent History" Click="ClearRecentHistory_Click" HorizontalAlignment="Right" VerticalAlignment="Center" Style="{StaticResource SecondaryButtonStyle}" />
+                    </Grid>
+
+                    <Border Grid.Row="1" Style="{StaticResource PaperPilotCardBorderStyle}" Padding="8">
+                        <Grid>
+                            <TextBlock x:Name="RecentEmptyText" Text="No recently opened PDFs yet." FontSize="14" Foreground="{ThemeResource AppTextSecondaryBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed" />
+                            <ListView ItemsSource="{x:Bind ViewModel.RecentDocuments}" SelectionMode="None" IsItemClickEnabled="True" ItemClick="DocumentItem_Click">
+                                <ListView.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border BorderBrush="{ThemeResource AppRowDividerBrush}" BorderThickness="0,0,0,1" Padding="6,8">
+                                            <Grid ColumnSpacing="12">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="136" />
+                                                    <ColumnDefinition Width="74" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <ContentControl Grid.Column="0" IsTabStop="False" ContentTemplate="{StaticResource RedPdfBadgeIconTemplate}" VerticalAlignment="Center" />
+                                                <TextBlock Grid.Column="1" Text="{Binding FileName}" Style="{StaticResource BodyPrimaryTextStyle}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                                <TextBlock Grid.Column="2" Text="{Binding LastOpenedDisplay}" Style="{StaticResource BodySecondaryTextStyle}" VerticalAlignment="Center" />
+                                                <TextBlock Grid.Column="3" Text="{Binding SizeDisplay}" Style="{StaticResource BodySecondaryTextStyle}" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                                                <Button Grid.Column="4" Tag="{Binding FilePath}" Click="DocumentMoreMenu_Click" Background="Transparent" BorderThickness="0" Padding="6">
+                                                    <FontIcon FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Glyph="&#xE712;" FontSize="14" Foreground="{ThemeResource AppAccentIconBrush}" />
+                                                </Button>
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </ListView.ItemTemplate>
+                            </ListView>
+                        </Grid>
+                    </Border>
+                </Grid>
+
+                <!-- ========== 4. FAVORITES VIEW ========== -->
+                <Grid x:Name="FavoritesView" Visibility="Collapsed" Padding="24,8,24,20" RowSpacing="12">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+
+                    <StackPanel Grid.Row="0" Spacing="2">
+                        <TextBlock Text="Favorites" Style="{StaticResource PageTitleTextStyle}" />
+                        <TextBlock Text="Your pinned and starred local PDF documents." Style="{StaticResource PageSubtitleTextStyle}" />
+                    </StackPanel>
+
+                    <Border Grid.Row="1" Style="{StaticResource PaperPilotCardBorderStyle}" Padding="8">
+                        <Grid>
+                            <TextBlock x:Name="FavoritesEmptyText" Text="No favorites yet. Click the star icon on any PDF to pin it here." FontSize="14" Foreground="{ThemeResource AppTextSecondaryBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed" />
+                            <ListView ItemsSource="{x:Bind ViewModel.FavoriteDocuments}" SelectionMode="None" IsItemClickEnabled="True" ItemClick="DocumentItem_Click">
+                                <ListView.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border BorderBrush="{ThemeResource AppRowDividerBrush}" BorderThickness="0,0,0,1" Padding="6,8">
+                                            <Grid ColumnSpacing="12">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="136" />
+                                                    <ColumnDefinition Width="74" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <ContentControl Grid.Column="0" IsTabStop="False" ContentTemplate="{StaticResource RedPdfBadgeIconTemplate}" VerticalAlignment="Center" />
+                                                <TextBlock Grid.Column="1" Text="{Binding FileName}" Style="{StaticResource BodyPrimaryTextStyle}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                                <TextBlock Grid.Column="2" Text="{Binding LastOpenedDisplay}" Style="{StaticResource BodySecondaryTextStyle}" VerticalAlignment="Center" />
+                                                <TextBlock Grid.Column="3" Text="{Binding SizeDisplay}" Style="{StaticResource BodySecondaryTextStyle}" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                                                <Button Grid.Column="4" Tag="{Binding FilePath}" Click="ToggleFavorite_Click" Background="Transparent" BorderThickness="0" Padding="6">
+                                                    <FontIcon FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Glyph="&#xE735;" FontSize="15" Foreground="{ThemeResource AppCrownGoldBrush}" />
+                                                </Button>
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </ListView.ItemTemplate>
+                            </ListView>
+                        </Grid>
+                    </Border>
+                </Grid>
+
+                <!-- ========== 5. PDF TOOLS CATALOGUE (ALL 20 TOOLS) ========== -->
+                <Grid x:Name="PdfToolsView" Visibility="Collapsed" Padding="24,8,24,20" RowSpacing="12">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+
+                    <StackPanel Grid.Row="0" Spacing="2">
+                        <TextBlock Text="PDF Tools (20)" Style="{StaticResource PageTitleTextStyle}" />
+                        <TextBlock Text="Every PaperPilot tool runs locally on Windows — consistent design, zero clutter." Style="{StaticResource PageSubtitleTextStyle}" />
+                    </StackPanel>
+
+                    <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="8">
+                        <Button Content="All (20)" Tag="All" Click="ToolCategoryFilter_Click" Style="{StaticResource SecondaryButtonStyle}" />
+                        <Button Content="Read &amp; Edit" Tag="ReadAndEdit" Click="ToolCategoryFilter_Click" Style="{StaticResource SecondaryButtonStyle}" />
+                        <Button Content="Organize" Tag="Organize" Click="ToolCategoryFilter_Click" Style="{StaticResource SecondaryButtonStyle}" />
+                        <Button Content="Convert &amp; OCR" Tag="ConvertAndOcr" Click="ToolCategoryFilter_Click" Style="{StaticResource SecondaryButtonStyle}" />
+                        <Button Content="Sign &amp; Forms" Tag="SignAndForms" Click="ToolCategoryFilter_Click" Style="{StaticResource SecondaryButtonStyle}" />
+                        <Button Content="Security" Tag="ProtectAndCompare" Click="ToolCategoryFilter_Click" Style="{StaticResource SecondaryButtonStyle}" />
+                        <Button Content="Workflows" Tag="Workflows" Click="ToolCategoryFilter_Click" Style="{StaticResource SecondaryButtonStyle}" />
+                    </StackPanel>
+
+                    <GridView Grid.Row="2"
+                              ItemsSource="{x:Bind ViewModel.FilteredTools}"
+                              SelectionMode="None"
+                              IsItemClickEnabled="True"
+                              ItemClick="PdfToolCard_ItemClick">
+                        <GridView.ItemTemplate>
+                            <DataTemplate>
+                                <Border Width="246" Height="134" Margin="0,0,12,12" Style="{StaticResource PaperPilotCardBorderStyle}" CornerRadius="12" Padding="15">
+                                    <StackPanel Spacing="8">
+                                        <Grid>
+                                            <Border Background="{ThemeResource AppCardSubtleBgBrush}" BorderBrush="{ThemeResource AppBorderBrush}" BorderThickness="1" CornerRadius="9" Width="38" Height="38" HorizontalAlignment="Left">
+                                                <FontIcon FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Glyph="{Binding Glyph}" FontSize="20" Foreground="{ThemeResource AppAccentIconBrush}" />
+                                            </Border>
+                                            <Border Background="{ThemeResource AppCardSubtleBgBrush}" BorderBrush="{ThemeResource AppBorderBrush}" BorderThickness="1" CornerRadius="6" Padding="7,3" HorizontalAlignment="Right" VerticalAlignment="Top">
+                                                <TextBlock Text="{Binding CategoryLabel}" FontSize="10.5" FontWeight="SemiBold" Foreground="{ThemeResource AppTextSecondaryBrush}" />
+                                            </Border>
+                                        </Grid>
+                                        <TextBlock Text="{Binding Title}" FontSize="14.5" FontWeight="Bold" Foreground="{ThemeResource AppTextPrimaryBrush}" />
+                                        <TextBlock Text="{Binding Description}" FontSize="11.5" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource AppTextSecondaryBrush}" />
+                                    </StackPanel>
+                                </Border>
+                            </DataTemplate>
+                        </GridView.ItemTemplate>
+                    </GridView>
+                </Grid>
+
+                <!-- ========== 6. SETTINGS VIEW ========== -->
+                <ScrollViewer x:Name="SettingsView" Visibility="Collapsed" Padding="24,8,24,20">
+                    <StackPanel Spacing="16" MaxWidth="780" HorizontalAlignment="Left">
+                        <StackPanel Spacing="2">
+                            <TextBlock Text="Settings" Style="{StaticResource PageTitleTextStyle}" />
+                            <TextBlock Text="Appearance (Light / Dark / System), local storage management, OCR language, and privacy preferences." Style="{StaticResource PageSubtitleTextStyle}" />
+                        </StackPanel>
+
+                        <!-- Theme Switcher (Light / Dark / System) -->
+                        <Border Style="{StaticResource PaperPilotCardBorderStyle}" Padding="18">
+                            <StackPanel Spacing="10">
+                                <TextBlock Text="Appearance" Style="{StaticResource SectionHeadingTextStyle}" />
+                                <TextBlock Text="Switch seamlessly between the PaperPilot Light, Dark, and Windows System Default themes." Style="{StaticResource PageSubtitleTextStyle}" />
+                                <StackPanel Orientation="Horizontal" Spacing="10">
+                                    <Button x:Name="ThemeLightBtn" Content="Light Theme" Click="SetLightTheme_Click" Style="{StaticResource SecondaryButtonStyle}" />
+                                    <Button x:Name="ThemeDarkBtn" Content="Dark Theme" Click="SetDarkTheme_Click" Style="{StaticResource SecondaryButtonStyle}" />
+                                    <Button x:Name="ThemeSystemBtn" Content="System Default" Click="SetSystemTheme_Click" Style="{StaticResource SecondaryButtonStyle}" />
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Default Save Directory & Storage Management -->
+                        <Border Style="{StaticResource PaperPilotCardBorderStyle}" Padding="18">
+                            <StackPanel Spacing="10">
+                                <TextBlock Text="Storage Management &amp; Default Save Folder" Style="{StaticResource SectionHeadingTextStyle}" />
+                                <TextBlock x:Name="SettingsStorageBreakdownText" Text="Calculating local storage..." Style="{StaticResource PageSubtitleTextStyle}" TextWrapping="Wrap" />
+                                <Grid ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox x:Name="DefaultSaveDirBox" Grid.Column="0" IsReadOnly="True" Foreground="{ThemeResource AppTextPrimaryBrush}" />
+                                    <Button Grid.Column="1" Content="Change Folder" Click="PickDefaultSaveDir_Click" Style="{StaticResource SecondaryButtonStyle}" />
+                                </Grid>
+                                <StackPanel Orientation="Horizontal" Spacing="10">
+                                    <Button Content="Clear App Cache" Click="ClearCache_Click" Style="{StaticResource SecondaryButtonStyle}" />
+                                    <Button Content="Clear Recent History" Click="ClearRecentHistory_Click" Style="{StaticResource SecondaryButtonStyle}" />
+                                    <Button Content="Clear Activity Log" Click="ClearActivityLog_Click" Style="{StaticResource SecondaryButtonStyle}" />
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- OCR & Privacy Settings -->
+                        <Border Style="{StaticResource PaperPilotCardBorderStyle}" Padding="18">
+                            <StackPanel Spacing="10">
+                                <TextBlock Text="OCR Language &amp; Local Privacy" Style="{StaticResource SectionHeadingTextStyle}" />
+                                <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                                    <TextBlock Text="Windows Offline OCR Language:" Style="{StaticResource BodyPrimaryTextStyle}" VerticalAlignment="Center" />
+                                    <ComboBox x:Name="OcrLanguageCombo" Width="180" SelectionChanged="OcrLanguageCombo_SelectionChanged">
+                                        <ComboBoxItem Content="English (en-US)" Tag="en-US" />
+                                        <ComboBoxItem Content="English UK (en-GB)" Tag="en-GB" />
+                                        <ComboBoxItem Content="German (de-DE)" Tag="de-DE" />
+                                        <ComboBoxItem Content="French (fr-FR)" Tag="fr-FR" />
+                                        <ComboBoxItem Content="Spanish (es-ES)" Tag="es-ES" />
+                                        <ComboBoxItem Content="Hindi (hi-IN)" Tag="hi-IN" />
+                                    </ComboBox>
+                                </StackPanel>
+                                <TextBlock Text="Privacy guarantee: PaperPilot processes your files locally on your Windows PC. Your files remain private on your device." Style="{StaticResource BodySecondaryTextStyle}" TextWrapping="Wrap" />
+                            </StackPanel>
+                        </Border>
+
+                        <!-- About PaperPilot -->
+                        <Border Style="{StaticResource PaperPilotCardBorderStyle}" Padding="18">
+                            <StackPanel Spacing="6">
+                                <TextBlock Text="About PaperPilot" Style="{StaticResource SectionHeadingTextStyle}" />
+                                <TextBlock Text="PaperPilot for Windows • v1.0.0 (.NET 8 + WinUI 3)" FontSize="13" FontWeight="SemiBold" Foreground="{ThemeResource AppPrimaryBlueBrush}" />
+                                <TextBlock Text="Your PDF workspace — designed natively for Windows 10 and Windows 11 with Light and Dark themes." Style="{StaticResource BodySecondaryTextStyle}" TextWrapping="Wrap" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+
+                <!-- ========== 7. PDF WORKSPACE & 20-TOOL EDITOR ========== -->
+                <Grid x:Name="WorkspaceView" Visibility="Collapsed">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="320" />
+                    </Grid.ColumnDefinitions>
+
+                    <!-- Left Document Canvas + Tabs + Editing Toolbar -->
+                    <Grid Grid.Column="0" Padding="18,6,14,16" RowSpacing="10">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+
+                        <!-- Document Tabs -->
+                        <ListView Grid.Row="0"
+                                  ItemsSource="{x:Bind ViewModel.OpenTabs}"
+                                  SelectedItem="{x:Bind ViewModel.ActiveTab, Mode=OneWay}"
+                                  SelectionChanged="TabsList_SelectionChanged">
+                            <ListView.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <ItemsStackPanel Orientation="Horizontal" />
+                                </ItemsPanelTemplate>
+                            </ListView.ItemsPanel>
+                            <ListView.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Background="{ThemeResource AppCardBgBrush}" BorderBrush="{ThemeResource AppBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="10,5" Margin="0,0,6,0">
+                                        <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                            <Border Background="{ThemeResource AppPdfRedBrush}" CornerRadius="3" Width="18" Height="20">
+                                                <TextBlock Text="P" FontSize="9" FontWeight="Bold" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                            </Border>
+                                            <TextBlock Text="{Binding FileName}" FontSize="12.5" FontWeight="SemiBold" Foreground="{ThemeResource AppTextPrimaryBrush}" MaxWidth="180" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                            <Button Tag="{Binding FilePath}" Click="CloseTab_Click" Background="Transparent" BorderThickness="0" Padding="4,2">
+                                                <FontIcon FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Glyph="&#xE711;" FontSize="10" Foreground="{ThemeResource AppTextSecondaryBrush}" />
+                                            </Button>
+                                        </StackPanel>
+                                    </Border>
+                                </DataTemplate>
+                            </ListView.ItemTemplate>
+                        </ListView>
+
+                        <!-- Top Workspace Editing Toolbar -->
+                        <Border Grid.Row="1" Style="{StaticResource PaperPilotCardBorderStyle}" CornerRadius="10" Padding="10,7">
+                            <Grid>
+                                <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Left" VerticalAlignment="Center">
+                                    <Button Click="PrevPage_Click" Style="{StaticResource SecondaryButtonStyle}" Padding="8,6" ToolTipService.ToolTip="Previous page">
+                                        <FontIcon FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Glyph="&#xE76B;" FontSize="12" />
+                                    </Button>
+                                    <TextBlock x:Name="WorkspacePageText" Text="No PDF" FontSize="12.5" FontWeight="SemiBold" Foreground="{ThemeResource AppTextPrimaryBrush}" VerticalAlignment="Center" Margin="4,0" />
+                                    <Button Click="NextPage_Click" Style="{StaticResource SecondaryButtonStyle}" Padding="8,6" ToolTipService.ToolTip="Next page">
+                                        <FontIcon FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Glyph="&#xE76C;" FontSize="12" />
+                                    </Button>
+
+                                    <Border Width="1" Height="20" Background="{ThemeResource AppDividerBrush}" Margin="4,0" />
+
+                                    <Button Click="ZoomOut_Click" Style="{StaticResource SecondaryButtonStyle}" Padding="8,6" ToolTipService.ToolTip="Zoom out">
+                                        <FontIcon FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Glyph="&#xE71F;" FontSize="12" />
+                                    </Button>
+                                    <TextBlock x:Name="WorkspaceZoomText" Text="100%" FontSize="12.5" FontWeight="SemiBold" Foreground="{ThemeResource AppTextPrimaryBrush}" VerticalAlignment="Center" Margin="3,0" />
+                                    <Button Click="ZoomIn_Click" Style="{StaticResource SecondaryButtonStyle}" Padding="8,6" ToolTipService.ToolTip="Zoom in">
+                                        <FontIcon FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Glyph="&#xE71E;" FontSize="12" />
+                                    </Button>
+
+                                    <Border Width="1" Height="20" Background="{ThemeResource AppDividerBrush}" Margin="4,0" />
+
+                                    <Button Click="Undo_Click" Style="{StaticResource SecondaryButtonStyle}" Padding="8,6" ToolTipService.ToolTip="Undo (Ctrl+Z)">
+                                        <FontIcon FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Glyph="&#xE7A7;" FontSize="12" />
+                                    </Button>
+                                    <Button Click="Redo_Click" Style="{StaticResource SecondaryButtonStyle}" Padding="8,6" ToolTipService.ToolTip="Redo (Ctrl+Y)">
+                                        <FontIcon FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Glyph="&#xE7A6;" FontSize="12" />
+                                    </Button>
+                                </StackPanel>
+
+                                <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                    <Button x:Name="WorkspaceViewModeBtn" Content="Text View" Click="ToggleWorkspaceTextMode_Click" Style="{StaticResource SecondaryButtonStyle}" Padding="10,6" />
+                                    <Button Content="Print" Click="PrintActive_Click" Style="{StaticResource SecondaryButtonStyle}" Padding="10,6" />
+                                    <Button Content="Save Copy" Click="SaveAsCopy_Click" Style="{StaticResource PrimaryBlueButtonStyle}" Padding="12,6" />
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+
+                        <!-- Visual PDF Viewport -->
+                        <Border Grid.Row="2" Background="{ThemeResource AppCardSubtleBgBrush}" BorderBrush="{ThemeResource AppBorderBrush}" BorderThickness="1" CornerRadius="12">
+                            <Grid>
+                                <StackPanel x:Name="WorkspaceEmptyPanel" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="10" MaxWidth="400">
+                                    <ContentControl IsTabStop="False" ContentTemplate="{StaticResource BlueFolderIconTemplate}" HorizontalAlignment="Center" />
+                                    <TextBlock Text="Open or Drop a PDF to Begin" FontSize="17" FontWeight="Bold" Foreground="{ThemeResource AppTextPrimaryBrush}" HorizontalAlignment="Center" />
+                                    <Button Content="Open PDF" Click="OpenPdf_Click" Style="{StaticResource PrimaryBlueButtonStyle}" HorizontalAlignment="Center" />
+                                </StackPanel>
+
+                                <ScrollViewer x:Name="WorkspaceImageScroll" Visibility="Collapsed" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto" Padding="18">
+                                    <Border Background="White" BorderBrush="{ThemeResource AppBorderBrush}" BorderThickness="1" CornerRadius="4" HorizontalAlignment="Center" VerticalAlignment="Top" Padding="2">
+                                        <Image x:Name="WorkspacePageImage" Stretch="Uniform" />
+                                    </Border>
+                                </ScrollViewer>
+
+                                <ScrollViewer x:Name="WorkspaceTextScroll" Visibility="Collapsed" Padding="22">
+                                    <Border Style="{StaticResource PaperPilotCardBorderStyle}" CornerRadius="10" Padding="18" MaxWidth="860">
+                                        <StackPanel Spacing="10">
+                                            <TextBlock x:Name="WorkspaceTextHeader" FontSize="16" FontWeight="Bold" Foreground="{ThemeResource AppTextPrimaryBrush}" />
+                                            <TextBlock x:Name="WorkspaceTextBody" FontFamily="Consolas" FontSize="12.5" IsTextSelectionEnabled="True" TextWrapping="Wrap" Foreground="{ThemeResource AppTextPrimaryBrush}" />
+                                        </StackPanel>
+                                    </Border>
+                                </ScrollViewer>
+
+                                <StackPanel x:Name="WorkspaceBusyOverlay" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="8">
+                                    <ProgressRing x:Name="WorkspaceBusyRing" IsActive="False" Width="34" Height="34" />
+                                    <TextBlock x:Name="WorkspaceBusyLabel" Text="Processing locally..." FontSize="12.5" FontWeight="SemiBold" Foreground="{ThemeResource AppTextPrimaryBrush}" />
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+                    </Grid>
+
+                    <!-- Right-Side Properties & Active Tool Panel -->
+                    <Border Grid.Column="1" Background="{ThemeResource AppSidebarBgBrush}" BorderBrush="{ThemeResource AppDividerBrush}" BorderThickness="1,0,0,0" Padding="14,10">
+                        <ScrollViewer VerticalScrollBarVisibility="Auto">
+                            <StackPanel Spacing="14">
+                                <TextBlock x:Name="InspectorActiveToolTitle" Text="Document Inspector &amp; Tools" Style="{StaticResource CardTitleTextStyle}" />
+
+                                <!-- Document Properties + Search in PDF -->
+                                <Border Style="{StaticResource PaperPilotInspectorCardStyle}">
+                                    <StackPanel Spacing="6">
+                                        <TextBlock Text="PROPERTIES" Style="{StaticResource InspectorSectionHeaderTextStyle}" />
+                                        <TextBlock x:Name="InspectorPropertiesText" Text="No active document." FontSize="12" Foreground="{ThemeResource AppTextPrimaryBrush}" TextWrapping="Wrap" />
+                                        <Grid ColumnSpacing="6" Margin="0,4,0,0">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBox x:Name="FindInPdfBox" Grid.Column="0" PlaceholderText="Search text in PDF..." Foreground="{ThemeResource AppTextPrimaryBrush}" />
+                                            <Button Grid.Column="1" Content="Find" Click="FindInPdf_Click" Style="{StaticResource SecondaryButtonStyle}" Padding="10,6" />
+                                        </Grid>
+                                        <TextBlock x:Name="FindInPdfResultText" Text="" FontSize="11.5" Foreground="{ThemeResource AppPrimaryBlueBrush}" TextWrapping="Wrap" />
+                                    </StackPanel>
+                                </Border>
+
+                                <!-- Edit & Annotate Panel -->
+                                <Border Style="{StaticResource PaperPilotInspectorCardStyle}">
+                                    <StackPanel Spacing="8">
+                                        <TextBlock Text="EDIT &amp; ANNOTATE" Style="{StaticResource InspectorSectionHeaderTextStyle}" />
+                                        <TextBox x:Name="EditOverlayTextBox" PlaceholderText="Text overlay or annotation note..." Foreground="{ThemeResource AppTextPrimaryBrush}" />
+                                        <Grid ColumnSpacing="6">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <Button Grid.Column="0" Content="Add Text" Click="ToolAddText_Click" HorizontalAlignment="Stretch" Style="{StaticResource SecondaryButtonStyle}" />
+                                            <Button Grid.Column="1" Content="Sticky Note" Tag="StickyNote" Click="ToolAddAnnotation_Click" HorizontalAlignment="Stretch" Style="{StaticResource SecondaryButtonStyle}" />
+                                        </Grid>
+                                        <Grid ColumnSpacing="6">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <Button Grid.Column="0" Content="Highlight" Tag="Highlight" Click="ToolAddAnnotation_Click" HorizontalAlignment="Stretch" Style="{StaticResource SecondaryButtonStyle}" />
+                                            <Button Grid.Column="1" Content="Stamp" Tag="Stamp" Click="ToolAddAnnotation_Click" HorizontalAlignment="Stretch" Style="{StaticResource SecondaryButtonStyle}" />
+                                        </Grid>
+                                    </StackPanel>
+                                </Border>
+
+                                <!-- Organize, Split, Merge, Compress & Watermark -->
+                                <Border Style="{StaticResource PaperPilotInspectorCardStyle}">
+                                    <StackPanel Spacing="8">
+                                        <TextBlock Text="ORGANIZE, SPLIT &amp; WATERMARK" Style="{StaticResource InspectorSectionHeaderTextStyle}" />
+                                        <Grid ColumnSpacing="6">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBox x:Name="SplitFromBox" Grid.Column="0" Header="From" Text="1" Foreground="{ThemeResource AppTextPrimaryBrush}" />
+                                            <TextBox x:Name="SplitToBox" Grid.Column="1" Header="To" Text="1" Foreground="{ThemeResource AppTextPrimaryBrush}" />
+                                        </Grid>
+                                        <Grid ColumnSpacing="6">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <Button Grid.Column="0" Content="Split Range" Click="ToolSplit_Click" HorizontalAlignment="Stretch" Style="{StaticResource SecondaryButtonStyle}" />
+                                            <Button Grid.Column="1" Content="Rotate 90°" Click="ToolRotate_Click" HorizontalAlignment="Stretch" Style="{StaticResource SecondaryButtonStyle}" />
+                                        </Grid>
+                                        <TextBox x:Name="PageOrderBox" PlaceholderText="Reorder pages e.g. 2,1,3" Foreground="{ThemeResource AppTextPrimaryBrush}" />
+                                        <Button Content="Apply Page Order" Click="ToolOrganize_Click" HorizontalAlignment="Stretch" Style="{StaticResource SecondaryButtonStyle}" />
+                                        <Grid ColumnSpacing="6">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <Button Grid.Column="0" Content="Merge PDFs" Click="ToolMerge_Click" HorizontalAlignment="Stretch" Style="{StaticResource SecondaryButtonStyle}" />
+                                            <Button Grid.Column="1" Content="Compress" Click="ToolCompress_Click" HorizontalAlignment="Stretch" Style="{StaticResource SecondaryButtonStyle}" />
+                                        </Grid>
+                                        <TextBox x:Name="WatermarkTextBox" PlaceholderText="Watermark text (e.g. CONFIDENTIAL)" Foreground="{ThemeResource AppTextPrimaryBrush}" />
+                                        <Button Content="Watermark + Page Numbers" Click="ToolWatermark_Click" HorizontalAlignment="Stretch" Style="{StaticResource SecondaryButtonStyle}" />
+                                    </StackPanel>
+                                </Border>
+
+                                <!-- Convert, Scan & Offline Windows OCR -->
+                                <Border Style="{StaticResource PaperPilotInspectorCardStyle}">
+                                    <StackPanel Spacing="8">
+                                        <TextBlock Text="CONVERT, SCAN &amp; OFFLINE OCR" Style="{StaticResource InspectorSectionHeaderTextStyle}" />
+                                        <Grid ColumnSpacing="6">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <Button Grid.Column="0" Content="PDF &#x2192; DOCX" Click="ToolToDocx_Click" HorizontalAlignment="Stretch" Style="{StaticResource SecondaryButtonStyle}" />
+                                            <Button Grid.Column="1" Content="PDF &#x2192; XLSX" Click="ToolToXlsx_Click" HorizontalAlignment="Stretch" Style="{StaticResource SecondaryButtonStyle}" />
+                                        </Grid>
+                                        <Grid ColumnSpacing="6">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <Button Grid.Column="0" Content="PDF &#x2192; PNGs" Click="ToolToPng_Click" HorizontalAlignment="Stretch" Style="{StaticResource SecondaryButtonStyle}" />
+                                            <Button Grid.Column="1" Content="PDF &#x2192; TXT" Click="ToolToTxt_Click" HorizontalAlignment="Stretch" Style="{StaticResource SecondaryButtonStyle}" />
+                                        </Grid>
+                                        <Grid ColumnSpacing="6">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <Button Grid.Column="0" Content="DOCX &#x2192; PDF" Click="ToolDocxToPdf_Click" HorizontalAlignment="Stretch" Style="{StaticResource SecondaryButtonStyle}" />
+                                            <Button Grid.Column="1" Content="Images &#x2192; PDF" Click="ToolScanImages_Click" HorizontalAlignment="Stretch" Style="{StaticResource SecondaryButtonStyle}" />
+                                        </Grid>
+                                        <Button Content="Run Offline Windows OCR (Active Page)" Click="ToolRunOcr_Click" HorizontalAlignment="Stretch" Style="{StaticResource PrimaryBlueButtonStyle}" />
+                                    </StackPanel>
+                                </Border>
+
+                                <!-- Sign, Bulk Sign, Forms, Protect, Redact, Compare -->
+                                <Border Style="{StaticResource PaperPilotInspectorCardStyle}">
+                                    <StackPanel Spacing="8">
+                                        <TextBlock Text="SIGN, SECURITY &amp; COMPARE" Style="{StaticResource InspectorSectionHeaderTextStyle}" />
+                                        <TextBox x:Name="SignerNameBox" PlaceholderText="Signer name..." Foreground="{ThemeResource AppTextPrimaryBrush}" />
+                                        <Grid ColumnSpacing="6">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <Button Grid.Column="0" Content="Sign PDF" Click="ToolSign_Click" HorizontalAlignment="Stretch" Style="{StaticResource SecondaryButtonStyle}" />
+                                            <Button Grid.Column="1" Content="Bulk Sign" Click="ToolBulkSign_Click" HorizontalAlignment="Stretch" Style="{StaticResource SecondaryButtonStyle}" />
+                                        </Grid>
+                                        <Button Content="Create Structured Form PDF" Click="ToolCreateForm_Click" HorizontalAlignment="Stretch" Style="{StaticResource SecondaryButtonStyle}" />
+                                        <PasswordBox x:Name="ProtectPasswordBox" PlaceholderText="Password to encrypt PDF..." />
+                                        <Grid ColumnSpacing="6">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <Button Grid.Column="0" Content="Protect PDF" Click="ToolProtect_Click" HorizontalAlignment="Stretch" Style="{StaticResource SecondaryButtonStyle}" />
+                                            <Button Grid.Column="1" Content="Scrub Meta" Click="ToolScrubMeta_Click" HorizontalAlignment="Stretch" Style="{StaticResource SecondaryButtonStyle}" />
+                                        </Grid>
+                                        <TextBox x:Name="RedactTermsBox" PlaceholderText="Terms to redact (comma-separated)..." Foreground="{ThemeResource AppTextPrimaryBrush}" />
+                                        <Grid ColumnSpacing="6">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <Button Grid.Column="0" Content="Redact PDF" Click="ToolRedact_Click" HorizontalAlignment="Stretch" Style="{StaticResource SecondaryButtonStyle}" />
+                                            <Button Grid.Column="1" Content="Compare PDF" Click="ToolCompare_Click" HorizontalAlignment="Stretch" Style="{StaticResource SecondaryButtonStyle}" />
+                                        </Grid>
+                                    </StackPanel>
+                                </Border>
+
+                                <!-- Offline AI Analyzer, Templates & Batch -->
+                                <Border Style="{StaticResource PaperPilotInspectorCardStyle}">
+                                    <StackPanel Spacing="8">
+                                        <TextBlock Text="LOCAL AI, TEMPLATES &amp; BATCH" Style="{StaticResource InspectorSectionHeaderTextStyle}" />
+                                        <TextBox x:Name="AiPromptBox" PlaceholderText="Ask local offline analyzer about PDF..." Foreground="{ThemeResource AppTextPrimaryBrush}" />
+                                        <Button Content="Analyze Document (100% Offline)" Click="ToolLocalAi_Click" HorizontalAlignment="Stretch" Style="{StaticResource SecondaryButtonStyle}" />
+                                        <TextBlock x:Name="ToolResultOutputText" Text="" FontSize="11.5" Foreground="{ThemeResource AppTextSecondaryBrush}" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
+                                        <Grid ColumnSpacing="6">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <Button Grid.Column="0" Content="New Template" Click="ToolCreateTemplate_Click" HorizontalAlignment="Stretch" Style="{StaticResource SecondaryButtonStyle}" />
+                                            <Button Grid.Column="1" Content="Batch Compress" Click="ToolBatchCompress_Click" HorizontalAlignment="Stretch" Style="{StaticResource SecondaryButtonStyle}" />
+                                        </Grid>
+                                    </StackPanel>
+                                </Border>
+                            </StackPanel>
+                        </ScrollViewer>
+                    </Border>
+                </Grid>
+            </Grid>
+        </Grid>
     </Grid>
 </Window>

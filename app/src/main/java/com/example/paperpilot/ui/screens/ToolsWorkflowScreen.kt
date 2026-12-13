@@ -35,7 +35,9 @@ import com.example.paperpilot.ui.components.ToolIconBadge
 import com.example.paperpilot.ui.tools.BatchProcessTool
 import com.example.paperpilot.ui.tools.ComparePdfTool
 import com.example.paperpilot.ui.tools.CompressRepairTool
+import com.example.paperpilot.ui.tools.ConvertOutputFormat
 import com.example.paperpilot.ui.tools.ConvertPdfTool
+import com.example.paperpilot.ui.tools.ConvertSelectedFile
 import com.example.paperpilot.ui.tools.MergePdfTool
 import com.example.paperpilot.ui.tools.OcrRecognitionTool
 import com.example.paperpilot.ui.tools.OrganizePagesTool
@@ -73,7 +75,12 @@ fun ToolsWorkflowScreen(
     onComparePdfs: (String, String) -> Unit,
     onRunOcr: (String, String, Boolean, Boolean) -> Unit,
     onRunBatch: (List<String>, BatchOperation, String) -> Unit,
-    onCreateFromTemplate: (PdfTemplateSpec, String, String, String) -> Unit
+    onCreateFromTemplate: (PdfTemplateSpec, String, String, String) -> Unit,
+    onConvertSelectedFile: (ConvertSelectedFile, ConvertOutputFormat) -> Unit = { _, _ -> },
+    onClearConversionResult: () -> Unit = {},
+    onOpenConvertedFile: (String) -> Unit = onOpenDocumentInWorkspace,
+    onShareFile: (String) -> Unit = {},
+    onSaveFile: (String) -> Unit = {}
 ) {
     Column(
         modifier = Modifier
@@ -110,7 +117,24 @@ fun ToolsWorkflowScreen(
                     PdfToolId.MERGE_PDF -> MergePdfTool(documents, onMergePdfs)
                     PdfToolId.SPLIT_PDF -> SplitPdfTool(documents, workspace.activeDocPath, onSplitRange, onSplitSingles, onSplitEqualSections, onSplitByFileSize)
                     PdfToolId.COMPRESS_PDF -> CompressRepairTool(documents, workspace, onCompressPdf, onRepairValidatePdf, onOpenDocumentInWorkspace)
-                    PdfToolId.CONVERT_PDF -> ConvertPdfTool(documents, workspace.activeDocPath, onImportExternalDocument, onConvertPdf, onConvertTextOrHtml, onConvertImagesToPdf)
+                    PdfToolId.CONVERT_PDF -> ConvertPdfTool(
+                        documents = documents,
+                        defaultPath = workspace.activeDocPath,
+                        onImportExternal = onImportExternalDocument,
+                        onConvertPdf = onConvertPdf,
+                        onConvertTextOrHtml = onConvertTextOrHtml,
+                        onConvertImagesToPdf = onConvertImagesToPdf,
+                        isConverting = workspace.isConvertingFile,
+                        conversionProgress = workspace.conversionProgress,
+                        conversionProgressLabel = workspace.conversionProgressLabel,
+                        conversionOutcome = workspace.lastConversionOutcome,
+                        conversionOutputFormat = workspace.lastConversionFormat,
+                        onConvertSelectedFile = onConvertSelectedFile,
+                        onClearConversionResult = onClearConversionResult,
+                        onOpenOutputFile = onOpenConvertedFile,
+                        onShareOutputFile = onShareFile,
+                        onSaveOutputFile = onSaveFile
+                    )
                     PdfToolId.PROTECT_PDF -> ProtectPdfTool(documents, workspace.activeDocPath, onProtectPdf, onUnlockPdf, onScrubMetadata)
                     PdfToolId.COMPARE_PDF -> ComparePdfTool(documents, workspace, onComparePdfs, onOpenDocumentInWorkspace)
                     PdfToolId.OCR_PDF -> OcrRecognitionTool(documents, workspace, onRunOcr, onOpenDocumentInWorkspace)

@@ -54,8 +54,10 @@ import com.example.paperpilot.domain.model.RedactionAuditReport
 import com.example.paperpilot.domain.model.ScanColorFilter
 import com.example.paperpilot.domain.model.ScanMode
 import com.example.paperpilot.domain.model.SearchMatch
+import com.example.paperpilot.engine.BulkPageNumberEngine
 import com.example.paperpilot.engine.ConversionAndImageEngine
 import com.example.paperpilot.engine.OcrAndScanEngine
+import com.example.paperpilot.engine.PageNumberConfig
 import com.example.paperpilot.engine.PdfCompressRepairCompareEngine
 import com.example.paperpilot.engine.PdfEditorAndAnnotator
 import com.example.paperpilot.engine.PdfEngineCore
@@ -65,6 +67,9 @@ import com.example.paperpilot.engine.PdfSecurityAndFormsEngine
 import com.example.paperpilot.engine.LocalAnalysisReport
 import com.example.paperpilot.engine.LocalDocumentAnalyzer
 import com.example.paperpilot.engine.TemplateAndBatchEngine
+import com.example.paperpilot.ui.tools.ConvertFormatResolver
+import com.example.paperpilot.ui.tools.ConvertOutputFormat
+import com.example.paperpilot.ui.tools.ConvertSelectedFile
 import com.example.paperpilot.util.NetworkMonitor
 import com.example.ui.theme.ThemeMode
 import kotlinx.coroutines.CancellationException
@@ -121,7 +126,12 @@ data class WorkspaceUiState(
     val lastBatchReports: List<BatchItemReport> = emptyList(),
     val localAnalysis: LocalAnalysisReport? = null,
     val aiConsentApprovedPaths: Set<String> = emptySet(),
-    val statusBanner: String? = null
+    val statusBanner: String? = null,
+    val isConvertingFile: Boolean = false,
+    val conversionProgress: Float = 0f,
+    val conversionProgressLabel: String = "",
+    val lastConversionOutcome: ProcessingOutcome? = null,
+    val lastConversionFormat: String? = null
 )
 
 class PaperPilotViewModel(
@@ -814,6 +824,25 @@ class PaperPilotViewModel(
         }
     }
 
+    fun createViewFileIntent(filePath: String): Intent? {
+        val file = File(filePath)
+        if (!file.exists()) return null
+        val authority = "${appContext.packageName}.fileprovider"
+        val uri = runCatching {
+            FileProvider.getUriForFile(appContext, authority, file)
+        }.getOrElse {
+            val sharedDir = File(appContext.cacheDir, "shared").apply { mkdirs() }
+            val copy = File(sharedDir, file.name)
+            runCatching { file.copyTo(copy, overwrite = true) }.getOrNull() ?: return null
+            runCatching { FileProvider.getUriForFile(appContext, authority, copy) }.getOrNull() ?: return null
+        }
+        val mime = ConvertFormatResolver.mimeTypeForExtension(file.extension)
+        return Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, mime)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+    }
+
     fun printPdfDocument(hostContext: Context, filePath: String) {
         val file = File(filePath)
         if (!file.exists()) {
@@ -1187,6 +1216,21 @@ class PaperPilotViewModel(
         }
     }
 
+    fun applyBulkPageNumbersToActiveDoc(config: PageNumberConfig) {
+        val path = _workspace.value.activeDocPath ?: run {
+            _workspace.update { it.copy(statusBanner = "Open a PDF document before applying page numbers.") }
+            return
+        }
+        launchPdfWork("Applying bulk page numbers...", pushUndo = true) { progress ->
+            BulkPageNumberEngine.applyBulkPageNumbers(
+                context = appContext,
+                source = File(path),
+                config = config,
+                onProgress = progress
+            )
+        }
+    }
+
     fun addFormFieldToActivePage(
         name: String,
         type: FormFieldType,
@@ -1384,6 +1428,205 @@ class PaperPilotViewModel(
                 ConversionAndImageEngine.imagesToPdf(appContext, bmps, name, preserveQuality = preserveQuality)
             } finally {
                 bmps.forEach { it.recycle() }
+            }
+        }
+    }
+
+    fun clearConversionResult() {
+        _workspace.update {
+            it.copy(
+                lastConversionOutcome = null,
+                lastConversionFormat = null,
+                conversionProgress = 0f,
+                conversionProgressLabel = ""
+            )
+        }
+    }
+
+    fun convertSelectedFile(selected: ConvertSelectedFile, targetFormat: ConvertOutputFormat) {
+        val ext = ConvertFormatResolver.normalizeExtension(selected.extension.ifBlank { selected.displayName })
+        if (targetFormat !in ConvertFormatResolver.supportedOutputsFor(ext)) {
+            _workspace.update {
+                it.copy(
+                    lastConversionOutcome = ProcessingOutcome(
+                        success = false,
+                        operationName = "Convert File",
+                        message = "Converting .${ext.ifBlank { "file" }} to ${targetFormat.label} is not supported."
+                    ),
+                    lastConversionFormat = targetFormat.label
+                )
+            }
+            return
+        }
+
+        activeJob?.cancel()
+        activeJob = viewModelScope.launch {
+            _workspace.update {
+                it.copy(
+                    isConvertingFile = true,
+                    conversionProgress = 0.08f,
+                    conversionProgressLabel = "Preparing ${selected.displayName}...",
+                    lastConversionOutcome = null,
+                    lastConversionFormat = targetFormat.label
+                )
+            }
+
+            val updateProgress: (Float, String) -> Unit = { p, msg ->
+                _workspace.update {
+                    it.copy(
+                        conversionProgress = p.coerceIn(0.05f, 0.98f),
+                        conversionProgressLabel = msg
+                    )
+                }
+            }
+
+            val outcome: ProcessingOutcome = try {
+                val baseName = selected.displayName.substringBeforeLast('.').ifBlank { "PaperPilot_Converted" }
+
+                suspend fun resolveSourceFile(): File? {
+                    val existingPath = selected.localPath
+                    if (!existingPath.isNullOrBlank()) {
+                        val f = File(existingPath)
+                        if (f.exists()) return f
+                    }
+                    val uri = selected.contentUri ?: return null
+                    updateProgress(0.18f, "Reading file from device storage...")
+                    return PdfEngineCore.importUriToWorkspace(appContext, uri).getOrNull()
+                }
+
+                when (ext) {
+                    "pdf" -> {
+                        val src = resolveSourceFile()
+                        if (src == null) {
+                            ProcessingOutcome(false, "Convert PDF", message = "Unable to read the selected PDF file.")
+                        } else {
+                            updateProgress(0.32f, "Converting PDF to ${targetFormat.label}...")
+                            when (targetFormat) {
+                                ConvertOutputFormat.DOCX -> ConversionAndImageEngine.pdfToDocx(appContext, src)
+                                ConvertOutputFormat.XLSX -> ConversionAndImageEngine.pdfToXlsx(appContext, src)
+                                ConvertOutputFormat.PPTX -> ConversionAndImageEngine.pdfToPptx(appContext, src)
+                                ConvertOutputFormat.TXT -> ConversionAndImageEngine.pdfToText(appContext, src)
+                                ConvertOutputFormat.PNG -> ConversionAndImageEngine.pdfToImages(
+                                    appContext, src, Bitmap.CompressFormat.PNG, 95, updateProgress
+                                )
+                                ConvertOutputFormat.JPG -> ConversionAndImageEngine.pdfToImages(
+                                    appContext, src, Bitmap.CompressFormat.JPEG, 88, updateProgress
+                                )
+                                ConvertOutputFormat.PDF_A -> ConversionAndImageEngine.pdfToPdfA(appContext, src)
+                                ConvertOutputFormat.PDF -> ProcessingOutcome(
+                                    false, "Convert PDF", message = "Source file is already a PDF."
+                                )
+                            }
+                        }
+                    }
+
+                    "docx", "xlsx", "pptx" -> {
+                        val src = resolveSourceFile()
+                        if (src == null) {
+                            ProcessingOutcome(false, "Office to PDF", message = "Unable to read the selected Office document.")
+                        } else {
+                            updateProgress(0.35f, "Converting ${ext.uppercase()} to PDF...")
+                            ConversionAndImageEngine.officeToPdf(appContext, src)
+                        }
+                    }
+
+                    "jpg", "jpeg", "png", "webp", "bmp" -> {
+                        updateProgress(0.28f, "Decoding image...")
+                        val bmp = when {
+                            selected.contentUri != null -> ConversionAndImageEngine.decodeUriBitmap(appContext, selected.contentUri).getOrNull()
+                            !selected.localPath.isNullOrBlank() -> android.graphics.BitmapFactory.decodeFile(selected.localPath)
+                            else -> null
+                        }
+                        if (bmp == null) {
+                            ProcessingOutcome(false, "Convert Image", message = "Unable to decode the selected image.")
+                        } else {
+                            try {
+                                when (targetFormat) {
+                                    ConvertOutputFormat.PDF -> {
+                                        updateProgress(0.55f, "Creating PDF from image...")
+                                        ConversionAndImageEngine.imagesToPdf(appContext, listOf(bmp), baseName, preserveQuality = true)
+                                    }
+                                    ConvertOutputFormat.PNG -> {
+                                        updateProgress(0.55f, "Encoding PNG image...")
+                                        ConversionAndImageEngine.processImageTool(
+                                            context = appContext,
+                                            sourceBitmap = bmp,
+                                            baseName = baseName,
+                                            targetFormat = "PNG",
+                                            quality = 95
+                                        )
+                                    }
+                                    ConvertOutputFormat.JPG -> {
+                                        updateProgress(0.55f, "Encoding JPG image...")
+                                        ConversionAndImageEngine.processImageTool(
+                                            context = appContext,
+                                            sourceBitmap = bmp,
+                                            baseName = baseName,
+                                            targetFormat = "JPG",
+                                            quality = 90
+                                        )
+                                    }
+                                    else -> ProcessingOutcome(false, "Convert Image", message = "Unsupported image target format.")
+                                }
+                            } finally {
+                                if (!bmp.isRecycled) bmp.recycle()
+                            }
+                        }
+                    }
+
+                    "txt", "html", "htm" -> {
+                        val src = resolveSourceFile()
+                        val rawText = if (src != null) {
+                            runCatching { src.readText() }.getOrDefault("")
+                        } else if (selected.contentUri != null) {
+                            runCatching {
+                                appContext.contentResolver.openInputStream(selected.contentUri)?.bufferedReader()?.use { it.readText() }.orEmpty()
+                            }.getOrDefault("")
+                        } else ""
+
+                        if (rawText.isBlank()) {
+                            ProcessingOutcome(false, "Text/HTML to PDF", message = "The selected text/HTML file is empty.")
+                        } else {
+                            updateProgress(0.45f, "Rendering document to PDF...")
+                            ConversionAndImageEngine.textOrHtmlToPdf(appContext, baseName, rawText, isHtml = ext != "txt")
+                        }
+                    }
+
+                    else -> ProcessingOutcome(false, "Convert File", message = "Unsupported file type: .$ext")
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e("PaperPilotVM", "Conversion failed for ${selected.displayName}", e)
+                ProcessingOutcome(
+                    success = false,
+                    operationName = "Convert File",
+                    message = e.localizedMessage ?: "Conversion failed unexpectedly."
+                )
+            }
+
+            if (outcome.success && outcome.outputFile != null && outcome.outputFile.extension.equals("pdf", true)) {
+                indexFileInRoom(outcome.outputFile)
+            }
+            historyDao.insertJob(
+                ProcessingJobEntity(
+                    operationName = outcome.operationName,
+                    sourceName = selected.displayName,
+                    outputPath = outcome.outputFile?.absolutePath,
+                    inputBytes = outcome.inputBytes,
+                    outputBytes = outcome.outputBytes,
+                    succeeded = outcome.success,
+                    summary = outcome.message
+                )
+            )
+            _workspace.update {
+                it.copy(
+                    isConvertingFile = false,
+                    conversionProgress = if (outcome.success) 1f else 0f,
+                    conversionProgressLabel = if (outcome.success) "Finished" else "",
+                    lastConversionOutcome = outcome,
+                    lastConversionFormat = targetFormat.label
+                )
             }
         }
     }

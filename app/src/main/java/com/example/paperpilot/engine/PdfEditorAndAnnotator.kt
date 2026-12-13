@@ -3,6 +3,7 @@ package com.example.paperpilot.engine
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Matrix
+import android.util.Log
 import com.example.paperpilot.domain.model.AnnotationTool
 import com.example.paperpilot.domain.model.ProcessingOutcome
 import com.tom_roush.pdfbox.contentstream.operator.Operator
@@ -59,8 +60,50 @@ object PdfEditorAndAnnotator {
             }
         }
 
-    fun sanitizeWinAnsi(text: String): String =
-        text.map { ch -> if (ch.code in 32..126 || ch.code in 160..255) ch else ' ' }.joinToString("")
+    private const val TAG = "PdfEditorAndAnnotator"
+
+    fun sanitizeWinAnsi(text: String): String {
+        val encoding = try {
+            com.tom_roush.pdfbox.pdmodel.font.encoding.WinAnsiEncoding.INSTANCE
+        } catch (e: Exception) {
+            Log.w(TAG, "WinAnsiEncoding unavailable, falling back to printable ASCII: ${e.message}")
+            null
+        }
+        val sb = StringBuilder(text.length)
+        for (ch in text) {
+            if (Character.isSurrogate(ch)) {
+                sb.append(' ')
+                continue
+            }
+            val mapped = when (ch) {
+                '\u2018', '\u2019', '\u201A', '\u2032' -> '\''
+                '\u201C', '\u201D', '\u201E', '\u2033' -> '"'
+                '\u2013', '\u2014', '\u2212' -> '-'
+                '\u2026' -> '.'
+                '\u2022' -> '*'
+                '\u00A0', '\t' -> ' '
+                '\r', '\n' -> ' '
+                else -> ch
+            }
+            val code = mapped.code
+            val inWinAnsi = if (encoding != null && code in 32..255 && code != 0x00AD) {
+                try {
+                    encoding.contains(code)
+                } catch (e: Exception) {
+                    Log.w(TAG, "WinAnsi lookup failed for code=$code: ${e.message}")
+                    false
+                }
+            } else {
+                false
+            }
+            if (inWinAnsi || code in 32..126) {
+                sb.append(mapped)
+            } else {
+                sb.append(' ')
+            }
+        }
+        return sb.toString()
+    }
 
     suspend fun addFormattedText(
         context: Context,
@@ -85,34 +128,45 @@ object PdfEditorAndAnnotator {
         if (rawTrimmed.isEmpty()) {
             return@runSafePdfPipeline ProcessingOutcome(false, "Add Text to PDF", message = "Enter non-empty text.")
         }
+        val safeXFrac = xFraction.takeIf { it.isFinite() }?.coerceIn(0.05f, 0.85f) ?: 0.12f
+        val safeYFrac = yFractionFromTop.takeIf { it.isFinite() }?.coerceIn(0.06f, 0.92f) ?: 0.16f
+        val safeFontSize = fontSize.takeIf { it.isFinite() }?.coerceIn(7f, 64f) ?: 14f
         val lines = rawTrimmed.split("\n").map { sanitizeWinAnsi(it) }
         val clean = lines.joinToString(" ").trim()
         val outFile = PdfEngineCore.uniqueOutputFile(PdfEngineCore.documentsDir(context), "${source.nameWithoutExtension}_edited")
+        Log.d(TAG, "addFormattedText: file=${source.name}, page=$pageIndex, lines=${lines.size}, font=$fontChoice, size=$safeFontSize")
         PDDocument.load(source).use { doc ->
+            if (doc.numberOfPages == 0) {
+                return@runSafePdfPipeline ProcessingOutcome(false, "Add Text to PDF", message = "PDF contains 0 pages.")
+            }
             val page = doc.getPage(pageIndex.coerceIn(0, doc.numberOfPages - 1))
-            val box = page.mediaBox
+            val box = page.cropBox ?: page.mediaBox ?: PDRectangle.A4
+            val boxW = box.width.takeIf { it.isFinite() && it > 1f } ?: PDRectangle.A4.width
+            val boxH = box.height.takeIf { it.isFinite() && it > 1f } ?: PDRectangle.A4.height
+            val llx = box.lowerLeftX.takeIf { it.isFinite() } ?: 0f
+            val lly = box.lowerLeftY.takeIf { it.isFinite() } ?: 0f
             val font = resolveFont(fontChoice, bold, italic)
-            val x = (box.width * xFraction.coerceIn(0.05f, 0.85f))
-            val startY = (box.height * (1f - yFractionFromTop.coerceIn(0.06f, 0.92f)))
+            val x = llx + (boxW * safeXFrac)
+            val startY = lly + (boxH * (1f - safeYFrac))
 
             PDPageContentStream(doc, page, PDPageContentStream.AppendMode.APPEND, true, true).use { cs ->
-                cs.setNonStrokingColor(colorRgb.first, colorRgb.second, colorRgb.third)
-                cs.setStrokingColor(colorRgb.first, colorRgb.second, colorRgb.third)
+                cs.setNonStrokingColor(colorRgb.first.coerceIn(0, 255), colorRgb.second.coerceIn(0, 255), colorRgb.third.coerceIn(0, 255))
+                cs.setStrokingColor(colorRgb.first.coerceIn(0, 255), colorRgb.second.coerceIn(0, 255), colorRgb.third.coerceIn(0, 255))
                 var cursorY = startY
                 lines.forEach { safeLine ->
                     cs.beginText()
-                    cs.setFont(font, fontSize)
+                    cs.setFont(font, safeFontSize)
                     cs.newLineAtOffset(x, cursorY)
                     cs.showText(safeLine)
                     cs.endText()
                     if (underline && safeLine.isNotEmpty()) {
-                        val width = (font.getStringWidth(safeLine) / 1000f) * fontSize
+                        val width = (font.getStringWidth(safeLine) / 1000f) * safeFontSize
                         cs.setLineWidth(0.9f)
                         cs.moveTo(x, cursorY - 2f)
                         cs.lineTo(x + width, cursorY - 2f)
                         cs.stroke()
                     }
-                    cursorY -= fontSize * 1.35f
+                    cursorY -= safeFontSize * 1.35f
                 }
             }
 
@@ -163,43 +217,50 @@ object PdfEditorAndAnnotator {
         val outFile = PdfEngineCore.uniqueOutputFile(PdfEngineCore.documentsDir(context), "${source.nameWithoutExtension}_replaced_text")
         var replacements = 0
         PDDocument.load(source).use { doc ->
-            for (page in doc.pages) {
-                val parser = PDFStreamParser(page)
-                parser.parse()
-                val tokens = parser.tokens
-                var modified = false
-                for (i in tokens.indices) {
-                    val token = tokens[i]
-                    if (token is Operator) {
-                        if (token.name == "Tj" && i > 0 && tokens[i - 1] is COSString) {
-                            val cosStr = tokens[i - 1] as COSString
-                            val str = cosStr.string
-                            if (str.contains(findText, ignoreCase = false)) {
-                                val updated = str.replace(findText, sanitizeWinAnsi(replaceText))
-                                cosStr.setValue(updated.toByteArray(Charsets.ISO_8859_1))
-                                replacements++
-                                modified = true
-                            }
-                        } else if (token.name == "TJ" && i > 0 && tokens[i - 1] is COSArray) {
-                            val arr = tokens[i - 1] as COSArray
-                            for (j in 0 until arr.size()) {
-                                val elem = arr.getObject(j)
-                                if (elem is COSString && elem.string.contains(findText, ignoreCase = false)) {
-                                    val updated = elem.string.replace(findText, sanitizeWinAnsi(replaceText))
-                                    elem.setValue(updated.toByteArray(Charsets.ISO_8859_1))
+            for ((pageIdx, page) in doc.pages.withIndex()) {
+                try {
+                    val parser = PDFStreamParser(page)
+                    parser.parse()
+                    val tokens = parser.tokens
+                    var modified = false
+                    for (i in tokens.indices) {
+                        val token = tokens[i]
+                        if (token is Operator) {
+                            if (token.name == "Tj" && i > 0 && tokens[i - 1] is COSString) {
+                                val cosStr = tokens[i - 1] as COSString
+                                val str = cosStr.string.orEmpty()
+                                if (str.contains(findText, ignoreCase = false)) {
+                                    val updated = str.replace(findText, sanitizeWinAnsi(replaceText))
+                                    cosStr.setValue(updated.toByteArray(Charsets.ISO_8859_1))
                                     replacements++
                                     modified = true
+                                }
+                            } else if (token.name == "TJ" && i > 0 && tokens[i - 1] is COSArray) {
+                                val arr = tokens[i - 1] as COSArray
+                                for (j in 0 until arr.size()) {
+                                    val elem = arr.getObject(j)
+                                    if (elem is COSString) {
+                                        val elemStr = elem.string.orEmpty()
+                                        if (elemStr.contains(findText, ignoreCase = false)) {
+                                            val updated = elemStr.replace(findText, sanitizeWinAnsi(replaceText))
+                                            elem.setValue(updated.toByteArray(Charsets.ISO_8859_1))
+                                            replacements++
+                                            modified = true
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
-                }
-                if (modified) {
-                    val newStream = PDStream(doc)
-                    newStream.createOutputStream().use { out ->
-                        ContentStreamWriter(out).writeTokens(tokens)
+                    if (modified) {
+                        val newStream = PDStream(doc)
+                        newStream.createOutputStream().use { out ->
+                            ContentStreamWriter(out).writeTokens(tokens)
+                        }
+                        page.setContents(newStream)
                     }
-                    page.setContents(newStream)
+                } catch (e: Exception) {
+                    Log.w(TAG, "Skipping stream replacement on page $pageIdx due to parse error: ${e.message}")
                 }
             }
             if (replacements > 0) {

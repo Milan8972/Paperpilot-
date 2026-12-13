@@ -2,6 +2,7 @@ package com.example.paperpilot.editor.engine
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.util.Log
 import com.example.paperpilot.editor.model.EditableImageObject
 import com.example.paperpilot.editor.model.EditableTextBlock
 import com.example.paperpilot.editor.model.ImageOrigin
@@ -18,11 +19,14 @@ import com.tom_roush.pdfbox.cos.COSBase
 import com.tom_roush.pdfbox.cos.COSName
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.PDPage
+import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
+import com.tom_roush.pdfbox.pdmodel.encryption.InvalidPasswordException
 import com.tom_roush.pdfbox.pdmodel.graphics.form.PDFormXObject
 import com.tom_roush.pdfbox.pdmodel.graphics.image.PDImageXObject
 import com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDAnnotationLink
 import com.tom_roush.pdfbox.text.PDFTextStripper
 import com.tom_roush.pdfbox.text.TextPosition
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -36,8 +40,13 @@ import kotlin.math.min
  * 1. Native selectable text blocks with exact geometry, font family, size, bold/italic.
  * 2. Independent embedded image XObjects with exact CTM-transformed bounding boxes & COSNames.
  * 3. Scanned-page detection (low native text + large covering image).
+ *
+ * Handles rotated pages (0/90/180/270), non-zero CropBox origins, subset/unusual fonts,
+ * scanned pages, and encrypted documents without crashing.
  */
 object PdfObjectInspector {
+
+    private const val TAG = "PdfObjectInspector"
 
     suspend fun inspectPage(
         context: Context,
@@ -46,29 +55,67 @@ object PdfObjectInspector {
         password: String = ""
     ): Result<PageInspectionResult> = withContext(Dispatchers.IO) {
         PdfEngineCore.ensureInitialized(context)
+        if (!file.exists() || !file.canRead() || file.length() == 0L) {
+            return@withContext Result.failure(IllegalStateException("PDF file is missing or unreadable."))
+        }
+        Log.d(TAG, "inspectPage start: file=${file.name}, pageIndex=$pageIndex, sizeBytes=${file.length()}")
         try {
             PDDocument.load(file, password).use { doc ->
                 if (doc.numberOfPages == 0) {
+                    Log.w(TAG, "inspectPage: PDF ${file.name} has 0 pages")
                     return@withContext Result.failure(IllegalStateException("PDF contains 0 pages."))
                 }
                 val safeIndex = pageIndex.coerceIn(0, doc.numberOfPages - 1)
                 val page = doc.getPage(safeIndex)
-                val box = page.cropBox ?: page.mediaBox
-                val pageW = box.width.coerceAtLeast(1f)
-                val pageH = box.height.coerceAtLeast(1f)
+                val box = page.cropBox ?: page.mediaBox ?: PDRectangle.A4
+                val rawW = box.width.takeIf { it.isFinite() && it > 1f } ?: PDRectangle.A4.width
+                val rawH = box.height.takeIf { it.isFinite() && it > 1f } ?: PDRectangle.A4.height
+                val rotation = normalizeRotation(page.rotation)
+                val visualW = (if (rotation == 90 || rotation == 270) rawH else rawW).coerceAtLeast(36f)
+                val visualH = (if (rotation == 90 || rotation == 270) rawW else rawH).coerceAtLeast(36f)
 
-                val textBlocks = extractTextBlocks(doc, safeIndex, pageW, pageH)
-                val images = extractImageObjects(context, page, safeIndex, box.lowerLeftX, box.lowerLeftY, pageW, pageH)
-                val linksCount = page.annotations.count { it is PDAnnotationLink }
+                val textBlocks = extractTextBlocks(
+                    doc = doc,
+                    page = page,
+                    pageIndex = safeIndex,
+                    box = box,
+                    rotation = rotation,
+                    visualW = visualW,
+                    visualH = visualH
+                )
+                val images = extractImageObjects(
+                    context = context,
+                    page = page,
+                    pageIndex = safeIndex,
+                    llx = box.lowerLeftX.takeIf { it.isFinite() } ?: 0f,
+                    lly = box.lowerLeftY.takeIf { it.isFinite() } ?: 0f,
+                    rawW = rawW,
+                    rawH = rawH,
+                    rotation = rotation,
+                    visualW = visualW,
+                    visualH = visualH
+                )
+                val linksCount = try {
+                    page.annotations.count { it is PDAnnotationLink }
+                } catch (e: Exception) {
+                    Log.w(TAG, "Unable to inspect annotations on page $safeIndex: ${e.message}")
+                    0
+                }
                 val nativeCharCount = textBlocks.sumOf { it.text.replace(" ", "").length }
                 val hasLargeImage = images.any { it.width * it.height >= 0.30f }
                 val isScanned = nativeCharCount < 12 && hasLargeImage
 
+                Log.d(
+                    TAG,
+                    "inspectPage complete: file=${file.name}, page=$safeIndex, rot=$rotation, " +
+                        "visual=${visualW}x${visualH}, textBlocks=${textBlocks.size}, images=${images.size}, " +
+                        "chars=$nativeCharCount, isScanned=$isScanned"
+                )
                 Result.success(
                     PageInspectionResult(
                         pageIndex = safeIndex,
-                        pageWidthPt = pageW,
-                        pageHeightPt = pageH,
+                        pageWidthPt = visualW,
+                        pageHeightPt = visualH,
                         textBlocks = textBlocks,
                         imageObjects = images,
                         isScannedPage = isScanned,
@@ -77,8 +124,49 @@ object PdfObjectInspector {
                     )
                 )
             }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: InvalidPasswordException) {
+            Log.w(TAG, "Encrypted PDF requires password for inspection: ${file.name}")
+            Result.failure(IllegalStateException("This PDF is password-protected. Unlock it before editing text.", e))
         } catch (e: Exception) {
+            Log.e(TAG, "Failed to inspect PDF page $pageIndex of ${file.name}", e)
             Result.failure(e)
+        } catch (e: OutOfMemoryError) {
+            Log.e(TAG, "Out of memory while inspecting PDF page $pageIndex of ${file.name}", e)
+            Result.failure(IllegalStateException("This PDF page is too large to inspect on device memory.", e))
+        }
+    }
+
+    internal fun normalizeRotation(rotation: Int): Int {
+        val mod = ((rotation % 360) + 360) % 360
+        return when (mod) {
+            90, 180, 270 -> mod
+            else -> 0
+        }
+    }
+
+    /**
+     * Converts an unrotated PDF user-space point (relative to cropBox origin: ux in [0..rawW], uy in [0..rawH] bottom-up)
+     * into visual normalized top-left coordinates (nx in [0..1], ny in [0..1]) matching Android PdfRenderer.
+     */
+    internal fun pdfPointToVisualNorm(
+        ux: Float,
+        uy: Float,
+        rawW: Float,
+        rawH: Float,
+        rotation: Int
+    ): Pair<Float, Float> {
+        val safeW = rawW.coerceAtLeast(1f)
+        val safeH = rawH.coerceAtLeast(1f)
+        val rx = (ux / safeW).takeIf { it.isFinite() } ?: 0f
+        val ry = (uy / safeH).takeIf { it.isFinite() } ?: 0f
+        // Base (rotation 0): top-left is (0, 1) in PDF bottom-up -> nx = rx, ny = 1 - ry
+        return when (normalizeRotation(rotation)) {
+            90 -> Pair(ry, rx)
+            180 -> Pair(1f - rx, ry)
+            270 -> Pair(1f - ry, 1f - rx)
+            else -> Pair(rx, 1f - ry)
         }
     }
 
@@ -94,47 +182,99 @@ object PdfObjectInspector {
 
     private fun extractTextBlocks(
         doc: PDDocument,
+        page: PDPage,
         pageIndex: Int,
-        pageW: Float,
-        pageH: Float
+        box: PDRectangle,
+        rotation: Int,
+        visualW: Float,
+        visualH: Float
     ): List<EditableTextBlock> {
         val spans = mutableListOf<RawTextSpan>()
+        val mediaBox = page.mediaBox ?: box
+        val cropOffsetX = ((box.lowerLeftX - mediaBox.lowerLeftX).takeIf { it.isFinite() } ?: 0f)
+        val cropOffsetYTop = ((mediaBox.upperRightY - box.upperRightY).takeIf { it.isFinite() } ?: 0f)
+        val rawW = box.width.takeIf { it.isFinite() && it > 1f } ?: visualW
+        val rawH = box.height.takeIf { it.isFinite() && it > 1f } ?: visualH
+
         val stripper = object : PDFTextStripper() {
-            override fun writeString(text: String, textPositions: MutableList<TextPosition>) {
-                val trimmed = text.trim()
-                if (trimmed.isEmpty() || textPositions.isEmpty()) return
+            override fun writeString(text: String?, textPositions: MutableList<TextPosition>?) {
+                val safeText = text?.trim().orEmpty()
+                if (safeText.isEmpty() || textPositions.isNullOrEmpty()) return
                 var minX = Float.MAX_VALUE
-                var maxX = Float.MIN_VALUE
+                var maxX = -Float.MAX_VALUE
                 var minY = Float.MAX_VALUE
-                var maxY = Float.MIN_VALUE
+                var maxY = -Float.MAX_VALUE
                 var fontSizeSum = 0f
+                var validCount = 0
                 var firstFont = ""
 
+                val maxH = visualH.coerceAtLeast(4f)
                 for (tp in textPositions) {
-                    val x0 = tp.xDirAdj
-                    val w = tp.widthDirAdj.coerceAtLeast(1f)
-                    val h = tp.heightDir.coerceAtLeast(tp.fontSizeInPt.coerceAtLeast(6f))
-                    val baselineY = tp.yDirAdj
-                    val topY = (baselineY - h).coerceAtLeast(0f)
-                    val botY = (baselineY + h * 0.22f).coerceAtMost(pageH)
-                    minX = min(minX, x0)
-                    maxX = max(maxX, x0 + w)
-                    minY = min(minY, topY)
-                    maxY = max(maxY, botY)
-                    fontSizeSum += tp.fontSizeInPt.takeIf { it > 1f } ?: tp.fontSize.coerceIn(6f, 72f)
-                    if (firstFont.isEmpty()) {
-                        firstFont = tp.font?.name.orEmpty()
+                    if (tp == null) continue
+                    try {
+                        val rawX0 = tp.xDirAdj
+                        val rawBaselineY = tp.yDirAdj
+                        if (!rawX0.isFinite() || !rawBaselineY.isFinite()) continue
+
+                        // Adjust for non-zero cropBox origin on unrotated pages when TextPosition reports mediaBox-relative coords
+                        val x0 = if (rotation == 0 && cropOffsetX != 0f && rawX0 >= box.lowerLeftX - 4f && rawX0 <= box.upperRightX + 4f) {
+                            rawX0 - box.lowerLeftX
+                        } else if (rotation == 0 && box.lowerLeftX != 0f && mediaBox.lowerLeftX == box.lowerLeftX && rawX0 >= box.lowerLeftX - 4f) {
+                            rawX0 - box.lowerLeftX
+                        } else {
+                            rawX0
+                        }
+                        val baselineY = if (rotation == 0 && cropOffsetYTop > 0f && rawBaselineY >= cropOffsetYTop) {
+                            rawBaselineY - cropOffsetYTop
+                        } else {
+                            rawBaselineY
+                        }
+
+                        val w = tp.widthDirAdj.takeIf { it.isFinite() && it > 0f }?.coerceAtLeast(1f) ?: 4f
+                        val ptSize = tp.fontSizeInPt.takeIf { it.isFinite() && it > 1f }
+                            ?: tp.fontSize.takeIf { it.isFinite() && it > 1f }
+                            ?: 12f
+                        val safeFontPt = ptSize.coerceIn(6f, 72f)
+                        val h = tp.heightDir.takeIf { it.isFinite() && it > 0.5f }
+                            ?.coerceIn(4f, maxH)
+                            ?: safeFontPt.coerceAtMost(maxH)
+
+                        val topY = (baselineY - h).coerceIn(0f, visualH)
+                        val botY = (baselineY + h * 0.22f).coerceIn(topY + 1f, visualH.coerceAtLeast(topY + 1f))
+                        val clampedX0 = x0.coerceIn(0f, visualW)
+                        val clampedX1 = (clampedX0 + w).coerceIn(clampedX0 + 1f, visualW.coerceAtLeast(clampedX0 + 1f))
+
+                        minX = min(minX, clampedX0)
+                        maxX = max(maxX, clampedX1)
+                        minY = min(minY, topY)
+                        maxY = max(maxY, botY)
+                        fontSizeSum += safeFontPt
+                        validCount++
+
+                        if (firstFont.isEmpty()) {
+                            firstFont = try {
+                                tp.font?.name.orEmpty()
+                            } catch (e: Exception) {
+                                Log.w(TAG, "Unusual font metadata on page $pageIndex: ${e.message}")
+                                ""
+                            }
+                        }
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Skipping malformed TextPosition on page $pageIndex: ${e.message}")
                     }
                 }
-                if (minX < maxX && minY < maxY) {
+                if (validCount > 0 && minX.isFinite() && maxX.isFinite() && minY.isFinite() && maxY.isFinite() &&
+                    minX < maxX && minY < maxY
+                ) {
+                    val avgPt = (fontSizeSum / validCount).takeIf { it.isFinite() }?.coerceIn(7f, 64f) ?: 12f
                     spans.add(
                         RawTextSpan(
-                            text = trimmed,
+                            text = safeText,
                             minX = minX,
                             minY = minY,
                             maxX = maxX,
                             maxY = maxY,
-                            fontSizePt = (fontSizeSum / textPositions.size).coerceIn(7f, 64f),
+                            fontSizePt = avgPt,
                             fontName = firstFont
                         )
                     )
@@ -144,7 +284,12 @@ object PdfObjectInspector {
         stripper.sortByPosition = true
         stripper.startPage = pageIndex + 1
         stripper.endPage = pageIndex + 1
-        runCatching { stripper.getText(doc) }
+        try {
+            stripper.getText(doc)
+        } catch (e: Exception) {
+            Log.w(TAG, "PDFTextStripper encountered malformed text stream on page $pageIndex: ${e.message}")
+            if (spans.isEmpty()) return emptyList()
+        }
 
         if (spans.isEmpty()) return emptyList()
 
@@ -155,10 +300,10 @@ object PdfObjectInspector {
             val prevGroup = merged.lastOrNull()
             val prev = prevGroup?.lastOrNull()
             val sameLine = prev != null && abs(span.minY - prev.minY) <= max(span.fontSizePt, prev.fontSizePt) * 0.55f &&
-                span.minX >= prev.maxX - 8f && (span.minX - prev.maxX) <= pageW * 0.08f
+                span.minX >= prev.maxX - 8f && (span.minX - prev.maxX) <= visualW * 0.08f
             val nextParagraphLine = prev != null &&
                 abs(span.fontSizePt - prev.fontSizePt) <= 2.2f &&
-                abs(span.minX - prevGroup.first().minX) <= pageW * 0.06f &&
+                abs(span.minX - prevGroup.first().minX) <= visualW * 0.06f &&
                 (span.minY - prev.maxY) in -4f..(span.fontSizePt * 1.15f)
 
             if (prevGroup != null && (sameLine || nextParagraphLine)) {
@@ -168,7 +313,7 @@ object PdfObjectInspector {
             }
         }
 
-        return merged.mapIndexed { idx, group ->
+        return merged.mapIndexedNotNull { idx, group ->
             val lines = mutableListOf<String>()
             var currentLine = StringBuilder()
             var lastY = group.first().minY
@@ -187,21 +332,29 @@ object PdfObjectInspector {
             }
             if (currentLine.isNotEmpty()) lines.add(currentLine.toString().trim())
 
-            val combinedText = lines.joinToString("\n")
+            val combinedText = lines.joinToString("\n").trim()
+            if (combinedText.isEmpty()) return@mapIndexedNotNull null
+
             val minX = group.minOf { it.minX }
             val maxX = group.maxOf { it.maxX }
             val minY = group.minOf { it.minY }
             val maxY = group.maxOf { it.maxY }
-            val avgFontSize = group.map { it.fontSizePt }.average().toFloat().coerceIn(8f, 56f)
-            val fName = group.first().fontName
+            val avgFontSize = group.map { it.fontSizePt }.average().toFloat()
+                .takeIf { it.isFinite() }?.coerceIn(8f, 56f) ?: 12f
+            val fName = stripSubsetPrefix(group.first().fontName)
             val fontChoice = detectFontChoice(fName)
-            val isBold = fName.contains("Bold", ignoreCase = true) || fName.contains("Black", ignoreCase = true)
-            val isItalic = fName.contains("Italic", ignoreCase = true) || fName.contains("Oblique", ignoreCase = true)
+            val isBold = fName.contains("Bold", ignoreCase = true) ||
+                fName.contains("Black", ignoreCase = true) ||
+                fName.contains("Heavy", ignoreCase = true)
+            val isItalic = fName.contains("Italic", ignoreCase = true) ||
+                fName.contains("Oblique", ignoreCase = true)
 
-            val nx = (minX / pageW).coerceIn(0.01f, 0.94f)
-            val ny = (minY / pageH).coerceIn(0.01f, 0.95f)
-            val nw = ((maxX - minX) / pageW).coerceIn(0.08f, (1f - nx).coerceAtLeast(0.08f))
-            val nh = ((maxY - minY) / pageH).coerceIn(0.025f, (1f - ny).coerceAtLeast(0.025f))
+            val nx = (minX / visualW).takeIf { it.isFinite() }?.coerceIn(0.01f, 0.94f) ?: 0.05f
+            val ny = (minY / visualH).takeIf { it.isFinite() }?.coerceIn(0.01f, 0.95f) ?: 0.05f
+            val maxAvailW = (1f - nx).coerceAtLeast(0.08f)
+            val maxAvailH = (1f - ny).coerceAtLeast(0.025f)
+            val nw = ((maxX - minX) / visualW).takeIf { it.isFinite() }?.coerceIn(0.08f, maxAvailW) ?: 0.25f
+            val nh = ((maxY - minY) / visualH).takeIf { it.isFinite() }?.coerceIn(0.025f, maxAvailH) ?: 0.04f
 
             EditableTextBlock(
                 id = "native_p${pageIndex}_t$idx",
@@ -227,8 +380,11 @@ object PdfObjectInspector {
         pageIndex: Int,
         llx: Float,
         lly: Float,
-        pageW: Float,
-        pageH: Float
+        rawW: Float,
+        rawH: Float,
+        rotation: Int,
+        visualW: Float,
+        visualH: Float
     ): List<EditableImageObject> {
         val results = mutableListOf<EditableImageObject>()
         val cacheDir = File(PdfEngineCore.tempWorkDir(context), "editor_img_cache").apply { mkdirs() }
@@ -244,41 +400,60 @@ object PdfObjectInspector {
             override fun processOperator(operator: Operator, operands: MutableList<COSBase>) {
                 if (operator.name == "Do" && operands.isNotEmpty() && operands[0] is COSName) {
                     val cosName = operands[0] as COSName
-                    val xobj = runCatching { resources?.getXObject(cosName) }.getOrNull()
+                    val xobj = try {
+                        resources?.getXObject(cosName)
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Skipping unreadable XObject ${cosName.name} on page $pageIndex: ${e.message}")
+                        null
+                    }
                     if (xobj is PDImageXObject) {
                         val ctm = graphicsState.currentTransformationMatrix
                         // Unit square [0,0]..[1,1] transformed through CTM gives exact image bounds in PDF space
-                        val x0 = ctm.translateX
-                        val y0 = ctm.translateY
-                        val x1 = x0 + ctm.scaleX
-                        val y1 = y0 + ctm.shearY
-                        val x2 = x0 + ctm.shearX
-                        val y2 = y0 + ctm.scaleY
-                        val x3 = x0 + ctm.scaleX + ctm.shearX
-                        val y3 = y0 + ctm.shearY + ctm.scaleY
+                        val corners = listOf(
+                            ctm.translateX to ctm.translateY,
+                            (ctm.translateX + ctm.scaleX) to (ctm.translateY + ctm.shearY),
+                            (ctm.translateX + ctm.shearX) to (ctm.translateY + ctm.scaleY),
+                            (ctm.translateX + ctm.scaleX + ctm.shearX) to (ctm.translateY + ctm.shearY + ctm.scaleY)
+                        )
+                        if (corners.any { !it.first.isFinite() || !it.second.isFinite() }) {
+                            return
+                        }
+                        val visualCorners = corners.map { (cx, cy) ->
+                            pdfPointToVisualNorm(cx - llx, cy - lly, rawW, rawH, rotation)
+                        }
+                        val minNx = visualCorners.minOf { it.first }
+                        val maxNx = visualCorners.maxOf { it.first }
+                        val minNy = visualCorners.minOf { it.second }
+                        val maxNy = visualCorners.maxOf { it.second }
 
-                        val minX = minOf(x0, x1, x2, x3)
-                        val maxX = maxOf(x0, x1, x2, x3)
-                        val minY = minOf(y0, y1, y2, y3)
-                        val maxY = maxOf(y0, y1, y2, y3)
+                        val normX = minNx.coerceIn(0f, 0.96f)
+                        val normY = minNy.coerceIn(0f, 0.96f)
+                        val normW = (maxNx - minNx).coerceIn(0.03f, (1f - normX).coerceAtLeast(0.03f))
+                        val normH = (maxNy - minNy).coerceIn(0.03f, (1f - normY).coerceAtLeast(0.03f))
 
-                        val normX = ((minX - llx) / pageW).coerceIn(0f, 0.96f)
-                        val normY = (1f - (maxY - lly) / pageH).coerceIn(0f, 0.96f)
-                        val normW = ((maxX - minX) / pageW).coerceIn(0.03f, 1f - normX)
-                        val normH = ((maxY - minY) / pageH).coerceIn(0.03f, 1f - normY)
-
-                        val aspect = (normW * pageW) / (normH * pageH).coerceAtLeast(1f)
-                        val cachedPath = runCatching {
+                        val aspect = ((normW * visualW) / (normH * visualH).coerceAtLeast(1f))
+                            .takeIf { it.isFinite() }?.coerceIn(0.15f, 8f) ?: 1f
+                        val safeCosFileName = cosName.name.replace(Regex("[^A-Za-z0-9_.-]"), "_").ifBlank { "img" }
+                        val cachedPath = try {
                             val bmp = xobj.image
                             if (bmp != null) {
-                                val out = File(cacheDir, "p${pageIndex}_${cosName.name}_${counter}.png")
-                                FileOutputStream(out).use { fos ->
-                                    bmp.compress(Bitmap.CompressFormat.PNG, 95, fos)
+                                try {
+                                    val out = File(cacheDir, "p${pageIndex}_${safeCosFileName}_${counter}.png")
+                                    FileOutputStream(out).use { fos ->
+                                        bmp.compress(Bitmap.CompressFormat.PNG, 95, fos)
+                                    }
+                                    out.absolutePath
+                                } finally {
+                                    bmp.recycle()
                                 }
-                                bmp.recycle()
-                                out.absolutePath
                             } else null
-                        }.getOrNull()
+                        } catch (e: Exception) {
+                            Log.w(TAG, "Unable to decode embedded image ${cosName.name}: ${e.message}")
+                            null
+                        } catch (e: OutOfMemoryError) {
+                            Log.w(TAG, "OOM decoding embedded image ${cosName.name}; using metadata box only")
+                            null
+                        }
 
                         results.add(
                             EditableImageObject(
@@ -290,13 +465,17 @@ object PdfObjectInspector {
                                 y = normY,
                                 width = normW,
                                 height = normH,
-                                aspectRatio = aspect.coerceIn(0.15f, 8f),
+                                aspectRatio = aspect,
                                 replacementImagePath = cachedPath
                             )
                         )
                         counter++
                     } else if (xobj is PDFormXObject) {
-                        runCatching { showForm(xobj) }
+                        try {
+                            showForm(xobj)
+                        } catch (e: Exception) {
+                            Log.w(TAG, "Unable to traverse nested form XObject ${cosName.name}: ${e.message}")
+                        }
                     }
                     return
                 }
@@ -304,15 +483,29 @@ object PdfObjectInspector {
             }
         }
 
-        runCatching { engine.processPage(page) }
+        try {
+            engine.processPage(page)
+        } catch (e: Exception) {
+            Log.w(TAG, "Image stream inspection stopped early on page $pageIndex: ${e.message}")
+        }
         return results
     }
 
+    private fun stripSubsetPrefix(fontName: String): String {
+        val plusIdx = fontName.indexOf('+')
+        return if (plusIdx in 1..8) fontName.substring(plusIdx + 1) else fontName
+    }
+
     private fun detectFontChoice(fontName: String): PdfEditorAndAnnotator.FontChoice = when {
-        fontName.contains("Courier", ignoreCase = true) || fontName.contains("Mono", ignoreCase = true) ->
+        fontName.contains("Courier", ignoreCase = true) ||
+            fontName.contains("Mono", ignoreCase = true) ||
+            fontName.contains("Consolas", ignoreCase = true) ->
             PdfEditorAndAnnotator.FontChoice.COURIER
-        fontName.contains("Times", ignoreCase = true) || fontName.contains("Serif", ignoreCase = true) ||
-            fontName.contains("Georgia", ignoreCase = true) || fontName.contains("Cardo", ignoreCase = true) ->
+        fontName.contains("Times", ignoreCase = true) ||
+            fontName.contains("Serif", ignoreCase = true) ||
+            fontName.contains("Georgia", ignoreCase = true) ||
+            fontName.contains("Garamond", ignoreCase = true) ||
+            fontName.contains("Cardo", ignoreCase = true) ->
             PdfEditorAndAnnotator.FontChoice.TIMES
         else -> PdfEditorAndAnnotator.FontChoice.HELVETICA
     }

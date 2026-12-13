@@ -70,7 +70,7 @@ fun PaperPilotBannerAd(
     val adStatus by PaperPilotAdManager.status.collectAsStateWithLifecycle()
     var isLoaded by remember { mutableStateOf(false) }
 
-    if (!adStatus.canRequestAds) return
+    if (!adStatus.canRequestAds || !adStatus.sdkInitialized) return
 
     BoxWithConstraints(
         modifier = modifier

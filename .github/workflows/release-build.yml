@@ -434,8 +434,14 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.nuget/packages
-          key: nuget-win-${{ hashFiles('windows/PaperPilot.Windows/PaperPilot.Windows.csproj') }}
+          key: nuget-win-${{ hashFiles('windows/**/*.csproj') }}
           restore-keys: nuget-win-
+
+      - name: Run Windows Core Engine & Persistence Unit Tests
+        shell: pwsh
+        run: |
+          dotnet --version
+          dotnet test windows/PaperPilot.Windows.Tests/PaperPilot.Windows.Tests.csproj -c Release --verbosity normal
 
       - name: Restore & Publish Self-Contained Windows App (win-x64)
         working-directory: windows/PaperPilot.Windows
@@ -443,7 +449,6 @@ jobs:
           ASSEMBLY_VERSION: ${{ steps.meta.outputs.assembly_version }}
         shell: pwsh
         run: |
-          dotnet --version
           dotnet restore PaperPilot.Windows.csproj -r win-x64
           dotnet publish PaperPilot.Windows.csproj `
             -c Release `
