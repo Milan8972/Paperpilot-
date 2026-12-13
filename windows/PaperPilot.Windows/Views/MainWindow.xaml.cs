@@ -46,11 +46,13 @@ public sealed partial class MainWindow : Window
     {
         var persistence = new WorkspacePersistenceService();
         var pdfEngine = new LocalWindowsPdfEngineService();
+        _batchCoordinator = new BatchProcessingCoordinator(pdfEngine);
         ViewModel = new MainWorkspaceViewModel(pdfEngine, persistence);
 
         InitializeComponent();
         ConfigureNativeWindow();
         ApplySavedSettingsToUi();
+        InitializeUltimateModules();
 
         ViewModel.PropertyChanged += (_, e) =>
         {
@@ -183,7 +185,9 @@ public sealed partial class MainWindow : Window
         RecentView.Visibility = _activeSection == "Recent" ? Visibility.Visible : Visibility.Collapsed;
         FavoritesView.Visibility = _activeSection == "Favorites" ? Visibility.Visible : Visibility.Collapsed;
         PdfToolsView.Visibility = _activeSection == "PdfTools" ? Visibility.Visible : Visibility.Collapsed;
+        BatchView.Visibility = _activeSection == "Batch" ? Visibility.Visible : Visibility.Collapsed;
         SettingsView.Visibility = _activeSection == "Settings" ? Visibility.Visible : Visibility.Collapsed;
+        HelpView.Visibility = _activeSection == "Help" ? Visibility.Visible : Visibility.Collapsed;
         WorkspaceView.Visibility = _activeSection == "Workspace" ? Visibility.Visible : Visibility.Collapsed;
 
         TopBackBtn.Visibility = ViewModel.Navigation.CanGoBack && _activeSection != "Home"
@@ -316,7 +320,10 @@ public sealed partial class MainWindow : Window
         SetNavState(NavRecentBtn, NavRecentIndicator, _activeSection == "Recent", activeBg, activeFg);
         SetNavState(NavFavBtn, NavFavIndicator, _activeSection == "Favorites", activeBg, activeFg);
         SetNavState(NavToolsBtn, NavToolsIndicator, _activeSection == "PdfTools", activeBg, activeFg);
+        SetNavState(NavEditorBtn, NavEditorIndicator, _activeSection == "Workspace", activeBg, activeFg);
+        SetNavState(NavBatchBtn, NavBatchIndicator, _activeSection == "Batch", activeBg, activeFg);
         SetNavState(NavSettingsBtn, NavSettingsIndicator, _activeSection == "Settings", activeBg, activeFg);
+        SetNavState(NavHelpBtn, NavHelpIndicator, _activeSection == "Help", activeBg, activeFg);
     }
 
     private static void SetNavState(Button btn, Border indicator, bool isActive, Brush activeBg, Brush activeFg)
@@ -477,10 +484,20 @@ public sealed partial class MainWindow : Window
         {
             var rendered = await _renderer.RenderPageAsync(tab.FilePath, _currentPage, _zoomFactor);
             if (seq != _renderSeq) return;
+            _lastRenderedPageW = rendered.PageWidthPt;
+            _lastRenderedPageH = rendered.PageHeightPt;
+            _lastDisplayW = rendered.DisplayWidth;
+            _lastDisplayH = rendered.DisplayHeight;
             WorkspacePageImage.Width = rendered.DisplayWidth;
             WorkspacePageImage.Height = rendered.DisplayHeight;
             WorkspacePageImage.Source = rendered.Image;
             WorkspaceImageScroll.Visibility = Visibility.Visible;
+            if (_isTextEditMode)
+                await RefreshCurrentPageTextBlocksAsync();
+            else
+                DrawEditorCanvasOverlay();
+            if (WorkspaceThumbnailsPane.Visibility == Visibility.Visible)
+                _ = RefreshPageThumbnailsAndBookmarksAsync();
         }
         catch (Exception ex)
         {
@@ -1042,14 +1059,17 @@ public sealed partial class MainWindow : Window
             return;
         }
         var pages = await ViewModel.PdfEngine.SearchTextPagesAsync(tab.FilePath, q);
-        if (pages.Count == 0)
+        _findMatchPages = pages.ToList();
+        if (_findMatchPages.Count == 0)
         {
+            _findMatchIndex = -1;
             FindInPdfResultText.Text = $"No text matches found for '{q}'.";
         }
         else
         {
-            FindInPdfResultText.Text = $"Found on {pages.Count} page(s): {string.Join(", ", pages.Take(10))}";
-            _currentPage = pages[0];
+            _findMatchIndex = 0;
+            FindInPdfResultText.Text = $"Match 1/{_findMatchPages.Count} — Pages: {string.Join(", ", _findMatchPages.Take(10))}";
+            _currentPage = _findMatchPages[0];
             await RenderActivePageAsync();
         }
     }
@@ -1261,14 +1281,17 @@ public sealed partial class MainWindow : Window
     private async void ToolCompress_Click(object sender, RoutedEventArgs e)
     {
         if (!TryGetActiveTab("compress this PDF", out var tab)) return;
-        string outPath = ViewModel.BuildDefaultOutputPath(tab.FilePath, "compressed");
-        await RunWithBusyAsync("Compressing PDF...", async () =>
+        string presetTag = (CompressPresetCombo?.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "Medium";
+        if (!Enum.TryParse<PdfCompressionPreset>(presetTag, out var preset)) preset = PdfCompressionPreset.Medium;
+
+        string outPath = ViewModel.BuildDefaultOutputPath(tab.FilePath, $"compressed_{preset.ToString().ToLowerInvariant()}");
+        await RunWithBusyAsync($"Compressing PDF ({preset})...", async () =>
         {
-            var res = await ViewModel.PdfEngine.CompressAsync(tab.FilePath, outPath);
+            var res = await ViewModel.PdfEngine.CompressWithPresetAsync(tab.FilePath, preset, outPath);
             ToolResultOutputText.Text = res.Message;
             if (res.Success && res.OutputPath is not null)
             {
-                ViewModel.RecordOperationActivity("Compressed", "Compressed PDF", Path.GetFileName(res.OutputPath), res.Message, "\uE73F", "Green");
+                ViewModel.RecordOperationActivity("Compressed", $"Compressed ({preset})", Path.GetFileName(res.OutputPath), res.Message, "\uE73F", "Green");
                 await ViewModel.OpenFileAsync(res.OutputPath, recordActivity: false);
             }
         });
@@ -1519,6 +1542,9 @@ public sealed partial class MainWindow : Window
         if (!TryGetActiveTab("redact terms", out var tab)) return;
         var terms = (RedactTermsBox.Text ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries);
         if (terms.Length == 0) { ToolResultOutputText.Text = "Enter comma-separated terms to redact permanently."; return; }
+        if (!await ConfirmActionAsync("Permanently Redact PDF?", $"Permanently strip {terms.Length} sensitive term(s) from the redacted output copy? Redacted content cannot be recovered from the output PDF.", "Redact Permanently"))
+            return;
+
         string outPath = ViewModel.BuildDefaultOutputPath(tab.FilePath, "redacted");
         await RunWithBusyAsync("Permanently redacting & verifying...", async () =>
         {
@@ -1547,11 +1573,11 @@ public sealed partial class MainWindow : Window
         }
         string reportPath = ViewModel.BuildDefaultOutputPath(picked[0].Path, "compare_report");
         SwitchSection("Workspace");
-        await RunWithBusyAsync("Comparing PDF documents...", async () =>
+        await RunWithBusyAsync("Comparing PDF documents line-by-line...", async () =>
         {
-            var cmp = await ViewModel.PdfEngine.ComparePdfsAsync(picked[0].Path, picked[1].Path, reportPath);
-            ToolResultOutputText.Text = $"Compared {cmp.LeftPageCount} vs {cmp.RightPageCount} pages: {cmp.MatchingPages} matching, {cmp.DifferingPages} differing.";
-            ViewModel.RecordOperationActivity("Compared", "Compared 2 PDFs", Path.GetFileName(reportPath), ToolResultOutputText.Text, "\uE9A1", "Blue");
+            var cmp = await ViewModel.PdfEngine.ComparePdfsDetailedAsync(picked[0].Path, picked[1].Path, reportPath);
+            ToolResultOutputText.Text = cmp.Summary;
+            ViewModel.RecordOperationActivity("Compared", "Compared 2 PDFs", Path.GetFileName(reportPath), cmp.Summary, "\uE9A1", "Blue");
             if (cmp.ReportOutputPath is not null) await ViewModel.OpenFileAsync(cmp.ReportOutputPath, recordActivity: false);
         });
     }

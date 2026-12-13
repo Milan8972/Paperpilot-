@@ -18,7 +18,10 @@ public sealed class NavigationCoordinator
         "Recent",
         "Favorites",
         "PdfTools",
-        "Settings"
+        "Workspace",
+        "Batch",
+        "Settings",
+        "Help"
     };
 
     public static readonly IReadOnlySet<string> ValidSections = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
@@ -28,8 +31,10 @@ public sealed class NavigationCoordinator
         "Recent",
         "Favorites",
         "PdfTools",
+        "Workspace",
+        "Batch",
         "Settings",
-        "Workspace"
+        "Help"
     };
 
     private readonly Stack<string> _history = new();

@@ -20,6 +20,7 @@ public sealed class WorkspacePersistenceService
     public string AppDataDirectory { get; }
     public string ManagedWorkspaceDirectory { get; }
     public string CacheDirectory { get; }
+    public string SignaturesDirectory { get; }
     public string DatabasePath { get; }
 
     public WorkspacePersistenceService(string? customAppDataRoot = null)
@@ -29,11 +30,13 @@ public sealed class WorkspacePersistenceService
             : customAppDataRoot;
         ManagedWorkspaceDirectory = Path.Combine(AppDataDirectory, "Workspace");
         CacheDirectory = Path.Combine(AppDataDirectory, "Cache");
+        SignaturesDirectory = Path.Combine(AppDataDirectory, "Signatures");
         DatabasePath = Path.Combine(AppDataDirectory, "paperpilot.db");
 
         Directory.CreateDirectory(AppDataDirectory);
         Directory.CreateDirectory(ManagedWorkspaceDirectory);
         Directory.CreateDirectory(CacheDirectory);
+        Directory.CreateDirectory(SignaturesDirectory);
 
         InitializeSchema();
     }
@@ -71,6 +74,16 @@ public sealed class WorkspacePersistenceService
             CREATE TABLE IF NOT EXISTS app_settings (
                 key TEXT PRIMARY KEY,
                 value TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS saved_signatures (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                kind TEXT NOT NULL,
+                image_path TEXT,
+                typed_text TEXT,
+                font_family TEXT NOT NULL,
+                color_hex TEXT NOT NULL,
+                created_utc TEXT NOT NULL
             );";
         cmd.ExecuteNonQuery();
     }
@@ -391,5 +404,93 @@ public sealed class WorkspacePersistenceService
         }
         catch { }
         return total;
+    }
+
+    // ==================== SAVED SIGNATURES LIBRARY ====================
+
+    public SavedSignatureRecord SaveSignature(
+        string name,
+        string kind,
+        string? sourceImagePath,
+        string? typedText,
+        string fontFamily = "Segoe Script",
+        string colorHex = "#0F172A")
+    {
+        string id = Guid.NewGuid().ToString("N");
+        string? storedImagePath = null;
+        if (!string.IsNullOrWhiteSpace(sourceImagePath) && File.Exists(sourceImagePath))
+        {
+            string ext = Path.GetExtension(sourceImagePath);
+            if (string.IsNullOrWhiteSpace(ext)) ext = ".png";
+            storedImagePath = Path.Combine(SignaturesDirectory, $"sig_{id}{ext}");
+            File.Copy(sourceImagePath, storedImagePath, overwrite: true);
+        }
+
+        var created = DateTimeOffset.UtcNow;
+        using var conn = OpenConnection();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = @"
+            INSERT INTO saved_signatures (id, name, kind, image_path, typed_text, font_family, color_hex, created_utc)
+            VALUES ($id, $name, $kind, $img, $txt, $font, $color, $ts);";
+        cmd.Parameters.AddWithValue("$id", id);
+        cmd.Parameters.AddWithValue("$name", string.IsNullOrWhiteSpace(name) ? "My Signature" : name.Trim());
+        cmd.Parameters.AddWithValue("$kind", kind);
+        cmd.Parameters.AddWithValue("$img", (object?)storedImagePath ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$txt", (object?)typedText ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$font", fontFamily);
+        cmd.Parameters.AddWithValue("$color", colorHex);
+        cmd.Parameters.AddWithValue("$ts", created.ToString("O"));
+        cmd.ExecuteNonQuery();
+
+        return new SavedSignatureRecord(id, string.IsNullOrWhiteSpace(name) ? "My Signature" : name.Trim(), kind, storedImagePath, typedText, fontFamily, colorHex, created);
+    }
+
+    public IReadOnlyList<SavedSignatureRecord> GetSavedSignatures()
+    {
+        var list = new List<SavedSignatureRecord>();
+        using var conn = OpenConnection();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT id, name, kind, image_path, typed_text, font_family, color_hex, created_utc FROM saved_signatures ORDER BY created_utc DESC;";
+        using var r = cmd.ExecuteReader();
+        while (r.Read())
+        {
+            string? imgPath = r.IsDBNull(3) ? null : r.GetString(3);
+            if (imgPath is not null && !File.Exists(imgPath))
+                imgPath = null;
+
+            DateTimeOffset.TryParse(r.GetString(7), out var ts);
+            list.Add(new SavedSignatureRecord(
+                Id: r.GetString(0),
+                Name: r.GetString(1),
+                Kind: r.GetString(2),
+                ImagePath: imgPath,
+                TypedText: r.IsDBNull(4) ? null : r.GetString(4),
+                FontFamily: r.GetString(5),
+                ColorHex: r.GetString(6),
+                CreatedAt: ts));
+        }
+        return list;
+    }
+
+    public bool DeleteSavedSignature(string id)
+    {
+        string? imgPath = null;
+        using var conn = OpenConnection();
+        using (var sel = conn.CreateCommand())
+        {
+            sel.CommandText = "SELECT image_path FROM saved_signatures WHERE id = $id;";
+            sel.Parameters.AddWithValue("$id", id);
+            imgPath = sel.ExecuteScalar() as string;
+        }
+        using var del = conn.CreateCommand();
+        del.CommandText = "DELETE FROM saved_signatures WHERE id = $id;";
+        del.Parameters.AddWithValue("$id", id);
+        int affected = del.ExecuteNonQuery();
+
+        if (!string.IsNullOrWhiteSpace(imgPath) && File.Exists(imgPath))
+        {
+            try { File.Delete(imgPath); } catch { }
+        }
+        return affected > 0;
     }
 }

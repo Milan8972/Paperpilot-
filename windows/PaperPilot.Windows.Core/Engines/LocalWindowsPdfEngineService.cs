@@ -24,7 +24,7 @@ namespace PaperPilot.Windows.Engines;
 /// and DocumentFormat.OpenXml. Every mutating operation preserves the original input file,
 /// writes to a separate output file, and validates output integrity before reporting success.
 /// </summary>
-public sealed class LocalWindowsPdfEngineService : IPdfEngineService
+public sealed partial class LocalWindowsPdfEngineService : IPdfEngineService
 {
     private const long MaxFileSizeBytes = 200L * 1024L * 1024L;
 

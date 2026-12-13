@@ -6,13 +6,29 @@ using PdfSharpCore.Fonts;
 namespace PaperPilot.Windows.Engines;
 
 /// <summary>
-/// Resolves standard Windows TrueType system fonts (Segoe UI / Arial / Calibri) for PdfSharpCore
-/// so text drawing, annotations, watermarks, signatures, form fields, and templates never fail on Windows.
+/// Resolves standard Windows TrueType system font families (Segoe UI, Arial, Calibri, Times New Roman,
+/// Georgia, Courier New, Consolas, Verdana, Tahoma, Segoe Script, Gabriola) for PdfSharpCore so
+/// text editing, styled signatures, annotations, forms, and conversions match user font choices.
 /// </summary>
 public sealed class WindowsFontResolver : IFontResolver
 {
     private static readonly object Sync = new();
     private static bool _registered;
+
+    public static readonly IReadOnlyList<string> SupportedFamilies = new[]
+    {
+        "Segoe UI",
+        "Arial",
+        "Calibri",
+        "Times New Roman",
+        "Georgia",
+        "Courier New",
+        "Consolas",
+        "Verdana",
+        "Tahoma",
+        "Segoe Script",
+        "Gabriola"
+    };
 
     public string DefaultFontName => "Segoe UI";
 
@@ -33,13 +49,7 @@ public sealed class WindowsFontResolver : IFontResolver
     public byte[] GetFont(string faceName)
     {
         var fontsDir = Environment.GetFolderPath(Environment.SpecialFolder.Fonts);
-        var candidates = faceName switch
-        {
-            "PaperPilot-Bold" => new[] { "segoeuib.ttf", "arialbd.ttf", "calibrib.ttf", "DejaVuSans-Bold.ttf" },
-            "PaperPilot-Italic" => new[] { "segoeuii.ttf", "ariali.ttf", "calibrii.ttf", "DejaVuSans-Oblique.ttf" },
-            "PaperPilot-BoldItalic" => new[] { "segoeuiz.ttf", "arialbi.ttf", "calibriz.ttf", "DejaVuSans-BoldOblique.ttf" },
-            _ => new[] { "segoeui.ttf", "arial.ttf", "calibri.ttf", "DejaVuSans.ttf" }
-        };
+        var candidates = GetCandidateFiles(faceName);
 
         var searchRoots = new List<string>();
         if (!string.IsNullOrWhiteSpace(fontsDir) && Directory.Exists(fontsDir))
@@ -56,6 +66,12 @@ public sealed class WindowsFontResolver : IFontResolver
                 if (File.Exists(full))
                     return File.ReadAllBytes(full);
             }
+        }
+
+        // Fallback to any available system TrueType font
+        foreach (var root in searchRoots)
+        {
+            if (!Directory.Exists(root)) continue;
             foreach (var anyTtf in Directory.EnumerateFiles(root, "*.ttf", SearchOption.AllDirectories))
             {
                 return File.ReadAllBytes(anyTtf);
@@ -67,9 +83,83 @@ public sealed class WindowsFontResolver : IFontResolver
 
     public FontResolverInfo ResolveTypeface(string familyName, bool isBold, bool isItalic)
     {
-        if (isBold && isItalic) return new FontResolverInfo("PaperPilot-BoldItalic");
-        if (isBold) return new FontResolverInfo("PaperPilot-Bold");
-        if (isItalic) return new FontResolverInfo("PaperPilot-Italic");
-        return new FontResolverInfo("PaperPilot-Regular");
+        string normalized = NormalizeFamily(familyName);
+        string suffix = (isBold, isItalic) switch
+        {
+            (true, true) => "BoldItalic",
+            (true, false) => "Bold",
+            (false, true) => "Italic",
+            _ => "Regular"
+        };
+        return new FontResolverInfo($"{normalized}-{suffix}");
     }
+
+    private static string NormalizeFamily(string? familyName)
+    {
+        var f = (familyName ?? string.Empty).Trim().ToLowerInvariant();
+        if (f.Contains("arial") || f.Contains("helvetica")) return "Arial";
+        if (f.Contains("calibri")) return "Calibri";
+        if (f.Contains("times") || f.Contains("serif")) return "Times";
+        if (f.Contains("georgia")) return "Georgia";
+        if (f.Contains("courier") || f.Contains("mono")) return "Courier";
+        if (f.Contains("consolas")) return "Consolas";
+        if (f.Contains("verdana")) return "Verdana";
+        if (f.Contains("tahoma")) return "Tahoma";
+        if (f.Contains("script") || f.Contains("cursive") || f.Contains("brush")) return "SegoeScript";
+        if (f.Contains("gabriola")) return "Gabriola";
+        return "SegoeUI";
+    }
+
+    private static string[] GetCandidateFiles(string faceName) => faceName switch
+    {
+        "Arial-Bold" => new[] { "arialbd.ttf", "segoeuib.ttf", "LiberationSans-Bold.ttf", "DejaVuSans-Bold.ttf" },
+        "Arial-Italic" => new[] { "ariali.ttf", "segoeuii.ttf", "LiberationSans-Italic.ttf", "DejaVuSans-Oblique.ttf" },
+        "Arial-BoldItalic" => new[] { "arialbi.ttf", "segoeuiz.ttf", "LiberationSans-BoldItalic.ttf", "DejaVuSans-BoldOblique.ttf" },
+        "Arial-Regular" => new[] { "arial.ttf", "segoeui.ttf", "LiberationSans-Regular.ttf", "DejaVuSans.ttf" },
+
+        "Calibri-Bold" => new[] { "calibrib.ttf", "segoeuib.ttf", "arialbd.ttf", "DejaVuSans-Bold.ttf" },
+        "Calibri-Italic" => new[] { "calibrii.ttf", "segoeuii.ttf", "ariali.ttf", "DejaVuSans-Oblique.ttf" },
+        "Calibri-BoldItalic" => new[] { "calibriz.ttf", "segoeuiz.ttf", "arialbi.ttf", "DejaVuSans-BoldOblique.ttf" },
+        "Calibri-Regular" => new[] { "calibri.ttf", "segoeui.ttf", "arial.ttf", "DejaVuSans.ttf" },
+
+        "Times-Bold" => new[] { "timesbd.ttf", "georgiab.ttf", "LiberationSerif-Bold.ttf", "DejaVuSerif-Bold.ttf" },
+        "Times-Italic" => new[] { "timesi.ttf", "georgiai.ttf", "LiberationSerif-Italic.ttf", "DejaVuSerif-Italic.ttf" },
+        "Times-BoldItalic" => new[] { "timesbi.ttf", "georgiaz.ttf", "LiberationSerif-BoldItalic.ttf", "DejaVuSerif-BoldItalic.ttf" },
+        "Times-Regular" => new[] { "times.ttf", "georgia.ttf", "LiberationSerif-Regular.ttf", "DejaVuSerif.ttf" },
+
+        "Georgia-Bold" => new[] { "georgiab.ttf", "timesbd.ttf", "DejaVuSerif-Bold.ttf" },
+        "Georgia-Italic" => new[] { "georgiai.ttf", "timesi.ttf", "DejaVuSerif-Italic.ttf" },
+        "Georgia-BoldItalic" => new[] { "georgiaz.ttf", "timesbi.ttf", "DejaVuSerif-BoldItalic.ttf" },
+        "Georgia-Regular" => new[] { "georgia.ttf", "times.ttf", "DejaVuSerif.ttf" },
+
+        "Courier-Bold" => new[] { "courbd.ttf", "consolab.ttf", "LiberationMono-Bold.ttf", "DejaVuSansMono-Bold.ttf" },
+        "Courier-Italic" => new[] { "couri.ttf", "consolai.ttf", "LiberationMono-Italic.ttf", "DejaVuSansMono-Oblique.ttf" },
+        "Courier-BoldItalic" => new[] { "courbi.ttf", "consolaz.ttf", "LiberationMono-BoldItalic.ttf", "DejaVuSansMono-BoldOblique.ttf" },
+        "Courier-Regular" => new[] { "cour.ttf", "consola.ttf", "LiberationMono-Regular.ttf", "DejaVuSansMono.ttf" },
+
+        "Consolas-Bold" => new[] { "consolab.ttf", "courbd.ttf", "DejaVuSansMono-Bold.ttf" },
+        "Consolas-Italic" => new[] { "consolai.ttf", "couri.ttf", "DejaVuSansMono-Oblique.ttf" },
+        "Consolas-BoldItalic" => new[] { "consolaz.ttf", "courbi.ttf", "DejaVuSansMono-BoldOblique.ttf" },
+        "Consolas-Regular" => new[] { "consola.ttf", "cour.ttf", "DejaVuSansMono.ttf" },
+
+        "Verdana-Bold" => new[] { "verdanab.ttf", "segoeuib.ttf", "arialbd.ttf" },
+        "Verdana-Italic" => new[] { "verdanai.ttf", "segoeuii.ttf", "ariali.ttf" },
+        "Verdana-BoldItalic" => new[] { "verdanaz.ttf", "segoeuiz.ttf", "arialbi.ttf" },
+        "Verdana-Regular" => new[] { "verdana.ttf", "segoeui.ttf", "arial.ttf" },
+
+        "Tahoma-Bold" => new[] { "tahomabd.ttf", "segoeuib.ttf", "arialbd.ttf" },
+        "Tahoma-Italic" => new[] { "segoeuii.ttf", "ariali.ttf" },
+        "Tahoma-BoldItalic" => new[] { "segoeuiz.ttf", "arialbi.ttf" },
+        "Tahoma-Regular" => new[] { "tahoma.ttf", "segoeui.ttf", "arial.ttf" },
+
+        "SegoeScript-Bold" or "SegoeScript-BoldItalic" => new[] { "segoescb.ttf", "segoesc.ttf", "gabriola.ttf", "segoeuii.ttf", "DejaVuSerif-Italic.ttf" },
+        "SegoeScript-Regular" or "SegoeScript-Italic" => new[] { "segoesc.ttf", "gabriola.ttf", "segoeuii.ttf", "DejaVuSerif-Italic.ttf" },
+
+        "Gabriola-Regular" or "Gabriola-Bold" or "Gabriola-Italic" or "Gabriola-BoldItalic" => new[] { "gabriola.ttf", "segoesc.ttf", "georgiai.ttf", "DejaVuSerif-Italic.ttf" },
+
+        "SegoeUI-Bold" => new[] { "segoeuib.ttf", "arialbd.ttf", "calibrib.ttf", "DejaVuSans-Bold.ttf" },
+        "SegoeUI-Italic" => new[] { "segoeuii.ttf", "ariali.ttf", "calibrii.ttf", "DejaVuSans-Oblique.ttf" },
+        "SegoeUI-BoldItalic" => new[] { "segoeuiz.ttf", "arialbi.ttf", "calibriz.ttf", "DejaVuSans-BoldOblique.ttf" },
+        _ => new[] { "segoeui.ttf", "arial.ttf", "calibri.ttf", "DejaVuSans.ttf" }
+    };
 }

@@ -167,13 +167,46 @@
                             </Button>
                         </Grid>
 
-                        <!-- 6. Settings -->
+                        <!-- 6. PDF Editor -->
+                        <Grid Padding="0,0,12,0">
+                            <Border x:Name="NavEditorIndicator" Width="4" Height="26" CornerRadius="0,3,3,0" HorizontalAlignment="Left" VerticalAlignment="Center" Background="{ThemeResource AppNavIndicatorBrush}" Visibility="Collapsed" />
+                            <Button x:Name="NavEditorBtn" Click="OpenWorkspaceView_Click" Style="{StaticResource SidebarNavButtonStyle}" Margin="12,0,0,0">
+                                <StackPanel Orientation="Horizontal" Spacing="12">
+                                    <FontIcon FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Glyph="&#xE70F;" FontSize="16" />
+                                    <TextBlock Text="PDF Editor" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+                        </Grid>
+
+                        <!-- 7. Batch Processing -->
+                        <Grid Padding="0,0,12,0">
+                            <Border x:Name="NavBatchIndicator" Width="4" Height="26" CornerRadius="0,3,3,0" HorizontalAlignment="Left" VerticalAlignment="Center" Background="{ThemeResource AppNavIndicatorBrush}" Visibility="Collapsed" />
+                            <Button x:Name="NavBatchBtn" Click="NavBatch_Click" Style="{StaticResource SidebarNavButtonStyle}" Margin="12,0,0,0">
+                                <StackPanel Orientation="Horizontal" Spacing="12">
+                                    <FontIcon FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Glyph="&#xE8F9;" FontSize="16" />
+                                    <TextBlock Text="Batch Processing" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+                        </Grid>
+
+                        <!-- 8. Settings -->
                         <Grid Padding="0,0,12,0">
                             <Border x:Name="NavSettingsIndicator" Width="4" Height="26" CornerRadius="0,3,3,0" HorizontalAlignment="Left" VerticalAlignment="Center" Background="{ThemeResource AppNavIndicatorBrush}" Visibility="Collapsed" />
                             <Button x:Name="NavSettingsBtn" Click="NavSettings_Click" Style="{StaticResource SidebarNavButtonStyle}" Margin="12,0,0,0">
                                 <StackPanel Orientation="Horizontal" Spacing="12">
                                     <FontIcon FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Glyph="&#xE713;" FontSize="16" />
                                     <TextBlock Text="Settings" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+                        </Grid>
+
+                        <!-- 9. Help & Support -->
+                        <Grid Padding="0,0,12,0">
+                            <Border x:Name="NavHelpIndicator" Width="4" Height="26" CornerRadius="0,3,3,0" HorizontalAlignment="Left" VerticalAlignment="Center" Background="{ThemeResource AppNavIndicatorBrush}" Visibility="Collapsed" />
+                            <Button x:Name="NavHelpBtn" Click="NavHelp_Click" Style="{StaticResource SidebarNavButtonStyle}" Margin="12,0,0,0">
+                                <StackPanel Orientation="Horizontal" Spacing="12">
+                                    <FontIcon FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Glyph="&#xE897;" FontSize="16" />
+                                    <TextBlock Text="Help &amp; Support" VerticalAlignment="Center" />
                                 </StackPanel>
                             </Button>
                         </Grid>
@@ -1221,6 +1254,128 @@
                     </StackPanel>
                 </ScrollViewer>
 
+                <!-- ========== 6B. DEDICATED BATCH PROCESSING WORKSPACE ========== -->
+                <Grid x:Name="BatchView" Visibility="Collapsed" Padding="24,8,24,20" RowSpacing="12">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <StackPanel Grid.Row="0" Spacing="2">
+                        <TextBlock Text="Batch Processing Workspace" Style="{StaticResource PageTitleTextStyle}" />
+                        <TextBlock Text="Process multiple PDFs locally with pause, cancel, retry failed, per-file status, and guaranteed original-file safety." Style="{StaticResource PageSubtitleTextStyle}" />
+                    </StackPanel>
+
+                    <Border Grid.Row="1" Style="{StaticResource PaperPilotCardBorderStyle}" Padding="14">
+                        <StackPanel Spacing="10">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <Button Content="Add PDF Files..." Click="BatchAddFiles_Click" Style="{StaticResource PrimaryBlueButtonStyle}" />
+                                <Button Content="Clear Queue" Click="BatchClearQueue_Click" Style="{StaticResource SecondaryButtonStyle}" />
+                                <ComboBox x:Name="BatchOperationCombo" Width="230" SelectedIndex="1">
+                                    <ComboBoxItem Content="Compress PDF (Low)" Tag="CompressLow" />
+                                    <ComboBoxItem Content="Compress PDF (Medium)" Tag="CompressMedium" />
+                                    <ComboBoxItem Content="Compress PDF (High)" Tag="CompressHigh" />
+                                    <ComboBoxItem Content="Merge All into One PDF" Tag="Merge" />
+                                    <ComboBoxItem Content="Rotate Page 1 (90°)" Tag="Rotate90" />
+                                    <ComboBoxItem Content="Apply Watermark &amp; Numbers" Tag="Watermark" />
+                                    <ComboBoxItem Content="Apply Bates Numbering" Tag="BatesNumbering" />
+                                    <ComboBoxItem Content="Scrub All Metadata" Tag="ScrubMetadata" />
+                                    <ComboBoxItem Content="Convert PDF → DOCX" Tag="ConvertToDocx" />
+                                    <ComboBoxItem Content="Convert PDF → XLSX" Tag="ConvertToXlsx" />
+                                    <ComboBoxItem Content="Convert PDF → PPTX" Tag="ConvertToPptx" />
+                                    <ComboBoxItem Content="Convert PDF → TXT" Tag="ConvertToTxt" />
+                                    <ComboBoxItem Content="Convert PDF → RTF" Tag="ConvertToRtf" />
+                                    <ComboBoxItem Content="Convert PDF → HTML" Tag="ConvertToHtml" />
+                                    <ComboBoxItem Content="Protect with Password" Tag="ProtectWithPassword" />
+                                </ComboBox>
+                                <TextBox x:Name="BatchParameterBox" Width="210" PlaceholderText="Watermark / Bates / Password..." Foreground="{ThemeResource AppTextPrimaryBrush}" />
+                            </StackPanel>
+                            <Grid ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBox x:Name="BatchOutputDirBox" Grid.Column="0" IsReadOnly="True" Foreground="{ThemeResource AppTextPrimaryBrush}" />
+                                <Button Grid.Column="1" Content="Output Folder..." Click="BatchPickOutputDir_Click" Style="{StaticResource SecondaryButtonStyle}" />
+                                <Button Grid.Column="2" Content="Open Output" Click="BatchOpenOutputFolder_Click" Style="{StaticResource SecondaryButtonStyle}" />
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+
+                    <Border Grid.Row="2" Style="{StaticResource PaperPilotCardBorderStyle}" Padding="10">
+                        <ListView x:Name="BatchQueueListView" SelectionMode="None">
+                            <ListView.ItemTemplate>
+                                <DataTemplate>
+                                    <Border BorderBrush="{ThemeResource AppRowDividerBrush}" BorderThickness="0,0,0,1" Padding="6,8">
+                                        <Grid ColumnSpacing="12">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="220" />
+                                                <ColumnDefinition Width="96" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Grid.Column="0" Text="{Binding FileName}" FontWeight="SemiBold" Foreground="{ThemeResource AppTextPrimaryBrush}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                            <Border Grid.Column="1" Background="{ThemeResource AppCardSubtleBgBrush}" BorderBrush="{ThemeResource AppBorderBrush}" BorderThickness="1" CornerRadius="6" Padding="8,2" HorizontalAlignment="Left" VerticalAlignment="Center">
+                                                <TextBlock Text="{Binding StatusDisplay}" FontSize="11" FontWeight="SemiBold" Foreground="{ThemeResource AppPrimaryBlueBrush}" />
+                                            </Border>
+                                            <TextBlock Grid.Column="2" Text="{Binding Message}" FontSize="12" Foreground="{ThemeResource AppTextSecondaryBrush}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate>
+                            </ListView.ItemTemplate>
+                        </ListView>
+                    </Border>
+
+                    <Border Grid.Row="3" Style="{StaticResource PaperPilotCardBorderStyle}" Padding="14">
+                        <StackPanel Spacing="8">
+                            <ProgressBar x:Name="BatchProgressBar" Minimum="0" Maximum="100" Value="0" />
+                            <Grid>
+                                <TextBlock x:Name="BatchStatusSummaryText" Text="Add PDF files above to begin batch processing." FontSize="12.5" Foreground="{ThemeResource AppTextSecondaryBrush}" VerticalAlignment="Center" />
+                                <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+                                    <Button x:Name="BatchStartBtn" Content="Start Batch" Click="BatchStart_Click" Style="{StaticResource PrimaryBlueButtonStyle}" />
+                                    <Button x:Name="BatchPauseBtn" Content="Pause" Click="BatchPauseResume_Click" Style="{StaticResource SecondaryButtonStyle}" />
+                                    <Button Content="Cancel" Click="BatchCancel_Click" Style="{StaticResource SecondaryButtonStyle}" />
+                                    <Button Content="Retry Failed" Click="BatchRetryFailed_Click" Style="{StaticResource SecondaryButtonStyle}" />
+                                </StackPanel>
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+                </Grid>
+
+                <!-- ========== 6C. HELP & SUPPORT / DIAGNOSTICS VIEW ========== -->
+                <ScrollViewer x:Name="HelpView" Visibility="Collapsed" Padding="24,8,24,20">
+                    <StackPanel Spacing="14" MaxWidth="820" HorizontalAlignment="Left">
+                        <StackPanel Spacing="2">
+                            <TextBlock Text="Help &amp; Support" Style="{StaticResource PageTitleTextStyle}" />
+                            <TextBlock Text="Keyboard shortcuts, offline engine diagnostics, OCR language packs, and signature verification guidance." Style="{StaticResource PageSubtitleTextStyle}" />
+                        </StackPanel>
+
+                        <Border Style="{StaticResource PaperPilotCardBorderStyle}" Padding="18">
+                            <StackPanel Spacing="8">
+                                <TextBlock Text="Keyboard Shortcuts" Style="{StaticResource SectionHeadingTextStyle}" />
+                                <TextBlock Text="Ctrl+O: Open PDF  •  Ctrl+S / Ctrl+Shift+S: Save Copy  •  Ctrl+W: Close Tab  •  Ctrl+F: Search&#x0a;Ctrl+P: Print  •  Ctrl+Z / Ctrl+Y: Undo / Redo  •  Ctrl+Mouse Wheel: Smooth Zoom&#x0a;Alt+Left: Back  •  Alt+1..6: Quick Section Navigation" Style="{StaticResource BodySecondaryTextStyle}" TextWrapping="Wrap" />
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource PaperPilotCardBorderStyle}" Padding="18">
+                            <StackPanel Spacing="8">
+                                <TextBlock Text="Visual Signatures vs. Cryptographic Digital Signatures" Style="{StaticResource SectionHeadingTextStyle}" />
+                                <TextBlock Text="Visual signatures (Draw, Type, or Uploaded PNG/JPG) place an appearance image onto the PDF page. Cryptographic digital signatures (Digital Cert tab in Signature Studio) use your .pfx/.p12 or Windows Certificate Store X.509 private key to embed a verifiable RFC 5652 CMS/PKCS#7 SHA-256 signature that detects post-signing tampering." Style="{StaticResource BodySecondaryTextStyle}" TextWrapping="Wrap" />
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource PaperPilotCardBorderStyle}" Padding="18">
+                            <StackPanel Spacing="10">
+                                <TextBlock Text="Local Engine Diagnostics" Style="{StaticResource SectionHeadingTextStyle}" />
+                                <TextBlock x:Name="HelpDiagnosticsText" Text="Inspecting local capabilities..." FontFamily="Consolas" FontSize="12" Foreground="{ThemeResource AppTextPrimaryBrush}" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
+                                <Button Content="Open Diagnostic Log Folder" Click="HelpOpenLogs_Click" Style="{StaticResource SecondaryButtonStyle}" HorizontalAlignment="Left" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+
                 <!-- ========== 7. PDF WORKSPACE & 20-TOOL EDITOR ========== -->
                 <Grid x:Name="WorkspaceView" Visibility="Collapsed">
                     <Grid.ColumnDefinitions>
@@ -1228,9 +1383,10 @@
                         <ColumnDefinition Width="320" />
                     </Grid.ColumnDefinitions>
 
-                    <!-- Left Document Canvas + Tabs + Editing Toolbar -->
-                    <Grid Grid.Column="0" Padding="18,6,14,16" RowSpacing="10">
+                    <!-- Left Document Canvas + Tabs + Editing Toolbar + Dark Text Formatting Bar + Thumbnails -->
+                    <Grid Grid.Column="0" Padding="18,6,14,16" RowSpacing="8">
                         <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="*" />
@@ -1263,78 +1419,167 @@
                             </ListView.ItemTemplate>
                         </ListView>
 
-                        <!-- Top Workspace Editing Toolbar -->
+                        <!-- Top Workspace Viewer & Editing Toolbar -->
                         <Border Grid.Row="1" Style="{StaticResource PaperPilotCardBorderStyle}" CornerRadius="10" Padding="10,7">
                             <Grid>
-                                <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Left" VerticalAlignment="Center">
-                                    <Button x:Name="WorkspaceBackBtn" Click="NavigateBack_Click" Style="{StaticResource SecondaryButtonStyle}" Padding="8,6" ToolTipService.ToolTip="Back to previous view (Alt+Left)">
+                                <StackPanel Orientation="Horizontal" Spacing="5" HorizontalAlignment="Left" VerticalAlignment="Center">
+                                    <Button x:Name="WorkspaceBackBtn" Click="NavigateBack_Click" Style="{StaticResource SecondaryButtonStyle}" Padding="7,5" ToolTipService.ToolTip="Back (Alt+Left)">
                                         <FontIcon FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Glyph="&#xE72B;" FontSize="12" />
                                     </Button>
-                                    <Border Width="1" Height="20" Background="{ThemeResource AppDividerBrush}" Margin="2,0" />
-                                    <Button Click="PrevPage_Click" Style="{StaticResource SecondaryButtonStyle}" Padding="8,6" ToolTipService.ToolTip="Previous page">
+                                    <Button Click="ToggleThumbnails_Click" Style="{StaticResource SecondaryButtonStyle}" Padding="7,5" ToolTipService.ToolTip="Page Thumbnails &amp; Bookmarks">
+                                        <FontIcon FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Glyph="&#xE8FD;" FontSize="12" />
+                                    </Button>
+                                    <Border Width="1" Height="18" Background="{ThemeResource AppDividerBrush}" Margin="2,0" />
+                                    <Button Click="PrevPage_Click" Style="{StaticResource SecondaryButtonStyle}" Padding="7,5" ToolTipService.ToolTip="Previous page">
                                         <FontIcon FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Glyph="&#xE76B;" FontSize="12" />
                                     </Button>
-                                    <TextBlock x:Name="WorkspacePageText" Text="No PDF" FontSize="12.5" FontWeight="SemiBold" Foreground="{ThemeResource AppTextPrimaryBrush}" VerticalAlignment="Center" Margin="4,0" />
-                                    <Button Click="NextPage_Click" Style="{StaticResource SecondaryButtonStyle}" Padding="8,6" ToolTipService.ToolTip="Next page">
+                                    <TextBlock x:Name="WorkspacePageText" Text="No PDF" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource AppTextPrimaryBrush}" VerticalAlignment="Center" Margin="3,0" />
+                                    <Button Click="NextPage_Click" Style="{StaticResource SecondaryButtonStyle}" Padding="7,5" ToolTipService.ToolTip="Next page">
                                         <FontIcon FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Glyph="&#xE76C;" FontSize="12" />
                                     </Button>
 
-                                    <Border Width="1" Height="20" Background="{ThemeResource AppDividerBrush}" Margin="4,0" />
+                                    <Border Width="1" Height="18" Background="{ThemeResource AppDividerBrush}" Margin="2,0" />
 
-                                    <Button Click="ZoomOut_Click" Style="{StaticResource SecondaryButtonStyle}" Padding="8,6" ToolTipService.ToolTip="Zoom out">
+                                    <Button Click="ZoomOut_Click" Style="{StaticResource SecondaryButtonStyle}" Padding="7,5" ToolTipService.ToolTip="Zoom out">
                                         <FontIcon FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Glyph="&#xE71F;" FontSize="12" />
                                     </Button>
-                                    <TextBlock x:Name="WorkspaceZoomText" Text="100%" FontSize="12.5" FontWeight="SemiBold" Foreground="{ThemeResource AppTextPrimaryBrush}" VerticalAlignment="Center" Margin="3,0" />
-                                    <Button Click="ZoomIn_Click" Style="{StaticResource SecondaryButtonStyle}" Padding="8,6" ToolTipService.ToolTip="Zoom in">
+                                    <TextBlock x:Name="WorkspaceZoomText" Text="100%" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource AppTextPrimaryBrush}" VerticalAlignment="Center" Margin="2,0" />
+                                    <Button Click="ZoomIn_Click" Style="{StaticResource SecondaryButtonStyle}" Padding="7,5" ToolTipService.ToolTip="Zoom in">
                                         <FontIcon FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Glyph="&#xE71E;" FontSize="12" />
                                     </Button>
+                                    <Button Content="Fit W" Click="FitWidth_Click" Style="{StaticResource SecondaryButtonStyle}" Padding="7,5" FontSize="11" ToolTipService.ToolTip="Fit Width" />
+                                    <Button Content="Fit P" Click="FitPage_Click" Style="{StaticResource SecondaryButtonStyle}" Padding="7,5" FontSize="11" ToolTipService.ToolTip="Fit Page" />
 
-                                    <Border Width="1" Height="20" Background="{ThemeResource AppDividerBrush}" Margin="4,0" />
+                                    <Border Width="1" Height="18" Background="{ThemeResource AppDividerBrush}" Margin="2,0" />
 
-                                    <Button Click="Undo_Click" Style="{StaticResource SecondaryButtonStyle}" Padding="8,6" ToolTipService.ToolTip="Undo (Ctrl+Z)">
+                                    <Button Click="Undo_Click" Style="{StaticResource SecondaryButtonStyle}" Padding="7,5" ToolTipService.ToolTip="Undo (Ctrl+Z)">
                                         <FontIcon FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Glyph="&#xE7A7;" FontSize="12" />
                                     </Button>
-                                    <Button Click="Redo_Click" Style="{StaticResource SecondaryButtonStyle}" Padding="8,6" ToolTipService.ToolTip="Redo (Ctrl+Y)">
+                                    <Button Click="Redo_Click" Style="{StaticResource SecondaryButtonStyle}" Padding="7,5" ToolTipService.ToolTip="Redo (Ctrl+Y)">
                                         <FontIcon FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Glyph="&#xE7A6;" FontSize="12" />
                                     </Button>
                                 </StackPanel>
 
-                                <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right" VerticalAlignment="Center">
-                                    <Button x:Name="WorkspaceViewModeBtn" Content="Text View" Click="ToggleWorkspaceTextMode_Click" Style="{StaticResource SecondaryButtonStyle}" Padding="10,6" />
-                                    <Button Content="Print" Click="PrintActive_Click" Style="{StaticResource SecondaryButtonStyle}" Padding="10,6" />
-                                    <Button Content="Save Copy" Click="SaveAsCopy_Click" Style="{StaticResource PrimaryBlueButtonStyle}" Padding="12,6" />
+                                <StackPanel Orientation="Horizontal" Spacing="5" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                    <Button x:Name="ToggleTextEditBtn" Content="Edit Text Mode" Click="ToggleTextEditMode_Click" Style="{StaticResource PrimaryBlueButtonStyle}" Padding="9,5" FontSize="11.5" />
+                                    <Button Content="Grid" Click="ToggleRulerGrid_Click" Style="{StaticResource SecondaryButtonStyle}" Padding="7,5" FontSize="11" ToolTipService.ToolTip="Toggle alignment grid" />
+                                    <Button x:Name="ReadAloudBtn" Content="Read Aloud" Click="ReadAloud_Click" Style="{StaticResource SecondaryButtonStyle}" Padding="8,5" FontSize="11" />
+                                    <Button x:Name="FullscreenBtn" Content="Full Screen" Click="ToggleFullscreen_Click" Style="{StaticResource SecondaryButtonStyle}" Padding="8,5" FontSize="11" />
+                                    <Button x:Name="WorkspaceViewModeBtn" Content="Text View" Click="ToggleWorkspaceTextMode_Click" Style="{StaticResource SecondaryButtonStyle}" Padding="8,5" FontSize="11" />
+                                    <Button Content="Print" Click="PrintActive_Click" Style="{StaticResource SecondaryButtonStyle}" Padding="8,5" FontSize="11" />
+                                    <Button Content="Save Copy" Click="SaveAsCopy_Click" Style="{StaticResource PrimaryBlueButtonStyle}" Padding="10,5" FontSize="11.5" />
                                 </StackPanel>
                             </Grid>
                         </Border>
 
-                        <!-- Visual PDF Viewport -->
-                        <Border Grid.Row="2" Background="{ThemeResource AppCardSubtleBgBrush}" BorderBrush="{ThemeResource AppBorderBrush}" BorderThickness="1" CornerRadius="12">
+                        <!-- Dark Contextual PDF Text Formatting Toolbar (shown in Edit Text Mode) -->
+                        <Border x:Name="DarkFormattingToolbar"
+                                Grid.Row="2"
+                                Visibility="Collapsed"
+                                Background="#1E1E24"
+                                BorderBrush="#343642"
+                                BorderThickness="1"
+                                CornerRadius="10"
+                                Padding="10,7">
+                            <StackPanel Spacing="6">
+                                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                    <ComboBox x:Name="FmtFontFamilyCombo" Width="136" SelectedIndex="0" SelectionChanged="FmtFontFamily_SelectionChanged">
+                                        <ComboBoxItem Content="Segoe UI" />
+                                        <ComboBoxItem Content="Arial" />
+                                        <ComboBoxItem Content="Calibri" />
+                                        <ComboBoxItem Content="Times New Roman" />
+                                        <ComboBoxItem Content="Georgia" />
+                                        <ComboBoxItem Content="Courier New" />
+                                        <ComboBoxItem Content="Consolas" />
+                                        <ComboBoxItem Content="Segoe Script" />
+                                    </ComboBox>
+                                    <Button Content="A-" Click="FmtDecreaseFont_Click" Style="{StaticResource SecondaryButtonStyle}" Padding="7,4" />
+                                    <TextBlock x:Name="FmtFontSizeText" Text="13pt" Foreground="White" FontWeight="SemiBold" VerticalAlignment="Center" Margin="2,0" />
+                                    <Button Content="A+" Click="FmtIncreaseFont_Click" Style="{StaticResource SecondaryButtonStyle}" Padding="7,4" />
+                                    <Button x:Name="FmtBoldBtn" Content="B" FontWeight="Bold" Click="FmtToggleBold_Click" Style="{StaticResource SecondaryButtonStyle}" Padding="8,4" />
+                                    <Button x:Name="FmtItalicBtn" Content="I" FontStyle="Italic" Click="FmtToggleItalic_Click" Style="{StaticResource SecondaryButtonStyle}" Padding="9,4" />
+                                    <Button x:Name="FmtUnderlineBtn" Content="U" Click="FmtToggleUnderline_Click" Style="{StaticResource SecondaryButtonStyle}" Padding="8,4" />
+                                    <Button x:Name="FmtStrikeBtn" Content="S" Click="FmtToggleStrike_Click" Style="{StaticResource SecondaryButtonStyle}" Padding="8,4" />
+                                    <Button x:Name="FmtHighlightBtn" Content="HL" Click="FmtToggleHighlight_Click" Style="{StaticResource SecondaryButtonStyle}" Padding="7,4" ToolTipService.ToolTip="Highlight Text" />
+                                    <ComboBox x:Name="FmtColorCombo" Width="96" SelectedIndex="0" SelectionChanged="FmtColor_SelectionChanged">
+                                        <ComboBoxItem Content="Black" Tag="#111827" />
+                                        <ComboBoxItem Content="Navy" Tag="#0F1F3D" />
+                                        <ComboBoxItem Content="Blue" Tag="#1677F2" />
+                                        <ComboBoxItem Content="Red" Tag="#DC2626" />
+                                        <ComboBoxItem Content="Green" Tag="#15803D" />
+                                        <ComboBoxItem Content="White" Tag="#FFFFFF" />
+                                    </ComboBox>
+                                    <Button x:Name="FmtAlignLeftBtn" Content="L" Tag="Left" Click="FmtAlign_Click" Style="{StaticResource SecondaryButtonStyle}" Padding="7,4" />
+                                    <Button x:Name="FmtAlignCenterBtn" Content="C" Tag="Center" Click="FmtAlign_Click" Style="{StaticResource SecondaryButtonStyle}" Padding="7,4" />
+                                    <Button x:Name="FmtAlignRightBtn" Content="R" Tag="Right" Click="FmtAlign_Click" Style="{StaticResource SecondaryButtonStyle}" Padding="7,4" />
+                                    <Button x:Name="FmtAlignJustifyBtn" Content="J" Tag="Justify" Click="FmtAlign_Click" Style="{StaticResource SecondaryButtonStyle}" Padding="7,4" />
+                                    <Button Content="Rot 15°" Click="FmtRotateText_Click" Style="{StaticResource SecondaryButtonStyle}" Padding="7,4" />
+                                    <Button Content="Apply" Click="ApplyTextBlockEdit_Click" Style="{StaticResource PrimaryBlueButtonStyle}" Padding="10,4" />
+                                    <Button Content="Delete" Click="DeleteSelectedTextBlock_Click" Style="{StaticResource SecondaryButtonStyle}" Padding="8,4" />
+                                </StackPanel>
+                                <Border x:Name="ScannedPageBanner" Visibility="Collapsed" Background="#3B2F1E" CornerRadius="6" Padding="8,5">
+                                    <Grid>
+                                        <TextBlock Text="Scanned/image page detected (no selectable PDF text). Run Offline OCR to make text editable &amp; searchable." Foreground="#FDE68A" FontSize="11.5" VerticalAlignment="Center" />
+                                        <Button Content="Make Searchable OCR PDF" Click="ToolCreateSearchableOcrPdf_Click" Style="{StaticResource PrimaryBlueButtonStyle}" HorizontalAlignment="Right" Padding="8,3" FontSize="11" />
+                                    </Grid>
+                                </Border>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Visual PDF Viewport + Collapsible Thumbnails/Bookmarks Pane -->
+                        <Border Grid.Row="3" Background="{ThemeResource AppCardSubtleBgBrush}" BorderBrush="{ThemeResource AppBorderBrush}" BorderThickness="1" CornerRadius="12">
                             <Grid>
-                                <StackPanel x:Name="WorkspaceEmptyPanel" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="10" MaxWidth="400">
-                                    <ContentControl IsTabStop="False" ContentTemplate="{StaticResource BlueFolderIconTemplate}" HorizontalAlignment="Center" />
-                                    <TextBlock Text="Open or Drop a PDF to Begin" FontSize="17" FontWeight="Bold" Foreground="{ThemeResource AppTextPrimaryBrush}" HorizontalAlignment="Center" />
-                                    <Button Content="Open PDF" Click="OpenPdf_Click" Style="{StaticResource PrimaryBlueButtonStyle}" HorizontalAlignment="Center" />
-                                </StackPanel>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
 
-                                <ScrollViewer x:Name="WorkspaceImageScroll" Visibility="Collapsed" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto" Padding="18">
-                                    <Border Background="White" BorderBrush="{ThemeResource AppBorderBrush}" BorderThickness="1" CornerRadius="4" HorizontalAlignment="Center" VerticalAlignment="Top" Padding="2">
-                                        <Image x:Name="WorkspacePageImage" Stretch="Uniform" />
-                                    </Border>
-                                </ScrollViewer>
-
-                                <ScrollViewer x:Name="WorkspaceTextScroll" Visibility="Collapsed" Padding="22">
-                                    <Border Style="{StaticResource PaperPilotCardBorderStyle}" CornerRadius="10" Padding="18" MaxWidth="860">
+                                <!-- Collapsible Thumbnails & Bookmarks Strip -->
+                                <Border x:Name="WorkspaceThumbnailsPane" Grid.Column="0" Visibility="Collapsed" Width="136" Background="{ThemeResource AppSidebarBgBrush}" BorderBrush="{ThemeResource AppDividerBrush}" BorderThickness="0,0,1,0" Padding="8">
+                                    <ScrollViewer VerticalScrollBarVisibility="Auto">
                                         <StackPanel Spacing="10">
-                                            <TextBlock x:Name="WorkspaceTextHeader" FontSize="16" FontWeight="Bold" Foreground="{ThemeResource AppTextPrimaryBrush}" />
-                                            <TextBlock x:Name="WorkspaceTextBody" FontFamily="Consolas" FontSize="12.5" IsTextSelectionEnabled="True" TextWrapping="Wrap" Foreground="{ThemeResource AppTextPrimaryBrush}" />
+                                            <TextBlock Text="PAGES" Style="{StaticResource InspectorSectionHeaderTextStyle}" />
+                                            <StackPanel x:Name="ThumbnailsStack" />
+                                            <Border Height="1" Background="{ThemeResource AppDividerBrush}" />
+                                            <TextBlock Text="BOOKMARKS" Style="{StaticResource InspectorSectionHeaderTextStyle}" />
+                                            <StackPanel x:Name="BookmarksStack" Spacing="4" />
                                         </StackPanel>
-                                    </Border>
-                                </ScrollViewer>
+                                    </ScrollViewer>
+                                </Border>
 
-                                <StackPanel x:Name="WorkspaceBusyOverlay" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="8">
-                                    <ProgressRing x:Name="WorkspaceBusyRing" IsActive="False" Width="34" Height="34" />
-                                    <TextBlock x:Name="WorkspaceBusyLabel" Text="Processing locally..." FontSize="12.5" FontWeight="SemiBold" Foreground="{ThemeResource AppTextPrimaryBrush}" />
-                                </StackPanel>
+                                <Grid Grid.Column="1">
+                                    <StackPanel x:Name="WorkspaceEmptyPanel" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="10" MaxWidth="400">
+                                        <ContentControl IsTabStop="False" ContentTemplate="{StaticResource BlueFolderIconTemplate}" HorizontalAlignment="Center" />
+                                        <TextBlock Text="Open or Drop a PDF to Begin" FontSize="17" FontWeight="Bold" Foreground="{ThemeResource AppTextPrimaryBrush}" HorizontalAlignment="Center" />
+                                        <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center">
+                                            <Button Content="Open PDF" Click="OpenPdf_Click" Style="{StaticResource PrimaryBlueButtonStyle}" />
+                                            <Button Content="New Blank PDF" Click="ToolCreateBlankPdf_Click" Style="{StaticResource SecondaryButtonStyle}" />
+                                        </StackPanel>
+                                    </StackPanel>
+
+                                    <ScrollViewer x:Name="WorkspaceImageScroll" Visibility="Collapsed" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto" Padding="18" PointerWheelChanged="WorkspaceImageScroll_PointerWheelChanged">
+                                        <Border Background="White" BorderBrush="{ThemeResource AppBorderBrush}" BorderThickness="1" CornerRadius="4" HorizontalAlignment="Center" VerticalAlignment="Top" Padding="2">
+                                            <Grid>
+                                                <Image x:Name="WorkspacePageImage" Stretch="Uniform" />
+                                                <Canvas x:Name="WorkspacePageOverlayCanvas" />
+                                            </Grid>
+                                        </Border>
+                                    </ScrollViewer>
+
+                                    <ScrollViewer x:Name="WorkspaceTextScroll" Visibility="Collapsed" Padding="22">
+                                        <Border Style="{StaticResource PaperPilotCardBorderStyle}" CornerRadius="10" Padding="18" MaxWidth="860">
+                                            <StackPanel Spacing="10">
+                                                <TextBlock x:Name="WorkspaceTextHeader" FontSize="16" FontWeight="Bold" Foreground="{ThemeResource AppTextPrimaryBrush}" />
+                                                <TextBlock x:Name="WorkspaceTextBody" FontFamily="Consolas" FontSize="12.5" IsTextSelectionEnabled="True" TextWrapping="Wrap" Foreground="{ThemeResource AppTextPrimaryBrush}" />
+                                            </StackPanel>
+                                        </Border>
+                                    </ScrollViewer>
+
+                                    <StackPanel x:Name="WorkspaceBusyOverlay" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="8">
+                                        <ProgressRing x:Name="WorkspaceBusyRing" IsActive="False" Width="34" Height="34" />
+                                        <TextBlock x:Name="WorkspaceBusyLabel" Text="Processing locally..." FontSize="12.5" FontWeight="SemiBold" Foreground="{ThemeResource AppTextPrimaryBrush}" />
+                                    </StackPanel>
+                                </Grid>
                             </Grid>
                         </Border>
                     </Grid>
@@ -1345,51 +1590,67 @@
                             <StackPanel Spacing="14">
                                 <TextBlock x:Name="InspectorActiveToolTitle" Text="Document Inspector &amp; Tools" Style="{StaticResource CardTitleTextStyle}" />
 
-                                <!-- Document Properties + Search in PDF -->
+                                <!-- Document Properties + Search Next/Prev in PDF -->
                                 <Border x:Name="InspectorCardProperties" Style="{StaticResource PaperPilotInspectorCardStyle}">
                                     <StackPanel Spacing="6">
-                                        <TextBlock Text="PROPERTIES" Style="{StaticResource InspectorSectionHeaderTextStyle}" />
+                                        <TextBlock Text="PROPERTIES &amp; SEARCH" Style="{StaticResource InspectorSectionHeaderTextStyle}" />
                                         <TextBlock x:Name="InspectorPropertiesText" Text="No active document." FontSize="12" Foreground="{ThemeResource AppTextPrimaryBrush}" TextWrapping="Wrap" />
-                                        <Grid ColumnSpacing="6" Margin="0,4,0,0">
+                                        <Grid ColumnSpacing="4" Margin="0,4,0,0">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="*" />
                                                 <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="Auto" />
                                             </Grid.ColumnDefinitions>
-                                            <TextBox x:Name="FindInPdfBox" Grid.Column="0" PlaceholderText="Search text in PDF..." Foreground="{ThemeResource AppTextPrimaryBrush}" />
-                                            <Button Grid.Column="1" Content="Find" Click="FindInPdf_Click" Style="{StaticResource SecondaryButtonStyle}" Padding="10,6" />
+                                            <TextBox x:Name="FindInPdfBox" Grid.Column="0" PlaceholderText="Search text..." Foreground="{ThemeResource AppTextPrimaryBrush}" />
+                                            <Button Grid.Column="1" Content="Find" Click="FindInPdf_Click" Style="{StaticResource SecondaryButtonStyle}" Padding="7,5" />
+                                            <Button Grid.Column="2" Content="&#x25B2;" Click="FindPrevInPdf_Click" Style="{StaticResource SecondaryButtonStyle}" Padding="6,5" ToolTipService.ToolTip="Previous match" />
+                                            <Button Grid.Column="3" Content="&#x25BC;" Click="FindNextInPdf_Click" Style="{StaticResource SecondaryButtonStyle}" Padding="6,5" ToolTipService.ToolTip="Next match" />
                                         </Grid>
                                         <TextBlock x:Name="FindInPdfResultText" Text="" FontSize="11.5" Foreground="{ThemeResource AppPrimaryBlueBrush}" TextWrapping="Wrap" />
                                     </StackPanel>
                                 </Border>
 
-                                <!-- Edit & Annotate Panel -->
+                                <!-- Edit Text, Images & Full Annotations Panel -->
                                 <Border x:Name="InspectorCardEdit" Style="{StaticResource PaperPilotInspectorCardStyle}">
                                     <StackPanel Spacing="8">
-                                        <TextBlock Text="EDIT &amp; ANNOTATE" Style="{StaticResource InspectorSectionHeaderTextStyle}" />
-                                        <TextBox x:Name="EditOverlayTextBox" PlaceholderText="Text overlay or annotation note..." Foreground="{ThemeResource AppTextPrimaryBrush}" />
+                                        <TextBlock Text="EDIT TEXT, IMAGES &amp; ANNOTATE" Style="{StaticResource InspectorSectionHeaderTextStyle}" />
+                                        <TextBox x:Name="EditOverlayTextBox" PlaceholderText="Edit selected text, add text, or annotation note..." AcceptsReturn="True" TextWrapping="Wrap" MaxHeight="84" Foreground="{ThemeResource AppTextPrimaryBrush}" />
                                         <Grid ColumnSpacing="6">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="*" />
                                                 <ColumnDefinition Width="*" />
                                             </Grid.ColumnDefinitions>
-                                            <Button Grid.Column="0" Content="Add Text" Click="ToolAddText_Click" HorizontalAlignment="Stretch" Style="{StaticResource SecondaryButtonStyle}" />
-                                            <Button Grid.Column="1" Content="Sticky Note" Tag="StickyNote" Click="ToolAddAnnotation_Click" HorizontalAlignment="Stretch" Style="{StaticResource SecondaryButtonStyle}" />
+                                            <Button Grid.Column="0" Content="Apply / Add Text" Click="ApplyTextBlockEdit_Click" HorizontalAlignment="Stretch" Style="{StaticResource PrimaryBlueButtonStyle}" />
+                                            <Button Grid.Column="1" Content="Insert Image..." Click="ToolInsertImage_Click" HorizontalAlignment="Stretch" Style="{StaticResource SecondaryButtonStyle}" />
                                         </Grid>
-                                        <Grid ColumnSpacing="6">
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="*" />
-                                                <ColumnDefinition Width="*" />
-                                            </Grid.ColumnDefinitions>
-                                            <Button Grid.Column="0" Content="Highlight" Tag="Highlight" Click="ToolAddAnnotation_Click" HorizontalAlignment="Stretch" Style="{StaticResource SecondaryButtonStyle}" />
-                                            <Button Grid.Column="1" Content="Stamp" Tag="Stamp" Click="ToolAddAnnotation_Click" HorizontalAlignment="Stretch" Style="{StaticResource SecondaryButtonStyle}" />
-                                        </Grid>
+                                        <ComboBox x:Name="AnnotationKindCombo" SelectedIndex="0" HorizontalAlignment="Stretch">
+                                            <ComboBoxItem Content="Highlight" Tag="Highlight" />
+                                            <ComboBoxItem Content="Underline" Tag="Underline" />
+                                            <ComboBoxItem Content="Strikethrough" Tag="Strikethrough" />
+                                            <ComboBoxItem Content="Squiggly Line" Tag="Squiggly" />
+                                            <ComboBoxItem Content="Sticky Note" Tag="StickyNote" />
+                                            <ComboBoxItem Content="Comment" Tag="Comment" />
+                                            <ComboBoxItem Content="Text Box" Tag="TextBox" />
+                                            <ComboBoxItem Content="Callout Box" Tag="Callout" />
+                                            <ComboBoxItem Content="Freehand Pen" Tag="FreehandPen" />
+                                            <ComboBoxItem Content="Freehand Pencil" Tag="FreehandPencil" />
+                                            <ComboBoxItem Content="Shape: Rectangle" Tag="Rectangle" />
+                                            <ComboBoxItem Content="Shape: Circle" Tag="Circle" />
+                                            <ComboBoxItem Content="Shape: Arrow" Tag="Arrow" />
+                                            <ComboBoxItem Content="Shape: Line" Tag="Line" />
+                                            <ComboBoxItem Content="Shape: Polygon" Tag="Polygon" />
+                                            <ComboBoxItem Content="Shape: Cloud" Tag="Cloud" />
+                                            <ComboBoxItem Content="Custom Stamp" Tag="Stamp" />
+                                        </ComboBox>
+                                        <Button Content="Add Selected Annotation" Click="ToolApplyRichAnnotation_Click" HorizontalAlignment="Stretch" Style="{StaticResource SecondaryButtonStyle}" />
                                     </StackPanel>
                                 </Border>
 
-                                <!-- Organize, Split, Merge, Compress & Watermark -->
+                                <!-- Organize, Page Management, Compression Presets & Bates -->
                                 <Border x:Name="InspectorCardOrganize" Style="{StaticResource PaperPilotInspectorCardStyle}">
-                                    <StackPanel Spacing="8">
-                                        <TextBlock Text="ORGANIZE, SPLIT &amp; WATERMARK" Style="{StaticResource InspectorSectionHeaderTextStyle}" />
+                                    <StackPanel Spacing="7">
+                                        <TextBlock Text="PAGE MANAGEMENT &amp; COMPRESS" Style="{StaticResource InspectorSectionHeaderTextStyle}" />
                                         <Grid ColumnSpacing="6">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="*" />
@@ -1406,6 +1667,30 @@
                                             <Button Grid.Column="0" Content="Split Range" Click="ToolSplit_Click" HorizontalAlignment="Stretch" Style="{StaticResource SecondaryButtonStyle}" />
                                             <Button Grid.Column="1" Content="Rotate 90°" Click="ToolRotate_Click" HorizontalAlignment="Stretch" Style="{StaticResource SecondaryButtonStyle}" />
                                         </Grid>
+                                        <Grid ColumnSpacing="6">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <Button Grid.Column="0" Content="Insert Blank" Click="ToolInsertBlankPage_Click" HorizontalAlignment="Stretch" Style="{StaticResource SecondaryButtonStyle}" />
+                                            <Button Grid.Column="1" Content="Insert PDF..." Click="ToolInsertFromPdf_Click" HorizontalAlignment="Stretch" Style="{StaticResource SecondaryButtonStyle}" />
+                                        </Grid>
+                                        <Grid ColumnSpacing="6">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <Button Grid.Column="0" Content="Duplicate Pg" Click="ToolDuplicatePage_Click" HorizontalAlignment="Stretch" Style="{StaticResource SecondaryButtonStyle}" />
+                                            <Button Grid.Column="1" Content="Delete Page" Click="ToolDeleteCurrentPage_Click" HorizontalAlignment="Stretch" Style="{StaticResource SecondaryButtonStyle}" />
+                                        </Grid>
+                                        <Grid ColumnSpacing="6">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <Button Grid.Column="0" Content="Reverse Order" Click="ToolReversePages_Click" HorizontalAlignment="Stretch" Style="{StaticResource SecondaryButtonStyle}" />
+                                            <Button Grid.Column="1" Content="Crop / Resize" Click="ToolCropResizePages_Click" HorizontalAlignment="Stretch" Style="{StaticResource SecondaryButtonStyle}" />
+                                        </Grid>
                                         <TextBox x:Name="PageOrderBox" PlaceholderText="Reorder pages e.g. 2,1,3" Foreground="{ThemeResource AppTextPrimaryBrush}" />
                                         <Button Content="Apply Page Order" Click="ToolOrganize_Click" HorizontalAlignment="Stretch" Style="{StaticResource SecondaryButtonStyle}" />
                                         <Grid ColumnSpacing="6">
@@ -1413,17 +1698,29 @@
                                                 <ColumnDefinition Width="*" />
                                                 <ColumnDefinition Width="*" />
                                             </Grid.ColumnDefinitions>
-                                            <Button Grid.Column="0" Content="Merge PDFs" Click="ToolMerge_Click" HorizontalAlignment="Stretch" Style="{StaticResource SecondaryButtonStyle}" />
+                                            <ComboBox x:Name="CompressPresetCombo" Grid.Column="0" SelectedIndex="1" HorizontalAlignment="Stretch">
+                                                <ComboBoxItem Content="Low" Tag="Low" />
+                                                <ComboBoxItem Content="Medium" Tag="Medium" />
+                                                <ComboBoxItem Content="High" Tag="High" />
+                                            </ComboBox>
                                             <Button Grid.Column="1" Content="Compress" Click="ToolCompress_Click" HorizontalAlignment="Stretch" Style="{StaticResource SecondaryButtonStyle}" />
+                                        </Grid>
+                                        <Grid ColumnSpacing="6">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <Button Grid.Column="0" Content="Merge PDFs" Click="ToolMerge_Click" HorizontalAlignment="Stretch" Style="{StaticResource SecondaryButtonStyle}" />
+                                            <Button Grid.Column="1" Content="Headers/Bates" Click="ToolHeaderFooterBates_Click" HorizontalAlignment="Stretch" Style="{StaticResource SecondaryButtonStyle}" />
                                         </Grid>
                                         <TextBox x:Name="WatermarkTextBox" PlaceholderText="Watermark text (e.g. CONFIDENTIAL)" Foreground="{ThemeResource AppTextPrimaryBrush}" />
                                         <Button Content="Watermark + Page Numbers" Click="ToolWatermark_Click" HorizontalAlignment="Stretch" Style="{StaticResource SecondaryButtonStyle}" />
                                     </StackPanel>
                                 </Border>
 
-                                <!-- Convert, Scan & Offline Windows OCR -->
+                                <!-- Bidirectional Convert, Scan & Offline Searchable OCR -->
                                 <Border x:Name="InspectorCardConvert" Style="{StaticResource PaperPilotInspectorCardStyle}">
-                                    <StackPanel Spacing="8">
+                                    <StackPanel Spacing="7">
                                         <TextBlock Text="CONVERT, SCAN &amp; OFFLINE OCR" Style="{StaticResource InspectorSectionHeaderTextStyle}" />
                                         <Grid ColumnSpacing="6">
                                             <Grid.ColumnDefinitions>
@@ -1438,45 +1735,64 @@
                                                 <ColumnDefinition Width="*" />
                                                 <ColumnDefinition Width="*" />
                                             </Grid.ColumnDefinitions>
-                                            <Button Grid.Column="0" Content="PDF &#x2192; PNGs" Click="ToolToPng_Click" HorizontalAlignment="Stretch" Style="{StaticResource SecondaryButtonStyle}" />
-                                            <Button Grid.Column="1" Content="PDF &#x2192; TXT" Click="ToolToTxt_Click" HorizontalAlignment="Stretch" Style="{StaticResource SecondaryButtonStyle}" />
+                                            <Button Grid.Column="0" Content="PDF &#x2192; PPTX" Click="ToolToPptx_Click" HorizontalAlignment="Stretch" Style="{StaticResource SecondaryButtonStyle}" />
+                                            <Button Grid.Column="1" Content="PDF &#x2192; RTF" Click="ToolToRtf_Click" HorizontalAlignment="Stretch" Style="{StaticResource SecondaryButtonStyle}" />
                                         </Grid>
                                         <Grid ColumnSpacing="6">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="*" />
                                                 <ColumnDefinition Width="*" />
                                             </Grid.ColumnDefinitions>
-                                            <Button Grid.Column="0" Content="DOCX &#x2192; PDF" Click="ToolDocxToPdf_Click" HorizontalAlignment="Stretch" Style="{StaticResource SecondaryButtonStyle}" />
+                                            <Button Grid.Column="0" Content="PDF &#x2192; PNGs" Click="ToolToPng_Click" HorizontalAlignment="Stretch" Style="{StaticResource SecondaryButtonStyle}" />
+                                            <Button Grid.Column="1" Content="PDF &#x2192; JPGs" Click="ToolToJpg_Click" HorizontalAlignment="Stretch" Style="{StaticResource SecondaryButtonStyle}" />
+                                        </Grid>
+                                        <Grid ColumnSpacing="6">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <Button Grid.Column="0" Content="PDF &#x2192; TXT" Click="ToolToTxt_Click" HorizontalAlignment="Stretch" Style="{StaticResource SecondaryButtonStyle}" />
                                             <Button Grid.Column="1" Content="Images &#x2192; PDF" Click="ToolScanImages_Click" HorizontalAlignment="Stretch" Style="{StaticResource SecondaryButtonStyle}" />
                                         </Grid>
-                                        <Button Content="Run Offline Windows OCR (Active Page)" Click="ToolRunOcr_Click" HorizontalAlignment="Stretch" Style="{StaticResource PrimaryBlueButtonStyle}" />
+                                        <Button Content="Office / TXT / RTF / HTML &#x2192; PDF..." Click="ToolOfficeOrTextToPdf_Click" HorizontalAlignment="Stretch" Style="{StaticResource SecondaryButtonStyle}" />
+                                        <Button Content="Run Offline OCR (Active Page)" Click="ToolRunOcr_Click" HorizontalAlignment="Stretch" Style="{StaticResource SecondaryButtonStyle}" />
+                                        <Button Content="Create Searchable OCR PDF (All Pages)" Click="ToolCreateSearchableOcrPdf_Click" HorizontalAlignment="Stretch" Style="{StaticResource PrimaryBlueButtonStyle}" />
                                     </StackPanel>
                                 </Border>
 
-                                <!-- Sign, Bulk Sign, Forms, Protect, Redact, Compare -->
+                                <!-- Signature Studio, X.509 Certs, Real AcroForms, Security & Compare -->
                                 <Border x:Name="InspectorCardSecurity" Style="{StaticResource PaperPilotInspectorCardStyle}">
-                                    <StackPanel Spacing="8">
-                                        <TextBlock Text="SIGN, SECURITY &amp; COMPARE" Style="{StaticResource InspectorSectionHeaderTextStyle}" />
+                                    <StackPanel Spacing="7">
+                                        <TextBlock Text="SIGNATURE STUDIO, FORMS &amp; SECURITY" Style="{StaticResource InspectorSectionHeaderTextStyle}" />
                                         <TextBox x:Name="SignerNameBox" PlaceholderText="Signer name..." Foreground="{ThemeResource AppTextPrimaryBrush}" />
+                                        <Button Content="Open Signature Studio (Draw / Upload / Cert)..." Click="OpenSignatureStudio_Click" HorizontalAlignment="Stretch" Style="{StaticResource PrimaryBlueButtonStyle}" />
                                         <Grid ColumnSpacing="6">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="*" />
                                                 <ColumnDefinition Width="*" />
                                             </Grid.ColumnDefinitions>
-                                            <Button Grid.Column="0" Content="Sign PDF" Click="ToolSign_Click" HorizontalAlignment="Stretch" Style="{StaticResource SecondaryButtonStyle}" />
+                                            <Button Grid.Column="0" Content="Verify Cert Sig" Click="ToolVerifyDigitalSignature_Click" HorizontalAlignment="Stretch" Style="{StaticResource SecondaryButtonStyle}" />
                                             <Button Grid.Column="1" Content="Bulk Sign" Click="ToolBulkSign_Click" HorizontalAlignment="Stretch" Style="{StaticResource SecondaryButtonStyle}" />
                                         </Grid>
-                                        <Button Content="Create Structured Form PDF" Click="ToolCreateForm_Click" HorizontalAlignment="Stretch" Style="{StaticResource SecondaryButtonStyle}" />
-                                        <PasswordBox x:Name="ProtectPasswordBox" PlaceholderText="Password to encrypt PDF..." Foreground="{ThemeResource AppTextPrimaryBrush}" />
+                                        <Button Content="Interactive AcroForm Studio (Create / Fill / Flatten)" Click="ToolAcroFormStudio_Click" HorizontalAlignment="Stretch" Style="{StaticResource SecondaryButtonStyle}" />
+                                        <PasswordBox x:Name="ProtectPasswordBox" PlaceholderText="Password to protect or unlock PDF..." Foreground="{ThemeResource AppTextPrimaryBrush}" />
                                         <Grid ColumnSpacing="6">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="*" />
                                                 <ColumnDefinition Width="*" />
                                             </Grid.ColumnDefinitions>
                                             <Button Grid.Column="0" Content="Protect PDF" Click="ToolProtect_Click" HorizontalAlignment="Stretch" Style="{StaticResource SecondaryButtonStyle}" />
+                                            <Button Grid.Column="1" Content="Unlock PDF" Click="ToolUnlockPdf_Click" HorizontalAlignment="Stretch" Style="{StaticResource SecondaryButtonStyle}" />
+                                        </Grid>
+                                        <Grid ColumnSpacing="6">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <Button Grid.Column="0" Content="Edit Metadata" Click="ToolEditMetadata_Click" HorizontalAlignment="Stretch" Style="{StaticResource SecondaryButtonStyle}" />
                                             <Button Grid.Column="1" Content="Scrub Meta" Click="ToolScrubMeta_Click" HorizontalAlignment="Stretch" Style="{StaticResource SecondaryButtonStyle}" />
                                         </Grid>
-                                        <TextBox x:Name="RedactTermsBox" PlaceholderText="Terms to redact (comma-separated)..." Foreground="{ThemeResource AppTextPrimaryBrush}" />
+                                        <TextBox x:Name="RedactTermsBox" PlaceholderText="Terms to redact permanently (comma-separated)..." Foreground="{ThemeResource AppTextPrimaryBrush}" />
                                         <Grid ColumnSpacing="6">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="*" />
@@ -1488,10 +1804,26 @@
                                     </StackPanel>
                                 </Border>
 
-                                <!-- Offline AI Analyzer, Templates & Batch -->
+                                <!-- Bookmarks, Hyperlinks, Attachments, Offline Analyzer & Batch -->
                                 <Border x:Name="InspectorCardWorkflows" Style="{StaticResource PaperPilotInspectorCardStyle}">
-                                    <StackPanel Spacing="8">
-                                        <TextBlock Text="LOCAL AI, TEMPLATES &amp; BATCH" Style="{StaticResource InspectorSectionHeaderTextStyle}" />
+                                    <StackPanel Spacing="7">
+                                        <TextBlock Text="BOOKMARKS, LINKS, FILES &amp; WORKFLOWS" Style="{StaticResource InspectorSectionHeaderTextStyle}" />
+                                        <Grid ColumnSpacing="6">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <Button Grid.Column="0" Content="Add Bookmark" Click="ToolAddBookmark_Click" HorizontalAlignment="Stretch" Style="{StaticResource SecondaryButtonStyle}" />
+                                            <Button Grid.Column="1" Content="Add Hyperlink" Click="ToolAddHyperlink_Click" HorizontalAlignment="Stretch" Style="{StaticResource SecondaryButtonStyle}" />
+                                        </Grid>
+                                        <Grid ColumnSpacing="6">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <Button Grid.Column="0" Content="Attachments..." Click="ToolManageAttachments_Click" HorizontalAlignment="Stretch" Style="{StaticResource SecondaryButtonStyle}" />
+                                            <Button Grid.Column="1" Content="Blank PDF" Click="ToolCreateBlankPdf_Click" HorizontalAlignment="Stretch" Style="{StaticResource SecondaryButtonStyle}" />
+                                        </Grid>
                                         <TextBox x:Name="AiPromptBox" PlaceholderText="Ask local offline analyzer about PDF..." Foreground="{ThemeResource AppTextPrimaryBrush}" />
                                         <Button Content="Analyze Document (100% Offline)" Click="ToolLocalAi_Click" HorizontalAlignment="Stretch" Style="{StaticResource SecondaryButtonStyle}" />
                                         <TextBlock x:Name="ToolResultOutputText" Text="" FontSize="11.5" Foreground="{ThemeResource AppTextSecondaryBrush}" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
@@ -1501,7 +1833,7 @@
                                                 <ColumnDefinition Width="*" />
                                             </Grid.ColumnDefinitions>
                                             <Button Grid.Column="0" Content="New Template" Click="ToolCreateTemplate_Click" HorizontalAlignment="Stretch" Style="{StaticResource SecondaryButtonStyle}" />
-                                            <Button Grid.Column="1" Content="Batch Compress" Click="ToolBatchCompress_Click" HorizontalAlignment="Stretch" Style="{StaticResource SecondaryButtonStyle}" />
+                                            <Button Grid.Column="1" Content="Open Batch" Click="NavBatch_Click" HorizontalAlignment="Stretch" Style="{StaticResource SecondaryButtonStyle}" />
                                         </Grid>
                                     </StackPanel>
                                 </Border>
