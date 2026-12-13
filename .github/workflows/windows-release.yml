@@ -119,6 +119,8 @@ jobs:
             -p:Version=$env:ASSEMBLY_VERSION `
             -o $publishDir
 
+          Get-ChildItem -Path $publishDir -Filter "*.pdb" -Recurse -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+
       - name: Verify Published PaperPilot.exe & Dependencies
         shell: pwsh
         run: |
@@ -236,8 +238,8 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
-      - name: Upload Test Results Artifact
-        if: always()
+      - name: Upload Test Results Artifact (On Failure Only)
+        if: failure()
         continue-on-error: true
         uses: actions/upload-artifact@v4
         with:

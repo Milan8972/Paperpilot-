@@ -9,12 +9,12 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "Optional version tag (e.g. v1.0.0). Leave empty to auto-generate v0.1.0-main.<short-sha>."
+        description: "Optional version tag (e.g. v1.0.1). Leave empty to auto-generate v0.1.0-main.<short-sha>."
         required: false
         default: ""
         type: string
       publish_release:
-        description: "Publish GitHub Release automatically after builds succeed"
+        description: "Publish GitHub Release automatically after builds succeed (uses 0 MB Actions artifact quota)"
         required: false
         default: true
         type: boolean
@@ -32,26 +32,31 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  android-build:
-    name: Android Build & Tests (APK & AAB)
+  prepare-release:
+    name: Prepare Version, Clean Old Artifacts & Stage Release
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 10
     permissions:
-      contents: read
+      contents: write
       actions: write
     outputs:
-      version: ${{ steps.meta.outputs.version }}
       release_tag: ${{ steps.meta.outputs.release_tag }}
+      version: ${{ steps.meta.outputs.version }}
+      assembly_version: ${{ steps.meta.outputs.assembly_version }}
+      msix_version: ${{ steps.meta.outputs.msix_version }}
       is_prerelease: ${{ steps.meta.outputs.is_prerelease }}
-      signing_mode: ${{ steps.signing.outputs.signing_mode }}
-      apk_name: ${{ steps.package.outputs.apk_name }}
-      aab_name: ${{ steps.package.outputs.aab_name }}
+      should_publish: ${{ steps.meta.outputs.should_publish }}
+      created_draft: ${{ steps.ensure.outputs.created_draft }}
 
     steps:
-      - name: Checkout repository
+      - name: Checkout Release Scripts
         uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
 
-      - name: Resolve Release Version, Tag & Channel
+      - name: Resolve Canonical Version, Tag & Publish Mode
         id: meta
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -59,38 +64,97 @@ jobs:
           REF_NAME: ${{ github.ref_name }}
           COMMIT_SHA: ${{ github.sha }}
           INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
+          INPUT_PUBLISH_RELEASE: ${{ inputs.publish_release }}
         run: |
           SHORT_SHA="${COMMIT_SHA:0:7}"
           TRIMMED_INPUT_TAG="$(printf '%s' "$INPUT_RELEASE_TAG" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
           if [[ "$EVENT_NAME" == "push" && "$REF_FULL" == refs/tags/v* ]]; then
             TAG="$REF_NAME"
-            if [[ "$TAG" == *-* ]]; then
-              IS_PRERELEASE="true"
-            else
-              IS_PRERELEASE="false"
-            fi
+            IS_PRERELEASE=$([[ "$TAG" == *-* ]] && echo "true" || echo "false")
           elif [[ "$EVENT_NAME" == "workflow_dispatch" && -n "$TRIMMED_INPUT_TAG" ]]; then
             TAG="$TRIMMED_INPUT_TAG"
-            if [[ "$TAG" == *-* ]]; then
-              IS_PRERELEASE="true"
-            else
-              IS_PRERELEASE="false"
-            fi
+            IS_PRERELEASE=$([[ "$TAG" == *-* ]] && echo "true" || echo "false")
           else
             TAG="v0.1.0-main.${SHORT_SHA}"
             IS_PRERELEASE="true"
           fi
 
           if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
-            echo "ERROR: Invalid semantic release tag '$TAG'. Expected format like v1.0.0 or v0.1.0-main.abc1234."
+            echo "ERROR: Invalid semantic release tag '$TAG'. Expected format like v1.0.1 or v0.1.0-main.abc1234." >&2
             exit 1
           fi
 
           VERSION="${TAG#v}"
-          echo "release_tag=$TAG" >> "$GITHUB_OUTPUT"
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "is_prerelease=$IS_PRERELEASE" >> "$GITHUB_OUTPUT"
-          echo "Resolved release_tag=$TAG version=$VERSION prerelease=$IS_PRERELEASE"
+          if [[ "$VERSION" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+) ]]; then
+            MAJOR="${BASH_REMATCH[1]}"
+            MINOR="${BASH_REMATCH[2]}"
+            PATCH="${BASH_REMATCH[3]}"
+            ASSEMBLY_VERSION="${MAJOR}.${MINOR}.${PATCH}"
+            if [ "$MAJOR" -eq 0 ] && [ "$MINOR" -eq 0 ] && [ "$PATCH" -eq 0 ]; then
+              MSIX_VERSION="0.1.0.0"
+            else
+              MSIX_VERSION="${MAJOR}.${MINOR}.${PATCH}.0"
+            fi
+          else
+            ASSEMBLY_VERSION="1.0.0"
+            MSIX_VERSION="1.0.0.0"
+          fi
+
+          SHOULD_PUBLISH="false"
+          if [[ "$EVENT_NAME" == "push" && ( "$REF_FULL" == "refs/heads/main" || "$REF_FULL" == refs/tags/v* ) ]]; then
+            SHOULD_PUBLISH="true"
+          elif [[ "$EVENT_NAME" == "workflow_dispatch" && "$INPUT_PUBLISH_RELEASE" == "true" ]]; then
+            SHOULD_PUBLISH="true"
+          fi
+
+          {
+            echo "release_tag=${TAG}"
+            echo "version=${VERSION}"
+            echo "assembly_version=${ASSEMBLY_VERSION}"
+            echo "msix_version=${MSIX_VERSION}"
+            echo "is_prerelease=${IS_PRERELEASE}"
+            echo "should_publish=${SHOULD_PUBLISH}"
+          } >> "$GITHUB_OUTPUT"
+
+          echo "Resolved release_tag=${TAG} version=${VERSION} assembly=${ASSEMBLY_VERSION} msix=${MSIX_VERSION} prerelease=${IS_PRERELEASE} publish=${SHOULD_PUBLISH}"
+
+      - name: Prune Old Actions Artifacts (Reclaim Free Storage Quota)
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+        run: bash scripts/prune_github_artifacts.sh prune-old
+
+      - name: Ensure GitHub Release Exists for Direct Asset Staging
+        id: ensure
+        if: steps.meta.outputs.should_publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          RELEASE_TAG: ${{ steps.meta.outputs.release_tag }}
+          IS_PRERELEASE: ${{ steps.meta.outputs.is_prerelease }}
+          COMMIT_SHA: ${{ github.sha }}
+        run: bash scripts/publish_github_release.sh ensure
+
+  android-build:
+    name: Android Build & Tests (APK & AAB)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    needs: [prepare-release]
+    permissions:
+      contents: write
+      actions: write
+    outputs:
+      signing_mode: ${{ steps.signing.outputs.signing_mode }}
+      apk_name: ${{ steps.package.outputs.apk_name }}
+      apk_bytes: ${{ steps.package.outputs.apk_bytes }}
+      aab_name: ${{ steps.package.outputs.aab_name }}
+      aab_bytes: ${{ steps.package.outputs.aab_bytes }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4
@@ -132,7 +196,6 @@ jobs:
           elif [ ! -f app/google-services.json ]; then
             echo "::warning::app/google-services.json is not present and GOOGLE_SERVICES_JSON_BASE64 is not set. Building with Google Services passthrough."
           fi
-          # Remove any legacy .webp launcher icons if .png replacements exist (prevents AAPT2 Duplicate resources failure)
           for dir in app/src/main/res/mipmap-*; do
             if [ -f "$dir/ic_launcher.png" ]; then rm -f "$dir/ic_launcher.webp"; fi
             if [ -f "$dir/ic_launcher_round.png" ]; then rm -f "$dir/ic_launcher_round.webp"; fi
@@ -155,24 +218,22 @@ jobs:
                 -keypass "$KEY_PASSWORD" >/dev/null 2>&1
             fi
             if ! keytool -list -keystore my-upload-key.jks -alias upload -storepass "$STORE_PASSWORD" >/dev/null 2>&1; then
-              echo "ERROR: Decoded Android release keystore failed validation for alias 'upload' (or configured KEY_ALIAS)."
+              echo "ERROR: Decoded Android release keystore failed validation for alias 'upload' (or configured KEY_ALIAS)." >&2
               rm -f my-upload-key.jks
               exit 1
             fi
             echo "signing_mode=release-signed" >> "$GITHUB_OUTPUT"
             echo "Android production release signing verified."
           elif [ "$TOTAL_SET" -gt 0 ] || [ "$REQUIRE_SIGNED" = "true" ]; then
-            echo "ERROR: Signed production Android build requested (or partial secrets provided), but RELEASE_KEYSTORE_BASE64, STORE_PASSWORD, and KEY_PASSWORD are not all configured."
+            echo "ERROR: Signed production Android build requested (or partial secrets provided), but RELEASE_KEYSTORE_BASE64, STORE_PASSWORD, and KEY_PASSWORD are not all configured." >&2
             exit 1
           else
             echo "signing_mode=debug-keystore-signed" >> "$GITHUB_OUTPUT"
-            echo "::warning::Android production signing secrets (RELEASE_KEYSTORE_BASE64, STORE_PASSWORD, KEY_PASSWORD) are not configured. Building non-debuggable universal release APK & AAB signed with the project debug keystore."
+            echo "::warning::Android production signing secrets not configured. Building non-debuggable universal release APK & AAB signed with project debug keystore."
             if [ -f debug.keystore.base64 ] && [ ! -f debug.keystore ]; then
               base64 -d debug.keystore.base64 > debug.keystore
-              echo "Decoded persistent project debug.keystore from debug.keystore.base64."
             fi
             if [ ! -f debug.keystore ]; then
-              echo "::warning::debug.keystore.base64 was not found in repository; generating an ephemeral debug.keystore (certificate will differ from prior builds unless debug.keystore.base64 is committed or release signing secrets are configured)."
               keytool -genkeypair -noprompt \
                 -keystore debug.keystore \
                 -storepass android \
@@ -190,7 +251,6 @@ jobs:
               -destalias upload \
               -storepass android \
               -keypass android >/dev/null 2>&1
-            keytool -list -v -keystore my-upload-key.jks -alias upload -storepass android | grep -E "Owner:|Valid from:|SHA256:" || true
           fi
 
       - name: Run Android Unit & Robolectric Tests
@@ -219,7 +279,7 @@ jobs:
           SECRET_STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           SECRET_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
           ANDROID_VERSION_CODE: ${{ github.run_number }}
-          ANDROID_VERSION_NAME: ${{ steps.meta.outputs.version }}
+          ANDROID_VERSION_NAME: ${{ needs.prepare-release.outputs.version }}
           ADMOB_APP_ID: ${{ secrets.ADMOB_APP_ID }}
           ADMOB_BANNER_AD_UNIT_ID: ${{ secrets.ADMOB_BANNER_AD_UNIT_ID }}
           ADMOB_BANNER_ID: ${{ secrets.ADMOB_BANNER_ID }}
@@ -249,17 +309,17 @@ jobs:
             -Dorg.gradle.jvmargs="-Xmx5g -XX:MaxMetaspaceSize=1536m -Dfile.encoding=UTF-8"
 
           APK_SRC="app/build/outputs/apk/release/app-release.apk"
-          test -s "$APK_SRC" || { echo "ERROR: Missing or empty Gradle APK at $APK_SRC"; exit 1; }
+          test -s "$APK_SRC" || { echo "ERROR: Missing or empty Gradle APK at $APK_SRC" >&2; exit 1; }
           bash scripts/validate_android_apk.sh "$APK_SRC" --require-release
 
-      - name: Build Signed Release AAB (Gradle — Separate Step)
+      - name: Build Signed Release AAB (Gradle)
         env:
           SIGNING_MODE: ${{ steps.signing.outputs.signing_mode }}
           KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
           SECRET_STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           SECRET_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
           ANDROID_VERSION_CODE: ${{ github.run_number }}
-          ANDROID_VERSION_NAME: ${{ steps.meta.outputs.version }}
+          ANDROID_VERSION_NAME: ${{ needs.prepare-release.outputs.version }}
           ADMOB_APP_ID: ${{ secrets.ADMOB_APP_ID }}
           ADMOB_BANNER_AD_UNIT_ID: ${{ secrets.ADMOB_BANNER_AD_UNIT_ID }}
           ADMOB_BANNER_ID: ${{ secrets.ADMOB_BANNER_ID }}
@@ -289,11 +349,11 @@ jobs:
             -Dorg.gradle.jvmargs="-Xmx5g -XX:MaxMetaspaceSize=1536m -Dfile.encoding=UTF-8"
 
           AAB_SRC="app/build/outputs/bundle/release/app-release.aab"
-          test -s "$AAB_SRC" || { echo "ERROR: Missing or empty Gradle AAB at $AAB_SRC"; exit 1; }
+          test -s "$AAB_SRC" || { echo "ERROR: Missing or empty Gradle AAB at $AAB_SRC" >&2; exit 1; }
           unzip -tq "$AAB_SRC"
           AAB_ENTRIES=$(unzip -Z1 "$AAB_SRC")
-          grep -q "^BundleConfig\.pb$" <<< "$AAB_ENTRIES" || { echo "ERROR: AAB missing BundleConfig.pb."; exit 1; }
-          grep -q "^base/lib/arm64-v8a/" <<< "$AAB_ENTRIES" || { echo "ERROR: AAB missing arm64-v8a libraries."; exit 1; }
+          grep -q "^BundleConfig\.pb$" <<< "$AAB_ENTRIES" || { echo "ERROR: AAB missing BundleConfig.pb." >&2; exit 1; }
+          grep -q "^base/lib/arm64-v8a/" <<< "$AAB_ENTRIES" || { echo "ERROR: AAB missing arm64-v8a libraries." >&2; exit 1; }
 
       - name: Clean Up Ephemeral Signing Keystore
         if: always()
@@ -303,13 +363,14 @@ jobs:
             rm -f app/google-services.json .ephemeral-google-services
           fi
 
-      - name: Verify & Stage Android Release Assets
+      - name: Verify & Stage Android Release Packages
         id: package
         env:
-          VERSION: ${{ steps.meta.outputs.version }}
-          RELEASE_TAG: ${{ steps.meta.outputs.release_tag }}
+          VERSION: ${{ needs.prepare-release.outputs.version }}
+          RELEASE_TAG: ${{ needs.prepare-release.outputs.release_tag }}
           SIGNING_MODE: ${{ steps.signing.outputs.signing_mode }}
         run: |
+          rm -rf release-assets/android
           mkdir -p release-assets/android
           APK_SRC="app/build/outputs/apk/release/app-release.apk"
           AAB_SRC="app/build/outputs/bundle/release/app-release.aab"
@@ -321,50 +382,66 @@ jobs:
             AAB_NAME="PaperPilot-${VERSION}-android-debug-signed.aab"
           fi
 
-          test -s "$APK_SRC" || { echo "ERROR: Missing or empty APK at $APK_SRC"; exit 1; }
-          test -s "$AAB_SRC" || { echo "ERROR: Missing or empty AAB at $AAB_SRC"; exit 1; }
-
           cp "$APK_SRC" "release-assets/android/${APK_NAME}"
           cp "$AAB_SRC" "release-assets/android/${AAB_NAME}"
+
+          APK_BYTES=$(stat -c%s "release-assets/android/${APK_NAME}")
+          AAB_BYTES=$(stat -c%s "release-assets/android/${AAB_NAME}")
+          [ "$APK_BYTES" -ge 1048576 ] || { echo "ERROR: APK unexpectedly small (${APK_BYTES} bytes)" >&2; exit 1; }
+          [ "$AAB_BYTES" -ge 1048576 ] || { echo "ERROR: AAB unexpectedly small (${AAB_BYTES} bytes)" >&2; exit 1; }
 
           bash scripts/validate_android_apk.sh "release-assets/android/${APK_NAME}" --require-release
           unzip -tq "release-assets/android/${AAB_NAME}"
 
-          (cd release-assets/android && sha256sum "${APK_NAME}" "${AAB_NAME}" > SHA256SUMS-android.txt)
+          (cd release-assets/android && LC_ALL=C sha256sum "${APK_NAME}" "${AAB_NAME}" > SHA256SUMS-android.txt)
           cat release-assets/android/SHA256SUMS-android.txt
 
           APK_SIZE=$(du -h "release-assets/android/${APK_NAME}" | cut -f1)
           AAB_SIZE=$(du -h "release-assets/android/${AAB_NAME}" | cut -f1)
           {
             echo "## Android Build Summary (${RELEASE_TAG})"
-            echo "- **Signing:** \`${SIGNING_MODE}\` (Gradle APK Signature Scheme v2 verified)"
+            echo "- **Signing:** \`${SIGNING_MODE}\` (APK Signature Scheme v2/v3 verified)"
             echo "- **ABIs:** \`arm64-v8a\`, \`armeabi-v7a\`, \`x86\`, \`x86_64\` (16KB aligned)"
             echo "- **APK:** \`${APK_NAME}\` (${APK_SIZE})"
             echo "- **AAB:** \`${AAB_NAME}\` (${AAB_SIZE})"
-            echo "- **Unit & Robolectric Tests (incl. Android 15 API 35):** PASSED"
+            echo "- **Unit & Robolectric Tests:** PASSED"
           } >> "$GITHUB_STEP_SUMMARY"
 
-          echo "apk_name=${APK_NAME}" >> "$GITHUB_OUTPUT"
-          echo "aab_name=${AAB_NAME}" >> "$GITHUB_OUTPUT"
+          {
+            echo "apk_name=${APK_NAME}"
+            echo "apk_bytes=${APK_BYTES}"
+            echo "aab_name=${AAB_NAME}"
+            echo "aab_bytes=${AAB_BYTES}"
+          } >> "$GITHUB_OUTPUT"
 
-      - name: Prune Previous Workflow Artifacts (Protect Free Quota)
-        continue-on-error: true
+      - name: Stage Verified Android Packages Directly to GitHub Release (0 MB Actions Quota)
+        if: needs.prepare-release.outputs.should_publish == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
-          GITHUB_RUN_ID: ${{ github.run_id }}
-        run: bash scripts/prune_github_artifacts.sh prune-old
+          RELEASE_TAG: ${{ needs.prepare-release.outputs.release_tag }}
+          APK_NAME: ${{ steps.package.outputs.apk_name }}
+          AAB_NAME: ${{ steps.package.outputs.aab_name }}
+        run: |
+          bash scripts/publish_github_release.sh upload-platform \
+            "release-assets/android/${APK_NAME}" \
+            "release-assets/android/${AAB_NAME}" \
+            "release-assets/android/SHA256SUMS-android.txt"
 
-      - name: Upload Android Release Assets Artifact
+      - name: Upload Temporary Android Packages Artifact (Build-Only Mode)
+        if: needs.prepare-release.outputs.should_publish != 'true'
         uses: actions/upload-artifact@v4
         with:
           name: PaperPilot-Android-Release-Assets
-          path: release-assets/android/
+          path: |
+            release-assets/android/*.apk
+            release-assets/android/*.aab
+            release-assets/android/SHA256SUMS-android.txt
           retention-days: 1
           if-no-files-found: error
 
-      - name: Upload Android Unit Test Reports (CI Diagnostics Only — Excluded from Releases)
-        if: always()
+      - name: Upload Android Unit Test Reports (CI Diagnostics Only — On Failure)
+        if: failure()
         continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
@@ -379,58 +456,22 @@ jobs:
     name: Windows Build & Packaging (Setup EXE, MSIX, Portable ZIP)
     runs-on: windows-latest
     timeout-minutes: 30
+    needs: [prepare-release]
     permissions:
-      contents: read
+      contents: write
       actions: write
     outputs:
-      version: ${{ steps.meta.outputs.version }}
-      release_tag: ${{ steps.meta.outputs.release_tag }}
       setup_exe_name: ${{ steps.installer.outputs.setup_exe_name }}
+      setup_exe_bytes: ${{ steps.win_checksums.outputs.final_setup_exe_bytes }}
       msix_name: ${{ steps.msix.outputs.msix_name }}
+      msix_bytes: ${{ steps.msix.outputs.msix_bytes }}
       portable_zip_name: ${{ steps.portable.outputs.portable_zip_name }}
+      portable_zip_bytes: ${{ steps.portable.outputs.portable_zip_bytes }}
       windows_signed: ${{ steps.msix.outputs.windows_signed }}
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-
-      - name: Resolve Windows SemVer & 4-Part MSIX Version
-        id: meta
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          REF_FULL: ${{ github.ref }}
-          REF_NAME: ${{ github.ref_name }}
-          COMMIT_SHA: ${{ github.sha }}
-          INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
-        shell: pwsh
-        run: |
-          $shortSha = $env:COMMIT_SHA.Substring(0, 7)
-          if ($env:EVENT_NAME -eq "push" -and $env:REF_FULL -like "refs/tags/v*") {
-            $tag = $env:REF_NAME.Trim()
-          } elseif ($env:EVENT_NAME -eq "workflow_dispatch" -and -not [string]::IsNullOrWhiteSpace($env:INPUT_RELEASE_TAG)) {
-            $tag = $env:INPUT_RELEASE_TAG.Trim()
-          } else {
-            $tag = "v0.1.0-main.$shortSha"
-          }
-
-          if ($tag -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$') {
-            throw "Invalid semantic release tag '$tag'."
-          }
-
-          $version = $tag.TrimStart('v')
-          if ($version -match '^(\d+)\.(\d+)\.(\d+)') {
-            $msixVersion = "$($Matches[1]).$($Matches[2]).$($Matches[3]).0"
-            $assemblyVersion = "$($Matches[1]).$($Matches[2]).$($Matches[3])"
-          } else {
-            $msixVersion = "1.0.0.0"
-            $assemblyVersion = "1.0.0"
-          }
-
-          echo "release_tag=$tag" >> $env:GITHUB_OUTPUT
-          echo "version=$version" >> $env:GITHUB_OUTPUT
-          echo "assembly_version=$assemblyVersion" >> $env:GITHUB_OUTPUT
-          echo "msix_version=$msixVersion" >> $env:GITHUB_OUTPUT
-          Write-Host "Resolved Windows tag=$tag version=$version assembly=$assemblyVersion msix=$msixVersion"
 
       - name: Setup .NET 8 SDK
         uses: actions/setup-dotnet@v4
@@ -441,21 +482,27 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.nuget/packages
-          key: nuget-win-${{ hashFiles('windows/**/*.csproj') }}
+          key: nuget-win-${{ hashFiles('windows/**/*.csproj', 'windows/PaperPilot.Windows.sln') }}
           restore-keys: nuget-win-
 
       - name: Run Windows Core Engine & Persistence Unit Tests
         shell: pwsh
         run: |
           dotnet --version
-          dotnet test windows/PaperPilot.Windows.Tests/PaperPilot.Windows.Tests.csproj -c Release --verbosity normal
+          dotnet test windows/PaperPilot.Windows.Tests/PaperPilot.Windows.Tests.csproj `
+            -c Release `
+            --verbosity normal `
+            --logger "trx;LogFileName=paperpilot-windows-tests.trx"
 
       - name: Restore & Publish Self-Contained Windows App (win-x64)
         working-directory: windows/PaperPilot.Windows
         env:
-          ASSEMBLY_VERSION: ${{ steps.meta.outputs.assembly_version }}
+          ASSEMBLY_VERSION: ${{ needs.prepare-release.outputs.assembly_version }}
         shell: pwsh
         run: |
+          $outDir = "../../artifacts/windows-release-x64"
+          if (Test-Path $outDir) { Remove-Item -Recurse -Force $outDir }
+
           dotnet restore PaperPilot.Windows.csproj -r win-x64
           dotnet publish PaperPilot.Windows.csproj `
             -c Release `
@@ -466,34 +513,61 @@ jobs:
             -p:WindowsPackageType=None `
             -p:WindowsAppSDKSelfContained=true `
             -p:Version=$env:ASSEMBLY_VERSION `
-            -o ../../artifacts/windows-release-x64
+            -o $outDir
 
-          $exePath = "../../artifacts/windows-release-x64/PaperPilot.exe"
-          if (-not (Test-Path $exePath) -or (Get-Item $exePath).Length -eq 0) {
-            throw "Published PaperPilot.exe is missing or empty."
+          # Strip debug symbol files (.pdb) from distribution payload
+          Get-ChildItem -Path $outDir -Filter "*.pdb" -Recurse -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+
+          $exePath = Join-Path $outDir "PaperPilot.exe"
+          $coreDll = Join-Path $outDir "PaperPilot.Windows.Core.dll"
+          $icoPath = Join-Path $outDir "PaperPilot.ico"
+          if (-not (Test-Path $exePath) -or (Get-Item $exePath).Length -lt 65536) {
+            throw "Published PaperPilot.exe is missing or unexpectedly small."
           }
+          if (-not (Test-Path $coreDll)) { throw "Missing PaperPilot.Windows.Core.dll in publish output." }
+          if (-not (Test-Path $icoPath)) { throw "Missing PaperPilot.ico in publish output." }
 
-      - name: Create Portable Windows ZIP Archive
+          $header = [System.IO.File]::ReadAllBytes($exePath)[0..1]
+          if ($header[0] -ne 0x4D -or $header[1] -ne 0x5A) {
+            throw "Published PaperPilot.exe lacks a valid Windows PE/MZ header."
+          }
+          Write-Host "Verified self-contained PaperPilot.exe ($((Get-Item $exePath).Length) bytes, PE/MZ OK)."
+
+      - name: Create & Verify Portable Windows ZIP Archive
         id: portable
         env:
-          VERSION: ${{ steps.meta.outputs.version }}
+          VERSION: ${{ needs.prepare-release.outputs.version }}
         shell: pwsh
         run: |
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
           $version = $env:VERSION
           New-Item -ItemType Directory -Force -Path "release-assets/windows" | Out-Null
           $zipName = "PaperPilot-$version-win-x64-portable.zip"
-          $zipPath = "release-assets/windows/$zipName"
-          Compress-Archive -Path "artifacts/windows-release-x64/*" -DestinationPath $zipPath -Force
-          if (-not (Test-Path $zipPath) -or (Get-Item $zipPath).Length -eq 0) {
-            throw "Portable ZIP archive was not generated."
-          }
-          echo "portable_zip_name=$zipName" >> $env:GITHUB_OUTPUT
+          $zipPath = Join-Path (Resolve-Path "release-assets/windows").Path $zipName
+          if (Test-Path $zipPath) { Remove-Item -Force $zipPath }
 
-      - name: Build Windows Setup EXE Installer (Inno Setup)
+          Compress-Archive -Path "artifacts/windows-release-x64/*" -DestinationPath $zipPath -CompressionLevel Optimal -Force
+          $zipInfo = Get-Item $zipPath
+          if (-not $zipInfo -or $zipInfo.Length -lt 1048576) {
+            throw "Portable ZIP archive is missing or unexpectedly small ($($zipInfo.Length) bytes)."
+          }
+
+          $archive = [System.IO.Compression.ZipFile]::OpenRead($zipPath)
+          try {
+            $hasExe = $archive.Entries | Where-Object { $_.FullName -match '(^|/|\\)PaperPilot\.exe$' } | Select-Object -First 1
+            if (-not $hasExe) { throw "Portable ZIP archive does not contain PaperPilot.exe." }
+          } finally {
+            $archive.Dispose()
+          }
+
+          echo "portable_zip_name=$zipName" >> $env:GITHUB_OUTPUT
+          echo "portable_zip_bytes=$($zipInfo.Length)" >> $env:GITHUB_OUTPUT
+
+      - name: Build & Verify Windows Setup EXE Installer (Inno Setup)
         id: installer
         env:
-          VERSION: ${{ steps.meta.outputs.version }}
-          ASSEMBLY_VERSION: ${{ steps.meta.outputs.assembly_version }}
+          VERSION: ${{ needs.prepare-release.outputs.version }}
+          ASSEMBLY_VERSION: ${{ needs.prepare-release.outputs.assembly_version }}
         shell: pwsh
         run: |
           $version = $env:VERSION
@@ -528,21 +602,29 @@ jobs:
 
           $exeName = "$baseName.exe"
           $exeFull = Join-Path $outDir $exeName
-          if (-not (Test-Path $exeFull) -or (Get-Item $exeFull).Length -lt 1048576) {
+          $exeInfo = Get-Item $exeFull -ErrorAction SilentlyContinue
+          if (-not $exeInfo -or $exeInfo.Length -lt 1048576) {
             throw "Generated Windows Setup EXE is missing or unexpectedly small: $exeFull"
           }
-          echo "setup_exe_name=$exeName" >> $env:GITHUB_OUTPUT
+          $header = [System.IO.File]::ReadAllBytes($exeFull)[0..1]
+          if ($header[0] -ne 0x4D -or $header[1] -ne 0x5A) {
+            throw "Setup EXE does not have a valid Windows PE/MZ header."
+          }
 
-      - name: Build Windows MSIX Package (MakeAppx) & Optional Code Signing
+          echo "setup_exe_name=$exeName" >> $env:GITHUB_OUTPUT
+          echo "setup_exe_bytes=$($exeInfo.Length)" >> $env:GITHUB_OUTPUT
+
+      - name: Build & Verify Windows MSIX Package (MakeAppx) & Optional Code Signing
         id: msix
         env:
-          VERSION: ${{ steps.meta.outputs.version }}
-          MSIX_VERSION: ${{ steps.meta.outputs.msix_version }}
+          VERSION: ${{ needs.prepare-release.outputs.version }}
+          MSIX_VERSION: ${{ needs.prepare-release.outputs.msix_version }}
           SETUP_EXE_NAME: ${{ steps.installer.outputs.setup_exe_name }}
           WINDOWS_CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
           WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
         shell: pwsh
         run: |
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
           $version = $env:VERSION
           $msixVersion = $env:MSIX_VERSION
           $staging = "artifacts/msix-staging"
@@ -567,8 +649,9 @@ jobs:
               Write-Host "Using code-signing certificate subject for MSIX Publisher."
             }
 
+            $escapedPublisher = [System.Security.SecurityElement]::Escape($publisher)
             $manifestTemplate = Get-Content -Path "windows/packaging/msix/AppxManifest.template.xml" -Raw
-            $manifestContent = $manifestTemplate.Replace("{{VERSION}}", $msixVersion).Replace("{{PUBLISHER}}", $publisher)
+            $manifestContent = $manifestTemplate.Replace("{{VERSION}}", $msixVersion).Replace("{{PUBLISHER}}", $escapedPublisher)
             Set-Content -Path "$staging/AppxManifest.xml" -Value $manifestContent -Encoding UTF8
 
             $makeAppx = Get-ChildItem -Path "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\makeappx.exe" -ErrorAction SilentlyContinue |
@@ -577,19 +660,25 @@ jobs:
               throw "Windows SDK MakeAppx.exe was not found on the runner."
             }
 
-            if ($hasCert) {
-              $msixName = "PaperPilot-$version-win-x64.msix"
-            } else {
-              $msixName = "PaperPilot-$version-win-x64-unsigned.msix"
-            }
+            $msixName = if ($hasCert) { "PaperPilot-$version-win-x64.msix" } else { "PaperPilot-$version-win-x64-unsigned.msix" }
             $msixOut = Join-Path (Resolve-Path "release-assets/windows").Path $msixName
 
             & $makeAppx pack /d $staging /p $msixOut /o
             if ($LASTEXITCODE -ne 0) {
               throw "MakeAppx.exe failed with exit code $LASTEXITCODE"
             }
-            if (-not (Test-Path $msixOut) -or (Get-Item $msixOut).Length -eq 0) {
-              throw "MSIX output file is missing or empty: $msixOut"
+
+            $msixInfo = Get-Item $msixOut -ErrorAction SilentlyContinue
+            if (-not $msixInfo -or $msixInfo.Length -lt 1048576) {
+              throw "MSIX output file is missing or unexpectedly small: $msixOut"
+            }
+
+            $archive = [System.IO.Compression.ZipFile]::OpenRead($msixOut)
+            try {
+              $hasManifest = $archive.Entries | Where-Object { $_.FullName -match '(^|/|\\)AppxManifest\.xml$' } | Select-Object -First 1
+              if (-not $hasManifest) { throw "MSIX archive missing AppxManifest.xml." }
+            } finally {
+              $archive.Dispose()
             }
 
             if ($hasCert) {
@@ -604,20 +693,25 @@ jobs:
               & $signTool sign /fd SHA256 /f $pfxPath /p $env:WINDOWS_CERT_PASSWORD /tr http://timestamp.digicert.com /td SHA256 $setupExePath
               if ($LASTEXITCODE -ne 0) { throw "SignTool failed signing Setup EXE." }
               echo "windows_signed=true" >> $env:GITHUB_OUTPUT
+              # Refresh byte sizes after code signing embeds signatures
+              $msixInfo = Get-Item $msixOut
             } else {
               Write-Host "::warning::WINDOWS_CERT_PFX_BASE64 / WINDOWS_CERT_PASSWORD secrets not configured. Generated unsigned Setup EXE & MSIX."
               echo "windows_signed=false" >> $env:GITHUB_OUTPUT
             }
 
             echo "msix_name=$msixName" >> $env:GITHUB_OUTPUT
+            echo "msix_bytes=$($msixInfo.Length)" >> $env:GITHUB_OUTPUT
           } finally {
             Remove-Item -Force -ErrorAction SilentlyContinue $pfxPath
           }
 
       - name: Generate Windows SHA-256 Checksums & Summary
+        id: win_checksums
         env:
-          RELEASE_TAG: ${{ steps.meta.outputs.release_tag }}
+          RELEASE_TAG: ${{ needs.prepare-release.outputs.release_tag }}
           WINDOWS_SIGNED: ${{ steps.msix.outputs.windows_signed }}
+          SETUP_EXE_NAME: ${{ steps.installer.outputs.setup_exe_name }}
         shell: pwsh
         run: |
           $dir = Resolve-Path "release-assets/windows"
@@ -629,6 +723,10 @@ jobs:
           Set-Content -Path (Join-Path $dir "SHA256SUMS-windows.txt") -Value $lines -Encoding ASCII
           Get-Content (Join-Path $dir "SHA256SUMS-windows.txt")
 
+          # Capture final Setup EXE byte size (post-signing if signed)
+          $finalSetupBytes = (Get-Item (Join-Path $dir $env:SETUP_EXE_NAME)).Length
+          echo "final_setup_exe_bytes=$finalSetupBytes" >> $env:GITHUB_OUTPUT
+
           $summary = @(
             "## Windows Build Summary ($env:RELEASE_TAG)"
             "- **Code-Signed:** ``$env:WINDOWS_SIGNED``"
@@ -639,45 +737,72 @@ jobs:
           }
           $summary | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding UTF8
 
-      - name: Prune Previous Workflow Artifacts (Protect Free Quota)
-        continue-on-error: true
+      - name: Stage Verified Windows Packages Directly to GitHub Release (0 MB Actions Quota)
+        if: needs.prepare-release.outputs.should_publish == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
-          GITHUB_RUN_ID: ${{ github.run_id }}
+          RELEASE_TAG: ${{ needs.prepare-release.outputs.release_tag }}
+          SETUP_EXE_NAME: ${{ steps.installer.outputs.setup_exe_name }}
+          MSIX_NAME: ${{ steps.msix.outputs.msix_name }}
+          PORTABLE_ZIP_NAME: ${{ steps.portable.outputs.portable_zip_name }}
         shell: pwsh
         run: |
-          $currentRun = [long]$env:GITHUB_RUN_ID
-          $raw = gh api --paginate "repos/$($env:GITHUB_REPOSITORY)/actions/artifacts?per_page=100" --jq '.artifacts[] | select(.expired == false) | "\(.id)|\(.workflow_run.id // 0)|\(.name)"' 2>$null
-          foreach ($line in ($raw -split "`r?`n")) {
-            if ([string]::IsNullOrWhiteSpace($line)) { continue }
-            $parts = $line -split '\|', 3
-            if ($parts.Length -lt 3) { continue }
-            $artId = $parts[0]
-            $runId = [long]$parts[1]
-            if ($runId -ne $currentRun) {
-              gh api -X DELETE "repos/$($env:GITHUB_REPOSITORY)/actions/artifacts/$artId" 2>$null | Out-Null
+          $assets = @(
+            "release-assets/windows/$($env:SETUP_EXE_NAME)",
+            "release-assets/windows/$($env:MSIX_NAME)",
+            "release-assets/windows/$($env:PORTABLE_ZIP_NAME)",
+            "release-assets/windows/SHA256SUMS-windows.txt"
+          )
+          foreach ($a in $assets) {
+            if (-not (Test-Path $a) -or (Get-Item $a).Length -eq 0) {
+              throw "Missing or empty Windows release asset before upload: $a"
             }
           }
 
-      - name: Upload Windows Release Assets Artifact
+          $uploaded = $false
+          for ($attempt = 1; $attempt -le 3; $attempt++) {
+            Write-Host "Uploading 4 verified Windows assets to GitHub Release $($env:RELEASE_TAG) (attempt $attempt/3)..."
+            & gh release upload $env:RELEASE_TAG @assets --clobber --repo $env:GITHUB_REPOSITORY
+            if ($LASTEXITCODE -eq 0) {
+              $uploaded = $true
+              break
+            }
+            if ($attempt -lt 3) { Start-Sleep -Seconds 5 }
+          }
+          if (-not $uploaded) {
+            throw "Failed to upload verified Windows assets to GitHub Release $($env:RELEASE_TAG) after 3 attempts."
+          }
+
+      - name: Upload Temporary Windows Packages Artifact (Build-Only Mode)
+        if: needs.prepare-release.outputs.should_publish != 'true'
         uses: actions/upload-artifact@v4
         with:
           name: PaperPilot-Windows-Release-Assets
-          path: release-assets/windows/
+          path: |
+            release-assets/windows/*.exe
+            release-assets/windows/*.msix
+            release-assets/windows/*.zip
+            release-assets/windows/SHA256SUMS-windows.txt
           retention-days: 1
           if-no-files-found: error
+
+      - name: Upload Windows Unit Test Results (CI Diagnostics Only — On Failure)
+        if: failure()
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: PaperPilot-Windows-Test-Results
+          path: windows/PaperPilot.Windows.Tests/TestResults/
+          retention-days: 1
+          if-no-files-found: ignore
 
   publish-release:
     name: Publish GitHub Release
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    needs: [android-build, windows-build]
-    if: >-
-      success() && (
-        (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))) ||
-        (github.event_name == 'workflow_dispatch' && inputs.publish_release == true)
-      )
+    needs: [prepare-release, android-build, windows-build]
+    if: success() && needs.prepare-release.outputs.should_publish == 'true'
     permissions:
       contents: write
       actions: write
@@ -690,102 +815,27 @@ jobs:
           sparse-checkout-cone-mode: false
           persist-credentials: false
 
-      - name: Download Android Release Assets
-        uses: actions/download-artifact@v4
-        with:
-          name: PaperPilot-Android-Release-Assets
-          path: release-assets/android
-
-      - name: Download Windows Release Assets
-        uses: actions/download-artifact@v4
-        with:
-          name: PaperPilot-Windows-Release-Assets
-          path: release-assets/windows
-
-      - name: Verify All Release Outputs & Stage Verified Bundle
-        id: verify
-        env:
-          RELEASE_TAG: ${{ needs.android-build.outputs.release_tag }}
-          WIN_TAG: ${{ needs.windows-build.outputs.release_tag }}
-          APK_NAME: ${{ needs.android-build.outputs.apk_name }}
-          AAB_NAME: ${{ needs.android-build.outputs.aab_name }}
-          SETUP_EXE: ${{ needs.windows-build.outputs.setup_exe_name }}
-          MSIX_NAME: ${{ needs.windows-build.outputs.msix_name }}
-          PORTABLE_ZIP: ${{ needs.windows-build.outputs.portable_zip_name }}
-        run: bash scripts/publish_github_release.sh verify
-
-      - name: Compose Release Notes
-        env:
-          RELEASE_TAG: ${{ needs.android-build.outputs.release_tag }}
-          IS_PRERELEASE: ${{ needs.android-build.outputs.is_prerelease }}
-          ANDROID_SIGNING: ${{ needs.android-build.outputs.signing_mode }}
-          WINDOWS_SIGNED: ${{ needs.windows-build.outputs.windows_signed }}
-          APK_NAME: ${{ needs.android-build.outputs.apk_name }}
-          AAB_NAME: ${{ needs.android-build.outputs.aab_name }}
-          SETUP_EXE: ${{ needs.windows-build.outputs.setup_exe_name }}
-          MSIX_NAME: ${{ needs.windows-build.outputs.msix_name }}
-          PORTABLE_ZIP: ${{ needs.windows-build.outputs.portable_zip_name }}
-          COMMIT_SHA: ${{ github.sha }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: |
-          CHANNEL="Production Release"
-          if [ "$IS_PRERELEASE" = "true" ]; then
-            CHANNEL="Automated Main Branch Prerelease"
-          fi
-          {
-            echo "## PaperPilot ${RELEASE_TAG}"
-            echo ""
-            echo "**One Workspace. Every PDF Tool.**"
-            echo ""
-            echo "- **Release Channel:** ${CHANNEL}"
-            echo "- **Commit:** \`${COMMIT_SHA}\`"
-            echo "- **Workflow Run:** [View Build & Test Logs](${RUN_URL})"
-            echo ""
-            echo "### Verified Application Packages"
-            echo "| Platform | Package | Signing Status | Size |"
-            echo "| --- | --- | --- | --- |"
-            echo "| Android (APK) | \`${APK_NAME}\` | \`${ANDROID_SIGNING}\` | $(du -h "release-bundle/${APK_NAME}" | cut -f1) |"
-            echo "| Android (AAB) | \`${AAB_NAME}\` | \`${ANDROID_SIGNING}\` | $(du -h "release-bundle/${AAB_NAME}" | cut -f1) |"
-            echo "| Windows x64 (Installer EXE) | \`${SETUP_EXE}\` | Signed: \`${WINDOWS_SIGNED}\` | $(du -h "release-bundle/${SETUP_EXE}" | cut -f1) |"
-            echo "| Windows x64 (MSIX Package) | \`${MSIX_NAME}\` | Signed: \`${WINDOWS_SIGNED}\` | $(du -h "release-bundle/${MSIX_NAME}" | cut -f1) |"
-            echo "| Windows x64 (Portable ZIP) | \`${PORTABLE_ZIP}\` | Self-Contained | $(du -h "release-bundle/${PORTABLE_ZIP}" | cut -f1) |"
-            echo ""
-            if [ "$ANDROID_SIGNING" != "release-signed" ]; then
-              echo "> **Android Signing Notice:** These Android packages are **debug-signed** (not Play Store production-signed) because \`RELEASE_KEYSTORE_BASE64\`, \`STORE_PASSWORD\`, and \`KEY_PASSWORD\` repository secrets are not configured."
-              echo ""
-            fi
-            if [ "$WINDOWS_SIGNED" != "true" ]; then
-              echo "> **Windows Signing Notice:** The Windows Setup EXE and MSIX package are **unsigned** because \`WINDOWS_CERT_PFX_BASE64\` and \`WINDOWS_CERT_PASSWORD\` repository secrets are not configured."
-              echo ""
-            fi
-            echo "### SHA-256 Checksums"
-            echo '```text'
-            cat release-bundle/SHA256SUMS.txt
-            echo '```'
-          } > release-notes.md
-
-      - name: Create or Update GitHub Release & Safely Replace Verified Assets
+      - name: Verify All Remote Packages, Combine Checksums & Publish GitHub Release
         id: gh_release
         env:
           GH_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
-          RELEASE_TAG: ${{ needs.android-build.outputs.release_tag }}
-          IS_PRERELEASE: ${{ needs.android-build.outputs.is_prerelease }}
+          RELEASE_TAG: ${{ needs.prepare-release.outputs.release_tag }}
+          IS_PRERELEASE: ${{ needs.prepare-release.outputs.is_prerelease }}
+          CREATED_DRAFT: ${{ needs.prepare-release.outputs.created_draft }}
           COMMIT_SHA: ${{ github.sha }}
+          ANDROID_SIGNING: ${{ needs.android-build.outputs.signing_mode }}
+          WINDOWS_SIGNED: ${{ needs.windows-build.outputs.windows_signed }}
           APK_NAME: ${{ needs.android-build.outputs.apk_name }}
+          APK_BYTES: ${{ needs.android-build.outputs.apk_bytes }}
           AAB_NAME: ${{ needs.android-build.outputs.aab_name }}
+          AAB_BYTES: ${{ needs.android-build.outputs.aab_bytes }}
           SETUP_EXE: ${{ needs.windows-build.outputs.setup_exe_name }}
+          SETUP_EXE_BYTES: ${{ needs.windows-build.outputs.setup_exe_bytes }}
           MSIX_NAME: ${{ needs.windows-build.outputs.msix_name }}
+          MSIX_BYTES: ${{ needs.windows-build.outputs.msix_bytes }}
           PORTABLE_ZIP: ${{ needs.windows-build.outputs.portable_zip_name }}
+          PORTABLE_ZIP_BYTES: ${{ needs.windows-build.outputs.portable_zip_bytes }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           NOTES_FILE: release-notes.md
-          BUNDLE_DIR: release-bundle
-        run: bash scripts/publish_github_release.sh publish
-
-      - name: Clean Up Temporary Inter-Job Release Artifacts (Free Quota)
-        if: always()
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GITHUB_REPOSITORY: ${{ github.repository }}
-          GITHUB_RUN_ID: ${{ github.run_id }}
-        run: bash scripts/prune_github_artifacts.sh prune-current
+        run: bash scripts/publish_github_release.sh finalize
