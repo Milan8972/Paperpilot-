@@ -58,11 +58,11 @@ public sealed class LocalWindowsPdfEngineService : IPdfEngineService
             Directory.CreateDirectory(dir);
     }
 
-    private static void EnsureDistinctOutput(string sourcePath, string outputPath)
-    {
-        if (string.Equals(Path.GetFullPath(sourcePath), Path.GetFullPath(outputPath), StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException("Original PDF files are preserved by default. Choose a different output file path.");
-    }
+    private static bool IsSameFilePath(string sourcePath, string outputPath) =>
+        string.Equals(Path.GetFullPath(sourcePath), Path.GetFullPath(outputPath), StringComparison.OrdinalIgnoreCase);
+
+    private static PdfOperationResult SamePathFailure(string operationName) =>
+        new(false, operationName, "Original PDF files are preserved by default. Choose a different output file path.");
 
     public Task<OpenDocumentTab> InspectDocumentAsync(string filePath, CancellationToken ct = default) =>
         Task.Run(() =>
@@ -70,20 +70,37 @@ public sealed class LocalWindowsPdfEngineService : IPdfEngineService
             ct.ThrowIfCancellationRequested();
             ValidatePdfFile(filePath);
             var info = new FileInfo(filePath);
-            using var doc = UglyToad.PdfPig.PdfDocument.Open(filePath);
-            var preview = doc.NumberOfPages > 0 ? (doc.GetPage(1).Text ?? string.Empty) : string.Empty;
-            if (preview.Length > 4000) preview = preview[..4000];
-            return new OpenDocumentTab(
-                FilePath: info.FullName,
-                FileName: info.Name,
-                PageCount: doc.NumberOfPages,
-                FileSizeBytes: info.Length,
-                IsEncrypted: doc.IsEncrypted,
-                ExtractedPreviewText: preview,
-                CurrentPage: 1,
-                Author: doc.Information?.Author,
-                Title: doc.Information?.Title
-            );
+            try
+            {
+                using var doc = UglyToad.PdfPig.PdfDocument.Open(filePath);
+                var preview = doc.NumberOfPages > 0 ? (doc.GetPage(1).Text ?? string.Empty) : string.Empty;
+                if (preview.Length > 4000) preview = preview[..4000];
+                return new OpenDocumentTab(
+                    FilePath: info.FullName,
+                    FileName: info.Name,
+                    PageCount: doc.NumberOfPages,
+                    FileSizeBytes: info.Length,
+                    IsEncrypted: doc.IsEncrypted,
+                    ExtractedPreviewText: preview,
+                    CurrentPage: 1,
+                    Author: doc.Information?.Author,
+                    Title: doc.Information?.Title
+                );
+            }
+            catch (UglyToad.PdfPig.Exceptions.PdfDocumentEncryptedException)
+            {
+                return new OpenDocumentTab(
+                    FilePath: info.FullName,
+                    FileName: info.Name,
+                    PageCount: 0,
+                    FileSizeBytes: info.Length,
+                    IsEncrypted: true,
+                    ExtractedPreviewText: "This PDF is password-protected. Unlock it to preview or extract text.",
+                    CurrentPage: 1,
+                    Author: null,
+                    Title: Path.GetFileNameWithoutExtension(info.Name)
+                );
+            }
         }, ct);
 
     public Task<string> ExtractPageTextAsync(string filePath, int pageNumber1Based, CancellationToken ct = default) =>
@@ -122,7 +139,8 @@ public sealed class LocalWindowsPdfEngineService : IPdfEngineService
         {
             ct.ThrowIfCancellationRequested();
             ValidatePdfFile(sourcePath);
-            EnsureDistinctOutput(sourcePath, outputPath);
+            if (IsSameFilePath(sourcePath, outputPath))
+                return SamePathFailure("Edit PDF");
             EnsureParentDirectory(outputPath);
             WindowsFontResolver.EnsureRegistered();
 
@@ -153,7 +171,8 @@ public sealed class LocalWindowsPdfEngineService : IPdfEngineService
         {
             ct.ThrowIfCancellationRequested();
             ValidatePdfFile(sourcePath);
-            EnsureDistinctOutput(sourcePath, outputPath);
+            if (IsSameFilePath(sourcePath, outputPath))
+                return SamePathFailure("Annotate PDF");
             EnsureParentDirectory(outputPath);
             WindowsFontResolver.EnsureRegistered();
 
@@ -200,7 +219,8 @@ public sealed class LocalWindowsPdfEngineService : IPdfEngineService
         {
             ct.ThrowIfCancellationRequested();
             ValidatePdfFile(sourcePath);
-            EnsureDistinctOutput(sourcePath, outputPath);
+            if (IsSameFilePath(sourcePath, outputPath))
+                return SamePathFailure("Organize Pages");
             EnsureParentDirectory(outputPath);
 
             if (pageOrder1Based.Count == 0)
@@ -229,7 +249,8 @@ public sealed class LocalWindowsPdfEngineService : IPdfEngineService
         {
             ct.ThrowIfCancellationRequested();
             ValidatePdfFile(sourcePath);
-            EnsureDistinctOutput(sourcePath, outputPath);
+            if (IsSameFilePath(sourcePath, outputPath))
+                return SamePathFailure("Rotate Page");
             EnsureParentDirectory(outputPath);
 
             using var doc = PdfReader.Open(sourcePath, PdfDocumentOpenMode.Modify);
@@ -256,7 +277,8 @@ public sealed class LocalWindowsPdfEngineService : IPdfEngineService
             {
                 ct.ThrowIfCancellationRequested();
                 ValidatePdfFile(path);
-                EnsureDistinctOutput(path, outputPath);
+                if (IsSameFilePath(path, outputPath))
+                    return SamePathFailure("Merge PDF");
                 totalInput += new FileInfo(path).Length;
                 using var input = PdfReader.Open(path, PdfDocumentOpenMode.Import);
                 for (int i = 0; i < input.PageCount; i++)
@@ -278,7 +300,8 @@ public sealed class LocalWindowsPdfEngineService : IPdfEngineService
         {
             ct.ThrowIfCancellationRequested();
             ValidatePdfFile(sourcePath);
-            EnsureDistinctOutput(sourcePath, outputPath);
+            if (IsSameFilePath(sourcePath, outputPath))
+                return SamePathFailure("Split PDF");
             EnsureParentDirectory(outputPath);
 
             using var input = PdfReader.Open(sourcePath, PdfDocumentOpenMode.Import);
@@ -303,7 +326,8 @@ public sealed class LocalWindowsPdfEngineService : IPdfEngineService
         {
             ct.ThrowIfCancellationRequested();
             ValidatePdfFile(sourcePath);
-            EnsureDistinctOutput(sourcePath, outputPath);
+            if (IsSameFilePath(sourcePath, outputPath))
+                return SamePathFailure("Compress PDF");
             EnsureParentDirectory(outputPath);
 
             long inputBytes = new FileInfo(sourcePath).Length;
@@ -548,7 +572,8 @@ public sealed class LocalWindowsPdfEngineService : IPdfEngineService
         {
             ct.ThrowIfCancellationRequested();
             ValidatePdfFile(sourcePath);
-            EnsureDistinctOutput(sourcePath, outputPath);
+            if (IsSameFilePath(sourcePath, outputPath))
+                return SamePathFailure("Sign & Fill");
             EnsureParentDirectory(outputPath);
             WindowsFontResolver.EnsureRegistered();
 
@@ -652,7 +677,8 @@ public sealed class LocalWindowsPdfEngineService : IPdfEngineService
         {
             ct.ThrowIfCancellationRequested();
             ValidatePdfFile(sourcePath);
-            EnsureDistinctOutput(sourcePath, outputPath);
+            if (IsSameFilePath(sourcePath, outputPath))
+                return SamePathFailure("Protect PDF");
             EnsureParentDirectory(outputPath);
 
             if (string.IsNullOrWhiteSpace(userPassword) && string.IsNullOrWhiteSpace(ownerPassword))
@@ -679,7 +705,8 @@ public sealed class LocalWindowsPdfEngineService : IPdfEngineService
         {
             ct.ThrowIfCancellationRequested();
             ValidatePdfFile(sourcePath);
-            EnsureDistinctOutput(sourcePath, outputPath);
+            if (IsSameFilePath(sourcePath, outputPath))
+                return SamePathFailure("Scrub Metadata");
             EnsureParentDirectory(outputPath);
 
             using var doc = PdfReader.Open(sourcePath, PdfDocumentOpenMode.Modify);
@@ -702,7 +729,8 @@ public sealed class LocalWindowsPdfEngineService : IPdfEngineService
         {
             ct.ThrowIfCancellationRequested();
             ValidatePdfFile(sourcePath);
-            EnsureDistinctOutput(sourcePath, outputPath);
+            if (IsSameFilePath(sourcePath, outputPath))
+                return SamePathFailure("Redact PDF");
             EnsureParentDirectory(outputPath);
             WindowsFontResolver.EnsureRegistered();
 
@@ -789,7 +817,8 @@ public sealed class LocalWindowsPdfEngineService : IPdfEngineService
         {
             ct.ThrowIfCancellationRequested();
             ValidatePdfFile(sourcePath);
-            EnsureDistinctOutput(sourcePath, outputPath);
+            if (IsSameFilePath(sourcePath, outputPath))
+                return SamePathFailure("Watermark & Page Numbers");
             EnsureParentDirectory(outputPath);
             WindowsFontResolver.EnsureRegistered();
 
@@ -922,7 +951,7 @@ public sealed class LocalWindowsPdfEngineService : IPdfEngineService
                 .Select(g => $"{g.Key} ({g.Count()})");
 
             sb.AppendLine($"Local Offline Analysis — {Path.GetFileName(sourcePath)}");
-            sb.AppendLine($"Pages: {doc.NumberOfPages} • Estimated Words: {allWords.Count:N0} • Mode: 100% Offline Local Engine");
+            sb.AppendLine($"Total Pages: {doc.NumberOfPages} • Estimated Words: {allWords.Count:N0} • Mode: 100% Offline Local Engine");
             sb.AppendLine($"Key Terms: {string.Join(", ", topKeywords)}");
             if (matchingSnippets.Count > 0)
             {
@@ -994,14 +1023,15 @@ public sealed class LocalWindowsPdfEngineService : IPdfEngineService
             string baseName = Path.GetFileNameWithoutExtension(path);
             try
             {
-                PdfOperationResult res = operation switch
+                string normalizedOp = (operation ?? string.Empty).Trim().ToLowerInvariant();
+                PdfOperationResult res = normalizedOp switch
                 {
-                    "Compress" => await CompressAsync(path, Path.Combine(outputDirectory, $"{baseName}_compressed.pdf"), ct),
-                    "Rotate90" => await RotatePageAsync(path, 0, 90, Path.Combine(outputDirectory, $"{baseName}_rotated.pdf"), ct),
-                    "Watermark" => await AddWatermarkAndPageNumbersAsync(path, string.IsNullOrWhiteSpace(parameter) ? "CONFIDENTIAL" : parameter, true, Path.Combine(outputDirectory, $"{baseName}_watermarked.pdf"), ct),
-                    "ScrubMetadata" => await ScrubMetadataAsync(path, Path.Combine(outputDirectory, $"{baseName}_clean.pdf"), ct),
-                    "ToDocx" => await ConvertPdfToDocxAsync(path, Path.Combine(outputDirectory, $"{baseName}.docx"), ct),
-                    "ToText" => await ConvertPdfToTextAsync(path, Path.Combine(outputDirectory, $"{baseName}.txt"), ct),
+                    "compress" => await CompressAsync(path, Path.Combine(outputDirectory, $"{baseName}_compressed.pdf"), ct),
+                    "rotate90" or "rotate" => await RotatePageAsync(path, 0, 90, Path.Combine(outputDirectory, $"{baseName}_rotated.pdf"), ct),
+                    "watermark" => await AddWatermarkAndPageNumbersAsync(path, string.IsNullOrWhiteSpace(parameter) ? "CONFIDENTIAL" : parameter, true, Path.Combine(outputDirectory, $"{baseName}_watermarked.pdf"), ct),
+                    "scrubmetadata" or "scrub" => await ScrubMetadataAsync(path, Path.Combine(outputDirectory, $"{baseName}_clean.pdf"), ct),
+                    "todocx" or "docx" => await ConvertPdfToDocxAsync(path, Path.Combine(outputDirectory, $"{baseName}.docx"), ct),
+                    "totext" or "text" or "txt" => await ConvertPdfToTextAsync(path, Path.Combine(outputDirectory, $"{baseName}.txt"), ct),
                     _ => new PdfOperationResult(false, "Batch Processing", $"Unsupported batch operation '{operation}'.")
                 };
                 results.Add(res);

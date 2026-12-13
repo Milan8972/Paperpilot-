@@ -9,6 +9,7 @@ on:
 
 permissions:
   contents: read
+  actions: write
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -189,26 +190,37 @@ jobs:
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Prune Previous Workflow Artifacts (Protect Free Quota)
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+        run: bash scripts/prune_github_artifacts.sh prune-old
+
       - name: Upload Debug APK
         if: steps.android_build.outcome == 'success'
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: PaperPilot-Android-Debug-APK
           path: app/build/outputs/apk/debug/*.apk
-          retention-days: 14
+          retention-days: 1
           if-no-files-found: error
 
       - name: Upload Debug AAB
         if: steps.android_aab_build.outcome == 'success'
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: PaperPilot-Android-Debug-AAB
           path: app/build/outputs/bundle/debug/*.aab
-          retention-days: 14
+          retention-days: 1
           if-no-files-found: error
 
       - name: Upload Unit Test & Lint Debug Reports
         if: always()
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: PaperPilot-Android-Debug-Reports
@@ -217,7 +229,7 @@ jobs:
             app/build/test-results/testDebugUnitTest/
             app/build/reports/lint-results-debug.html
             app/build/reports/lint-results-debug.xml
-          retention-days: 14
+          retention-days: 1
           if-no-files-found: ignore
 
   windows-auto-debug:
@@ -272,9 +284,10 @@ jobs:
 
       - name: Upload Windows Debug EXE Bundle
         if: steps.check_win.outputs.exists == 'True' && success()
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: PaperPilot-Windows-Debug-EXE
           path: artifacts/windows-debug-x64/
-          retention-days: 14
+          retention-days: 1
           if-no-files-found: error

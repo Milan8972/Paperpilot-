@@ -36,6 +36,9 @@ jobs:
     name: Android Build & Tests (APK & AAB)
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: write
     outputs:
       version: ${{ steps.meta.outputs.version }}
       release_tag: ${{ steps.meta.outputs.release_tag }}
@@ -344,37 +347,41 @@ jobs:
           echo "apk_name=${APK_NAME}" >> "$GITHUB_OUTPUT"
           echo "aab_name=${AAB_NAME}" >> "$GITHUB_OUTPUT"
 
-      - name: Upload Verified Universal Android APK Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: PaperPilot-Android-Universal-APK
-          path: release-assets/android/*.apk
-          retention-days: 30
-          if-no-files-found: error
+      - name: Prune Previous Workflow Artifacts (Protect Free Quota)
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+        run: bash scripts/prune_github_artifacts.sh prune-old
 
       - name: Upload Android Release Assets Artifact
         uses: actions/upload-artifact@v4
         with:
           name: PaperPilot-Android-Release-Assets
           path: release-assets/android/
-          retention-days: 30
+          retention-days: 1
           if-no-files-found: error
 
       - name: Upload Android Unit Test Reports (CI Diagnostics Only — Excluded from Releases)
         if: always()
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: PaperPilot-Android-Test-Reports
           path: |
             app/build/reports/tests/testDebugUnitTest/
             app/build/test-results/testDebugUnitTest/
-          retention-days: 14
+          retention-days: 1
           if-no-files-found: ignore
 
   windows-build:
     name: Windows Build & Packaging (Setup EXE, MSIX, Portable ZIP)
     runs-on: windows-latest
     timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: write
     outputs:
       version: ${{ steps.meta.outputs.version }}
       release_tag: ${{ steps.meta.outputs.release_tag }}
@@ -632,12 +639,33 @@ jobs:
           }
           $summary | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding UTF8
 
+      - name: Prune Previous Workflow Artifacts (Protect Free Quota)
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+        shell: pwsh
+        run: |
+          $currentRun = [long]$env:GITHUB_RUN_ID
+          $raw = gh api --paginate "repos/$($env:GITHUB_REPOSITORY)/actions/artifacts?per_page=100" --jq '.artifacts[] | select(.expired == false) | "\(.id)|\(.workflow_run.id // 0)|\(.name)"' 2>$null
+          foreach ($line in ($raw -split "`r?`n")) {
+            if ([string]::IsNullOrWhiteSpace($line)) { continue }
+            $parts = $line -split '\|', 3
+            if ($parts.Length -lt 3) { continue }
+            $artId = $parts[0]
+            $runId = [long]$parts[1]
+            if ($runId -ne $currentRun) {
+              gh api -X DELETE "repos/$($env:GITHUB_REPOSITORY)/actions/artifacts/$artId" 2>$null | Out-Null
+            }
+          }
+
       - name: Upload Windows Release Assets Artifact
         uses: actions/upload-artifact@v4
         with:
           name: PaperPilot-Windows-Release-Assets
           path: release-assets/windows/
-          retention-days: 30
+          retention-days: 1
           if-no-files-found: error
 
   publish-release:
@@ -652,6 +680,7 @@ jobs:
       )
     permissions:
       contents: write
+      actions: write
 
     steps:
       - name: Checkout Release Publish Scripts
@@ -751,3 +780,12 @@ jobs:
           NOTES_FILE: release-notes.md
           BUNDLE_DIR: release-bundle
         run: bash scripts/publish_github_release.sh publish
+
+      - name: Clean Up Temporary Inter-Job Release Artifacts (Free Quota)
+        if: always()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+        run: bash scripts/prune_github_artifacts.sh prune-current

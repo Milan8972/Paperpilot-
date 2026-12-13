@@ -2,11 +2,6 @@ name: PaperPilot Windows EXE Build & Release
 
 on:
   push:
-    branches:
-      - main
-    paths:
-      - "windows/**"
-      - ".github/workflows/windows-release.yml"
     tags:
       - "v*-win*"
       - "win-v*"
@@ -37,6 +32,7 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: write
+      actions: write
 
     steps:
       - name: Checkout repository
@@ -210,21 +206,44 @@ jobs:
           echo "zip_name=PaperPilot-Windows-Release.zip" >> $env:GITHUB_OUTPUT
           echo "setup_exe_name=$setupExe" >> $env:GITHUB_OUTPUT
 
+      - name: Prune Previous Workflow Artifacts (Protect Free Quota)
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+        shell: pwsh
+        run: |
+          $currentRun = [long]$env:GITHUB_RUN_ID
+          $raw = gh api --paginate "repos/$($env:GITHUB_REPOSITORY)/actions/artifacts?per_page=100" --jq '.artifacts[] | select(.expired == false) | "\(.id)|\(.workflow_run.id // 0)|\(.name)"' 2>$null
+          foreach ($line in ($raw -split "`r?`n")) {
+            if ([string]::IsNullOrWhiteSpace($line)) { continue }
+            $parts = $line -split '\|', 3
+            if ($parts.Length -lt 3) { continue }
+            $artId = $parts[0]
+            $runId = [long]$parts[1]
+            if ($runId -ne $currentRun) {
+              gh api -X DELETE "repos/$($env:GITHUB_REPOSITORY)/actions/artifacts/$artId" 2>$null | Out-Null
+            }
+          }
+
       - name: Upload Windows Release Artifact (PaperPilot-Windows-EXE-Release)
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: PaperPilot-Windows-EXE-Release
           path: release-output/
-          retention-days: 30
+          retention-days: 1
           if-no-files-found: error
 
       - name: Upload Test Results Artifact
         if: always()
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: PaperPilot-Windows-Test-Results
           path: windows/PaperPilot.Windows.Tests/TestResults/
-          retention-days: 14
+          retention-days: 1
           if-no-files-found: ignore
 
       - name: Create or Update GitHub Release Safely (Idempotent)
