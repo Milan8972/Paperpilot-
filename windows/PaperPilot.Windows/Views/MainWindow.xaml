@@ -1514,6 +1514,7 @@
                                     <Button x:Name="FmtAlignRightBtn" Content="R" Tag="Right" Click="FmtAlign_Click" Style="{StaticResource SecondaryButtonStyle}" Padding="7,4" />
                                     <Button x:Name="FmtAlignJustifyBtn" Content="J" Tag="Justify" Click="FmtAlign_Click" Style="{StaticResource SecondaryButtonStyle}" Padding="7,4" />
                                     <Button Content="Rot 15°" Click="FmtRotateText_Click" Style="{StaticResource SecondaryButtonStyle}" Padding="7,4" />
+                                    <Button x:Name="FmtCharSpacingBtn" Content="Sp 0pt" Click="FmtCharSpacing_Click" Style="{StaticResource SecondaryButtonStyle}" Padding="7,4" ToolTipService.ToolTip="Cycle character spacing (0pt, +0.5pt, +1pt, +2pt, -0.5pt)" />
                                     <Button Content="Apply" Click="ApplyTextBlockEdit_Click" Style="{StaticResource PrimaryBlueButtonStyle}" Padding="10,4" />
                                     <Button Content="Delete" Click="DeleteSelectedTextBlock_Click" Style="{StaticResource SecondaryButtonStyle}" Padding="8,4" />
                                 </StackPanel>

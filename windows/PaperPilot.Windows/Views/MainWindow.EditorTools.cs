@@ -15,6 +15,7 @@ using Microsoft.UI.Xaml.Shapes;
 using PaperPilot.Windows.Models;
 using Windows.Storage.Pickers;
 using Windows.System;
+using Windows.UI.Core;
 using WinRT.Interop;
 using Color = Windows.UI.Color;
 using Path = System.IO.Path;
@@ -51,7 +52,7 @@ public sealed partial class MainWindow
     private string? _fmtHighlightHex;
     private PdfTextAlignment _fmtAlignment = PdfTextAlignment.Left;
     private double _fmtRotation;
-    private double _fmtCharSpacing;
+    private double _fmtCharSpacing = 0.0;
     private double _fmtLineSpacing = 1.25;
 
     // Find Next / Prev state
@@ -82,7 +83,7 @@ public sealed partial class MainWindow
     {
         if (ViewModel.ActiveTab is null) return;
         var ctrlState = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control);
-        if (!ctrlState.HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down)) return;
+        if (!ctrlState.HasFlag(CoreVirtualKeyStates.Down)) return;
 
         int delta = e.GetCurrentPoint(WorkspaceImageScroll).Properties.MouseWheelDelta;
         _zoomFactor = Math.Clamp(Math.Round(_zoomFactor + (delta > 0 ? 0.15 : -0.15), 2), 0.35, 3.0);
@@ -397,6 +398,16 @@ public sealed partial class MainWindow
         ToolResultOutputText.Text = $"Text rotation angle set to {_fmtRotation:0}°.";
     }
 
+    private void FmtCharSpacing_Click(object sender, RoutedEventArgs e)
+    {
+        double[] presets = { 0.0, 0.5, 1.0, 2.0, -0.5 };
+        int idx = Array.FindIndex(presets, p => Math.Abs(p - _fmtCharSpacing) < 0.01);
+        _fmtCharSpacing = presets[(idx + 1) % presets.Length];
+        UpdateFmtButtons();
+        string sign = _fmtCharSpacing > 0 ? "+" : string.Empty;
+        ToolResultOutputText.Text = $"Character spacing set to {sign}{_fmtCharSpacing:0.#}pt.";
+    }
+
     private void UpdateFmtButtons()
     {
         SetPillActiveState(FmtBoldBtn, _fmtBold);
@@ -408,6 +419,9 @@ public sealed partial class MainWindow
         SetPillActiveState(FmtAlignCenterBtn, _fmtAlignment == PdfTextAlignment.Center);
         SetPillActiveState(FmtAlignRightBtn, _fmtAlignment == PdfTextAlignment.Right);
         SetPillActiveState(FmtAlignJustifyBtn, _fmtAlignment == PdfTextAlignment.Justify);
+        string sign = _fmtCharSpacing > 0 ? "+" : string.Empty;
+        FmtCharSpacingBtn.Content = $"Sp {sign}{_fmtCharSpacing:0.#}pt";
+        SetPillActiveState(FmtCharSpacingBtn, Math.Abs(_fmtCharSpacing) > 0.01);
     }
 
     private async void ApplyTextBlockEdit_Click(object sender, RoutedEventArgs e)
