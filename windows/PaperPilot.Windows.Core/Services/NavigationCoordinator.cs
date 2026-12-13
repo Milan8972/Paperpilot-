@@ -11,7 +11,23 @@ namespace PaperPilot.Windows.Services;
 /// </summary>
 public sealed class NavigationCoordinator
 {
+    /// <summary>
+    /// Core 6 sidebar destinations matching the primary PaperPilot desktop reference layout.
+    /// </summary>
     public static readonly IReadOnlyList<string> SidebarSections = new[]
+    {
+        "Home",
+        "AllDocuments",
+        "Recent",
+        "Favorites",
+        "PdfTools",
+        "Settings"
+    };
+
+    /// <summary>
+    /// Full set of 9 sidebar navigation destinations including Workspace, Batch Processing, and Help.
+    /// </summary>
+    public static readonly IReadOnlyList<string> ExtendedSidebarSections = new[]
     {
         "Home",
         "AllDocuments",

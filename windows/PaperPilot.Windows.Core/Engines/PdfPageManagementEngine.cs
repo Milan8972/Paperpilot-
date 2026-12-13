@@ -326,29 +326,72 @@ public sealed class PdfPageManagementEngine
             var list = new List<PdfBookmarkItem>();
             using var doc = PdfEngineIo.OpenForModification(sourcePath);
 
+            int ResolvePageNumber(PdfPage? destPage, PdfDictionary? outlineDict)
+            {
+                if (destPage is not null)
+                {
+                    for (int i = 0; i < doc.PageCount; i++)
+                    {
+                        if (doc.Pages[i] == destPage ||
+                            (destPage.Reference is not null && doc.Pages[i].Reference == destPage.Reference))
+                        {
+                            return i + 1;
+                        }
+                    }
+                }
+
+                var destArr = outlineDict?.Elements.GetArray("/Dest");
+                if (destArr is not null && destArr.Elements.Count > 0)
+                {
+                    var pageRef = destArr.Elements.GetReference(0);
+                    var pageDict = destArr.Elements.GetDictionary(0);
+                    for (int i = 0; i < doc.PageCount; i++)
+                    {
+                        if ((pageRef is not null && doc.Pages[i].Reference == pageRef) ||
+                            (pageDict is not null && ReferenceEquals(doc.Pages[i], pageDict)))
+                        {
+                            return i + 1;
+                        }
+                    }
+                }
+                return 1;
+            }
+
             void Walk(PdfOutlineCollection outlines)
             {
                 foreach (var o in outlines)
                 {
-                    int pageNum = 1;
-                    if (o.DestinationPage is not null)
-                    {
-                        for (int i = 0; i < doc.PageCount; i++)
-                        {
-                            if (doc.Pages[i] == o.DestinationPage ||
-                                (o.DestinationPage.Reference is not null && doc.Pages[i].Reference == o.DestinationPage.Reference))
-                            {
-                                pageNum = i + 1;
-                                break;
-                            }
-                        }
-                    }
+                    int pageNum = ResolvePageNumber(o.DestinationPage, o);
                     list.Add(new PdfBookmarkItem(o.Title ?? "Bookmark", pageNum));
                     if (o.Outlines.Count > 0) Walk(o.Outlines);
                 }
             }
 
             Walk(doc.Outlines);
+
+            // Fallback to low-level /Outlines catalog dictionary traversal for reopened external PDFs
+            if (list.Count == 0)
+            {
+                var visited = new HashSet<PdfDictionary>();
+                void WalkLowLevel(PdfDictionary? node)
+                {
+                    while (node is not null && visited.Add(node))
+                    {
+                        string title = node.Elements.GetString("/Title");
+                        if (!string.IsNullOrWhiteSpace(title))
+                        {
+                            list.Add(new PdfBookmarkItem(title, ResolvePageNumber(null, node)));
+                        }
+                        WalkLowLevel(node.Elements.GetDictionary("/First"));
+                        node = node.Elements.GetDictionary("/Next");
+                    }
+                }
+
+                var outlinesRoot = doc.Internals.Catalog.Elements.GetDictionary("/Outlines");
+                if (outlinesRoot is not null)
+                    WalkLowLevel(outlinesRoot.Elements.GetDictionary("/First"));
+            }
+
             return list;
         }, ct);
 

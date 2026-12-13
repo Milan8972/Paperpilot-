@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using PdfSharpCore.Fonts;
 
 namespace PaperPilot.Windows.Engines;
@@ -42,7 +43,75 @@ public sealed class WindowsFontResolver : IFontResolver
             {
                 GlobalFontSettings.FontResolver = new WindowsFontResolver();
             }
+            EnsureImageSourceRegistered();
             _registered = true;
+        }
+    }
+
+    private static void EnsureImageSourceRegistered()
+    {
+        try
+        {
+            const System.Reflection.BindingFlags staticPublic =
+                System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static;
+
+            var pdfSharpAsm = typeof(GlobalFontSettings).Assembly;
+            Type? imageSourceType = pdfSharpAsm.GetType("MigraDocCore.DocumentObjectModel.MigraDoc.DocumentObjectModel.Shapes.ImageSource");
+            if (imageSourceType is null)
+            {
+                foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
+                {
+                    imageSourceType = asm.GetType("MigraDocCore.DocumentObjectModel.MigraDoc.DocumentObjectModel.Shapes.ImageSource");
+                    if (imageSourceType is not null) break;
+                }
+            }
+            if (imageSourceType is null) return;
+
+            var implProp = imageSourceType.GetProperty("ImageSourceImpl", staticPublic);
+            var implField = implProp is null ? imageSourceType.GetField("ImageSourceImpl", staticPublic) : null;
+            if (implProp is null && implField is null) return;
+
+            object? currentImpl = implProp is not null ? implProp.GetValue(null) : implField!.GetValue(null);
+            if (currentImpl is not null) return;
+
+            object? instance = null;
+
+            // 1. Try PdfSharpCore's generic ImageSharpImageSource<Rgba32>
+            var genericImgSourceType = pdfSharpAsm.GetType("PdfSharpCore.Utils.ImageSharpImageSource`1");
+            if (genericImgSourceType is not null)
+            {
+                var rgba32Type = Type.GetType("SixLabors.ImageSharp.PixelFormats.Rgba32, SixLabors.ImageSharp")
+                    ?? AppDomain.CurrentDomain.GetAssemblies()
+                        .Select(a => a.GetType("SixLabors.ImageSharp.PixelFormats.Rgba32"))
+                        .FirstOrDefault(t => t is not null);
+                if (rgba32Type is not null)
+                {
+                    var closed = genericImgSourceType.MakeGenericType(rgba32Type);
+                    instance = Activator.CreateInstance(closed);
+                }
+            }
+
+            // 2. Fallback to non-generic PdfSharpCore.Utils.ImageSharpImageSource if present
+            if (instance is null)
+            {
+                var nonGenericImgSourceType = pdfSharpAsm.GetType("PdfSharpCore.Utils.ImageSharpImageSource");
+                if (nonGenericImgSourceType is not null)
+                {
+                    instance = Activator.CreateInstance(nonGenericImgSourceType);
+                }
+            }
+
+            if (instance is not null)
+            {
+                if (implProp is not null && implProp.CanWrite)
+                    implProp.SetValue(null, instance);
+                else if (implField is not null)
+                    implField.SetValue(null, instance);
+            }
+        }
+        catch
+        {
+            // Fall back to PdfSharpCore's built-in image source registration if available.
         }
     }
 

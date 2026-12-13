@@ -700,10 +700,10 @@ public sealed class PdfConversionAndFormsEngine
             {
                 ct.ThrowIfCancellationRequested();
                 var leftLines = p <= left.NumberOfPages
-                    ? SplitNormalizedLines(left.GetPage(p).Text)
+                    ? ExtractVisualLines(left.GetPage(p))
                     : new List<string>();
                 var rightLines = p <= right.NumberOfPages
-                    ? SplitNormalizedLines(right.GetPage(p).Text)
+                    ? ExtractVisualLines(right.GetPage(p))
                     : new List<string>();
 
                 if (leftLines.SequenceEqual(rightLines, StringComparer.Ordinal))
@@ -906,6 +906,34 @@ public sealed class PdfConversionAndFormsEngine
             yield return text.Substring(pos, len);
             pos += len;
         }
+    }
+
+    private static List<string> ExtractVisualLines(UglyToad.PdfPig.Content.Page page)
+    {
+        var words = page.GetWords().ToList();
+        if (words.Count == 0)
+            return SplitNormalizedLines(page.Text);
+
+        var ordered = words
+            .OrderByDescending(w => Math.Round(w.BoundingBox.Bottom / 4.0))
+            .ThenBy(w => w.BoundingBox.Left)
+            .ToList();
+
+        var groups = new List<List<UglyToad.PdfPig.Content.Word>>();
+        foreach (var word in ordered)
+        {
+            double top = page.Height - word.BoundingBox.Top;
+            double tol = Math.Max(5.5, word.BoundingBox.Height * 0.65);
+            var existing = groups.LastOrDefault(g =>
+                Math.Abs(top - (page.Height - g[0].BoundingBox.Top)) <= tol);
+            if (existing is not null) existing.Add(word);
+            else groups.Add(new List<UglyToad.PdfPig.Content.Word> { word });
+        }
+
+        return groups
+            .Select(g => Regex.Replace(string.Join(" ", g.OrderBy(w => w.BoundingBox.Left).Select(w => w.Text)), @"\s+", " ").Trim())
+            .Where(l => !string.IsNullOrEmpty(l))
+            .ToList();
     }
 
     private static List<string> SplitNormalizedLines(string? text)

@@ -541,6 +541,7 @@ public sealed partial class LocalWindowsPdfEngineService : IPdfEngineService
             if (imagePaths.Count == 0)
                 return new PdfOperationResult(false, "Scan to PDF", "Select at least one image (PNG/JPG/BMP).");
             EnsureParentDirectory(outputPdfPath);
+            WindowsFontResolver.EnsureRegistered();
 
             long totalIn = 0;
             using var doc = new PdfDocument();

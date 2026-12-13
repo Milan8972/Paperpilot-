@@ -51,7 +51,7 @@ jobs:
 
     steps:
       - name: Checkout Release Scripts
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           sparse-checkout: scripts
           sparse-checkout-cone-mode: false
@@ -161,10 +161,10 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Set up JDK 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "21"
@@ -179,7 +179,7 @@ jobs:
           fi
 
       - name: Setup Gradle (with dependency caching)
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v5
 
       - name: Prepare Environment & Android Signing Configuration
         id: signing
@@ -468,7 +468,7 @@ jobs:
 
       - name: Upload Temporary Android Packages Artifact (Build-Only Mode)
         if: needs.prepare-release.outputs.should_publish != 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: PaperPilot-Android-Release-Assets
           path: |
@@ -476,18 +476,18 @@ jobs:
             release-assets/android/*.aab
             release-assets/android/SHA256SUMS-android.txt
           retention-days: 1
+          compression-level: 9
           if-no-files-found: error
 
       - name: Upload Android Unit Test Reports (CI Diagnostics Only — On Failure)
         if: failure()
         continue-on-error: true
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: PaperPilot-Android-Test-Reports
-          path: |
-            app/build/reports/tests/testDebugUnitTest/
-            app/build/test-results/testDebugUnitTest/
+          path: app/build/test-results/testDebugUnitTest/*.xml
           retention-days: 1
+          compression-level: 9
           if-no-files-found: ignore
 
   windows-build:
@@ -509,15 +509,15 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Setup .NET 8 SDK
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@v5
         with:
           dotnet-version: "8.0.x"
 
       - name: Cache NuGet Packages
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: ~/.nuget/packages
           key: nuget-win-${{ hashFiles('windows/**/*.csproj', 'windows/PaperPilot.Windows.sln') }}
@@ -527,10 +527,48 @@ jobs:
         shell: pwsh
         run: |
           dotnet --version
+          $trxDir = "windows/PaperPilot.Windows.Tests/TestResults"
+          if (Test-Path $trxDir) { Remove-Item -Recurse -Force $trxDir }
+          $trxPath = Join-Path $trxDir "paperpilot-windows-tests.trx"
+
           dotnet test windows/PaperPilot.Windows.Tests/PaperPilot.Windows.Tests.csproj `
             -c Release `
             --verbosity normal `
-            --logger "trx;LogFileName=paperpilot-windows-tests.trx"
+            --results-directory $trxDir `
+            --logger "trx;LogFileName=paperpilot-windows-tests.trx" `
+            --logger "console;verbosity=normal"
+          $testExitCode = $LASTEXITCODE
+
+          if (Test-Path $trxPath) {
+            [xml]$trx = Get-Content -Path $trxPath -Raw
+            $counters = $trx.TestRun.ResultSummary.Counters
+            $total = $counters.total
+            $passed = $counters.passed
+            $failed = $counters.failed
+            Write-Host "================ WINDOWS UNIT TEST SUMMARY ================"
+            Write-Host "Total: $total | Passed: $passed | Failed: $failed"
+            $summaryLines = @(
+              "## Windows Core Engine Unit Tests"
+              "- **Total:** $total | **Passed:** $passed | **Failed:** $failed"
+            )
+            $failedTests = @($trx.TestRun.Results.UnitTestResult | Where-Object { $_.outcome -eq "Failed" })
+            if ($failedTests.Count -gt 0) {
+              $summaryLines += ""
+              $summaryLines += "### Failed Tests"
+              foreach ($ft in $failedTests) {
+                $msg = ($ft.Output.ErrorInfo.Message -replace "`r?`n", " ").Trim()
+                $stack = ($ft.Output.ErrorInfo.StackTrace | Out-String).Trim()
+                Write-Host "::error title=Failed Test: $($ft.testName)::$msg"
+                if ($stack) { Write-Host $stack }
+                $summaryLines += "- **$($ft.testName)**: ``$msg``"
+              }
+            }
+            $summaryLines | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding UTF8
+            Write-Host "==========================================================="
+          }
+          if ($testExitCode -ne 0) {
+            exit $testExitCode
+          }
 
       - name: Restore & Publish Self-Contained Windows App (win-x64)
         working-directory: windows/PaperPilot.Windows
@@ -814,7 +852,7 @@ jobs:
 
       - name: Upload Temporary Windows Packages Artifact (Build-Only Mode)
         if: needs.prepare-release.outputs.should_publish != 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: PaperPilot-Windows-Release-Assets
           path: |
@@ -823,16 +861,18 @@ jobs:
             release-assets/windows/*.zip
             release-assets/windows/SHA256SUMS-windows.txt
           retention-days: 1
+          compression-level: 9
           if-no-files-found: error
 
       - name: Upload Windows Unit Test Results (CI Diagnostics Only — On Failure)
         if: failure()
         continue-on-error: true
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: PaperPilot-Windows-Test-Results
-          path: windows/PaperPilot.Windows.Tests/TestResults/
+          path: windows/PaperPilot.Windows.Tests/TestResults/paperpilot-windows-tests.trx
           retention-days: 1
+          compression-level: 9
           if-no-files-found: ignore
 
   publish-release:
@@ -847,7 +887,7 @@ jobs:
 
     steps:
       - name: Checkout Release Publish Scripts
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           sparse-checkout: scripts
           sparse-checkout-cone-mode: false

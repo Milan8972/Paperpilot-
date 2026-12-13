@@ -29,6 +29,7 @@ public sealed class PdfAnnotationsAndImagesEngine
         Task.Run(() =>
         {
             ct.ThrowIfCancellationRequested();
+            WindowsFontResolver.EnsureRegistered();
             if (string.IsNullOrWhiteSpace(request.ImagePath) || !File.Exists(request.ImagePath))
                 return new PdfOperationResult(false, "Insert Image", "Selected image file was not found.");
 

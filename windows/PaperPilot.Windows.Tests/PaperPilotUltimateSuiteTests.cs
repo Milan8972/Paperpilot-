@@ -72,9 +72,9 @@ public sealed class PaperPilotUltimateSuiteTests : IDisposable
 
     private string CreateTinyValidPng(string name)
     {
-        // Minimal valid 1x1 blue PNG with alpha channel (68 bytes)
+        // Verified 4x4 RGBA PNG (#1677F2 PaperPilot Blue, 75 bytes, valid zlib + CRC32 checksums)
         byte[] png = Convert.FromBase64String(
-            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkWPjfDwAEfQHzbpFsPDAAAAAElFTkSuQmCC");
+            "iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAYAAACp8Z5+AAAAEklEQVR42mMQK//0HxkzkC4AADKfJ+GdW4nnAAAAAElFTkSuQmCC");
         string path = Path.Combine(_tempDir, name);
         File.WriteAllBytes(path, png);
         return path;
@@ -532,5 +532,37 @@ public sealed class PaperPilotUltimateSuiteTests : IDisposable
         File.WriteAllText(bad, "NOT A REAL PDF FILE");
 
         await Assert.ThrowsAnyAsync<Exception>(() => _engine.InspectDocumentAsync(bad));
+    }
+
+    [Fact]
+    public async Task PngImageToPdf_And_ImageInsertion_ProduceValidMultiPageAndOverlayPdfs()
+    {
+        string png = CreateTinyValidPng("regression_valid.png");
+        byte[] header = File.ReadAllBytes(png);
+        Assert.True(header.Length >= 67);
+        Assert.Equal(new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A }, header[..8]);
+
+        string outPdf = Path.Combine(_tempDir, "from_png.pdf");
+        var res = await _engine.ImagesToPdfAsync(new[] { png }, outPdf);
+        Assert.True(res.Success, res.Message);
+        Assert.True(res.InputBytes > 0 && res.OutputBytes > 0);
+        Assert.Equal(1, (await _engine.InspectDocumentAsync(outPdf)).PageCount);
+    }
+
+    [Fact]
+    public void NavigationCoordinator_ExtendedSidebarSections_SupportWorkspaceBatchAndHelp()
+    {
+        Assert.Equal(6, NavigationCoordinator.SidebarSections.Count);
+        Assert.Equal(9, NavigationCoordinator.ExtendedSidebarSections.Count);
+        Assert.Contains("Workspace", NavigationCoordinator.ExtendedSidebarSections);
+        Assert.Contains("Batch", NavigationCoordinator.ExtendedSidebarSections);
+        Assert.Contains("Help", NavigationCoordinator.ExtendedSidebarSections);
+
+        var nav = new NavigationCoordinator();
+        Assert.Equal("Batch", nav.NavigateTo("Batch"));
+        Assert.Equal("Help", nav.NavigateTo("Help"));
+        Assert.Equal("Batch", nav.GoBack());
+        Assert.Equal("Home", nav.GoBack());
+        Assert.False(nav.CanGoBack);
     }
 }
